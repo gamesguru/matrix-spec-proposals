@@ -6,46 +6,39 @@ standardizes a wire format for uniquely fingerprinting state sets. Similar
 techniques are used in production by Ethereum, Facebook's RocksDB `folly`, and
 others[^0.e].
 
-State is a derived property of the DAG, meaning it changes over time as events
-are received. Most basically, state is a `set()` of `$eventIDs`; it can also be
-a dictionary of tuples to event IDs, e.g.,
-`(state_key, event_type) -> event_id`. Given implied assumptions about globally
-unique UUIDs, this dictionary can be converted to and from a de-structured set
-without loss of injectivity or meaning, e.g.,
-`(state_key, event_type, event_id)`. Redactions add a subtle complication here.
+In addition to resolved state and redactions, this MSC also defines a state
+"predecessor" accumulator/overlay (analogous to the auth graph or state DAG).
+For the benefits of clients, a fourth accumulator tracks soft-fails per-room.
 
-Current implementations load the state map into memory, authenticate incoming
-PDUs against their `prevs` (or the room's extremities and possibly
-`prev_state_events` in a future room version[^0.a]), and finally persist the new
-state as a series of diffs, periodically compacting them into full checkpoints.
-Storing diffs and only persisting a new state group checkpoint every 100 hops
-bounds the runtime complexity by a constant factor ($1/100$), but it does not
-bound it asymptotically. The write-time complexity is still $O(S)$ per step and
-$O(S^2)$ cumulatively over the room history or state DAG.
+The sets or populations have a corresponding "accumulator" or 2048-byte
+"lattice" which tallies IDs and acts as an incremental ledger and comparison
+tool.
 
-Additionally, current implementations lack a federated state identifier format:
-neither Synapse's `state_groups` nor Conduit's `shortstatehash` is standardized
-across implementations. Standardizing deterministic state commitments allows
-servers to detect state divergence across federation without re-exchanging full
-state maps.
+Attaching `state_hashes` to `PUT /_matrix/federation/v1/send/{txnId}` payloads
+triggers synchronization (rate limiting dishonest peers) and acts as a quick,
+over-the-wire `ETag` for `/state_ids` and related endpoints.
 
-This MSC does not resolve the state resolution bottleneck in isolation. Combined
-with a persistent tree structure (e.g. HAMT[^0.b]), homomorphic set hashing
-provides a fixed-size commitment over room state[^0.c].
-
-Additionally, attaching an optional `state_hashes` field to
-`PUT /_matrix/federation/v1/send/{txnId}` transaction payloads enables passive
-state equality verification across peers with minimal overhead. The proposed
-wire scope covers `txn` payloads and an ETag component for `/state_ids`, both
-using a 256-bit digest.
-
-The `LtHash16` construction is compatible with the Bellare-Micciancio / Lewi et
-al. specification[^0.d], with reference implementations and test vectors
-available in Rust[^1.2.rust] and Go[^1.2.go].
+The `LtHash16` construction differs from standard implementations by using the
+`blake3` library for expansion and collapse (rather than `shake` and `blake2`).
+Library reference implementations and test vectors available in Rust[^1.2.rust]
+and Go[^1.2.go].
 
 <!-- Edit marker. -->
 
 ## Proposal
+
+The basic proposed behavior/changes in federation are:
+
+- Non-state events (messages, non-state redactions): No change, no
+  `state_hashes`.
+- State events (identical hash): Resolve using local state group.
+- State events (divergent hash): Use `minisketch` strata or full `/state_ids`
+  call
+
+Changes in C2S behavior (tentative list):
+
+- TODO: expose endpoint revealing state change (including soft-fails,
+  redactions).
 
 ### Relationship to existing specification
 
@@ -620,112 +613,6 @@ divergence is known or suspected, a requester MUST issue `/state_ids`
 unconditionally and MUST NOT allow a peer-supplied `304` response to suppress a
 state transfer on the recovery path.
 
-## Synergy with MSC4521 (state-set sketch reconciliation)
-
-MSC4521's State-map binding profile (see
-[Element derivation](../4521-algebraic-set-reconciliation.md#element-derivation)
-and
-[State-map binding](../4521-algebraic-set-reconciliation.md#state-map-binding))
-lets two servers that already know their resolved state maps diverge exchange a
-PinSketch syndrome sketch directly and decode the symmetric difference. This is
-a natural companion to the mismatch signal MSC4500 produces, but it is optional
-and independent: a server MAY implement MSC4500's transaction digests and never
-implement this section at all. This MSC defines nothing about _when_ to
-reconcile, only the passive detection signal; MSC4521 defines the reconciliation
-primitive. After fetching the events identified by a state-map reconciliation
-and re-deriving state through ordinary state resolution, a server SHOULD
-recompute the primary accumulator and compare it with the peer's; a mismatch is
-a reconciliation failure, and the server SHOULD fall back to `/state_ids`. The
-comparison point is the target event when the implementation re-derives
-historical state, and otherwise the next DAG point both peers resolve after the
-fetched events are ingested (in practice, current state). Reconciliation never
-supplies state, it only identifies which tuples differ, so a server whose
-historical state groups are immutable converges at the next resolution rather
-than by rewriting the past.
-
-## Implementation notes (non-normative)
-
-The following is advisory storage and indexing guidance for implementers, not
-part of the wire contract.
-
-The natural storage model is one 2048-byte primary lattice per state group, with
-an option to also persist the 256-bit digest. Care and creativity may need to be
-applied to the redesign of Synapse's `event_to_state_groups`, for example by
-handling total rewrites with a single pointer flip or by computing the set
-partitions (for partial or heterogeneous rewrites) in SIMD and L1 cache before
-issuing any database commands.
-
-The redaction accumulator is the function $R(E)$ defined above. Implementations
-MAY cache its lattice incrementally and SHOULD represent cached values as
-pointer-shared immutable roots, not mandatory 2048-byte copies on every state
-group. Most rooms have no currently selected redacted state events, so the
-all-zero redaction lattice is a global sentinel. Even in rooms with such
-redactions, the accumulator changes only when an effective redaction targets a
-state event selected at that DAG point, or when state resolution selects a
-different redacted/non-redacted state event for a binding. Implementations can
-therefore store many state groups pointing at the same redaction set.
-
-An implementation that caches room redaction digests MUST retain a path to
-recompute it from authoritative resolved-state membership and redaction data.
-Before classifying a redaction mismatch as peer divergence, it MUST verify or
-recompute the local derived value. A full recomputation is $O(S)$ in
-selected-state size; colocated redaction status, a compact status bitmap, or an
-index of selected redacted events can reduce its practical cost without changing
-the normative set.
-
-At multi-predecessor events, neither the primary nor the redaction lattice can
-be computed by directly combining parent lattices; both follow from the room
-version's state resolution result. The redaction accumulator's marginal work is
-checking redaction status for selected state events already enumerated to
-construct the primary lattice. Implementations SHOULD colocate that status with
-the selected state row, short event ID, or equivalent state-map metadata.
-Storing it in a separate table can turn merge construction into an avoidable
-extra scan.
-
-Creating a new state group ID (digest) from a singular delta is one subtraction
-plus one addition. A bundle of 100 deltas is 100 additions and 100 subtractions.
-
-Servers without persisted lattices can compute them on demand per-event during
-delta chain traversals or state resolution.
-
-Deployments with modest room or user counts may opt for a direct database
-migration once the wire format is stabilized.
-
-### State identifiers and local storage optimizations
-
-The following are local-only indexing optimizations with no wire-visible effect.
-They are advisory; a server MAY implement none, some, or all of them.
-
-Locally, an accumulator makes state identity path-independent instead of
-path-dependent (cf. Solana's "Accounts Lattice Hash" [^3.1.a], which computes
-rolling `O(1)` state-root identities the same way). Current homeservers trade
-read-time CPU against write-time I/O: Synapse's incrementing state group IDs
-require cache-heavy comparisons or graph traversals to differentiate groups and
-rely on background workers to deduplicate convergent states; Conduit-derived
-implementations hash sorted state lists (`ShortStateHash`) for cheap reads but
-must re-materialize, re-sort, and re-hash the full state vector on every write,
-since standard hash functions are not homomorphic.
-
-An `LtHash16` accumulator's 32-byte digest gives three optimizations instead:
-
-1. **`O(1)` state progression.** A new state group's digest is the parent's
-   cached lattice with one subtraction and one addition, collapsed — no delta
-   walk, no re-sorted materialization, independent of room size or fork depth.
-2. **Path-independent deduplication.** Lattice addition is commutative, so
-   `Base + X + Y` and `Base + Y + X` collapse to the same digest regardless of
-   DAG-branch ordering. Convergent branches can be deduplicated to one state
-   group ID via a plain unique-index or point lookup, with no dictionary
-   comparison.
-3. **Fast-path state resolution.** State resolution v2/v2.1's first step —
-   checking whether diverging tips actually differ — becomes a 32-byte
-   comparison; equal digests mean no conflict set, skipping the algorithm
-   entirely.
-
-Delta chains are still needed to materialize state for client APIs and to
-isolate the actual conflict set during resolution (a homomorphic hash cannot be
-inverted to name its summands); the accumulator only removes them from the
-write-path and the fast-path equality check.
-
 ## Potential issues
 
 ### Direct-hop survival (ease of audit)
@@ -812,33 +699,6 @@ tried to recover missing or stale state-related information over the wire. It is
 relevant here as a cautionary predecessor: this MSC keeps the repair primitive
 additive and diagnostic, rather than trying to turn remote state into an
 authoritative write target.
-
-### Reconciliation endpoint and bisection (considered and rejected)
-
-An earlier revision of this MSC defined a
-`GET /state_accumulator/{roomId}?event_id={eventId}` federation endpoint to
-query the raw accumulator lattice (and optionally a shape checksum) at arbitrary
-historical DAG points, together with an `O(log ΔD)` bisection walk over
-`prev_events` to locate the earliest divergence point. This was rejected as out
-of scope for this proposal:
-
-- **Value is thin.** The 32-byte digest is already carried in the transaction
-  payload; exposing the full 2048-byte lattice added ~3 KB responses for the
-  sole purpose of enabling homomorphic subtraction, which has no consumer once
-  the bisection walk is removed.
-- **Redundant with later MSCs.** Divergence-point lookup and enumeration/healing
-  are handled more elegantly by other proposals — MSC4511 provides graph
-  metadata and ancestor hints, and MSC4521 reconciles the missing event set
-  directly. The absence of historical resolved-state accumulators in those MSCs
-  does not justify a bespoke endpoint and bisection protocol here.
-- **Awkward semantics.** The DAG is a partial order, so bisection over forked
-  histories does not reduce to a single earliest divergence event but to a
-  frontier of candidates, undercutting the clean `git bisect` analogy.
-
-This MSC therefore confines itself to establishing a quantum-resistant wire
-agreement state hash in the transaction payload. If a future consumer needs
-historical resolved-state accumulator points, it can define a focused endpoint
-(e.g. on `/state_ids`) then.
 
 ## Security considerations
 
