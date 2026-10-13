@@ -1,80 +1,68 @@
 # MSC4521: Adaptive Set Reconciliation via PinSketch
 
-Several federation mechanisms need to know whether two servers contain the same
-set of identifiers. This MSC allows servers to decode candidate 64-bit
-fingerprints for the symmetric difference between large populations, conditional
-on successful decode verification (the accumulator is non-binding and $h_{64}$
-collisions can make distinct identifiers indistinguishable to the decoder, so
-verification cannot unconditionally detect every incorrect decode; see
-[Decode and verification](#decode-and-verification)). This MSC helps ensure
-network synchronization.
+This MSC defines a protocol primitive (synchronizing elements in a set between
+diverged servers) and one foundational applications: room federation syncs
+(including state events, redactions, and full timeline/full room event DAGs).
 
-Some consumers need that over a room's known event or resolved state set; others
-use it to synchronize key IDs between notaries, or to reconcile ephemeral and
-other identifier populations. This MSC defines the primitive once, as a named
-digest profile, so that consumers can share the field, hash derivation, wire
-encoding, and decoding contract instead of rebuilding them from scratch.
+The protocol primitive is not limited to federation. It can be later applied to
+the C2S API, but this MSC only self-references and prescribes federated uses.
 
-`algebraic_v1` couples a strata estimator, extraction sketch, and 128-bit
-accumulator into one ladder.
+The algorithm requires agreement on a population, typically a room from
+creation. One side sends a "sketch" or "strata" to the other; if the difference
+is small enough (< 20 events diverged), a single request can decode the
+differing elements. Elements are only decoded to their **high 64-bits**, meaning
+the upper quarter.
 
-It collapses 256-bit integers (ID values) over the 64-bit Galois field, encodes
-them into a syndrome of about $d \cdot \log_2 q$ bits for a size-$d$ difference,
-which is order-optimal for set reconciliation over a field of size $q = 2^{64}$,
-and performs syndrome decoding on the receiver side to recover candidate missing
-fingerprints. The decode result is not self-authenticating: an over-capacity
-decode can spuriously return the wrong set, so every successful decode MUST be
-checked against the accompanying 128-bit accumulator before it is trusted. That
-accumulator check is itself non-binding, with residual collision probability,
-and $h_{64}$ collisions can make distinct identifiers indistinguishable to the
-decoder — so verification cannot unconditionally catch every incorrect decode.
-With that caveat, the profile recovers the exact symmetric difference whenever
-it reports success and verification passes.
-
-The profile targets differences up to 4,096 elements per exchange in populations
-up to $10^7$, keeps the initial depth-0 sketch at most 256 B, and caps a fully
-saturated exchange at 32 KiB of unencoded syndrome data (~42.7 KiB wire-encoded
-as base64url), excluding object payloads. Here $q = 2^{64}$ is the size of the
-finite field used by the syndrome coordinates, so $\log_2 q = 64$. Decoding a
-capacity-$k$ node costs $O(k^2 \log_2 q)$. A difference of size $d$ spread over
-$n$ nodes therefore costs $O\!\left(\frac{d^2}{n}\log_2 q\right)$. While
-invertible Bloom lookup tables (IBLTs) achieve linear decode scaling for massive
-symmetric differences, PinSketch minimizes wire footprint and provides
-deterministic arithmetic capacity extensions without false-positive decode loops
-for differences within the target bound. Larger differences indicate frame
-misalignment rather than frontier reconciliation (see
-[Scalability](#scalability)). More capacity extends a round; it does not restart
-it.
-
-These bounds are load-bearing protocol invariants, not tuning guidance: the
-$k \le 32$ per-node cap constrains single-node CPU cost, while the 4,096-element
-aggregate cap constrains per-exchange wire size and responder work. End-to-end
-performance is therefore bounded by how many round trips it takes to walk the
-frontier, not just by the local decode cost.
+There are edge cases (i.e., where a bucket overflows or returns null) where the
+MSC does not specify behavior. These cases are left up to implementations and
+server admins. Admins should be able to configure or tune the degree to which
+buckets are extended over additional rounds of responses. The default happy path
+will fail (e.g., if `c > 4` or `c > 16`, where `c` is the symmetric difference,
+or sum of the number of events one side has but the other doesn't).
 
 ## Scope
 
-This profile defines identifier derivation, the 64-bit field and `libminisketch`
-compatibility contract, the level-0 accumulator, the syndrome sketch and its
-capacity bounds, dynamic tree extraction and the strata estimator, the
-decode-and-verify contract, capacity budgets, and the resident structure.
+The 64-bit profile is compatible byte-for-byte with `libminisketch`, but the
+128-bit spec is not.
 
-This profile does **not** define frames, negotiation, scheduling, endpoints, or
-authorization; those belong to the consuming MSC. Consumers MUST still verify
-that both sides digest the same population before comparing them.
+One of the challenges in implementing this MSC is defining start and endpoints
+(and agreeable topological orders, if not a linear population or flat set).
+Implementations should maintain a new (e.g., `h64_sketch_v1`) database column;
+the library code can sum/xor the inputs in near real time (encoding is cheap).
+Servers can optionally maintain a live "resident kernel" per-room, avoiding the
+live computation and persisting a strata and sketch across the room.
 
-The decoder returns $h_{64}$ fingerprints, not the original elements. A consumer
-MUST define a mapping from recovered fingerprints to elements. It can resolve
-fingerprints for elements it already holds locally; for remote-only elements,
-the consumer MUST define an authenticated follow-up that supplies or looks up
-the original identifiers. The digest exchange alone cannot recover a remote
-event ID from its fingerprint. This profile therefore does not, by itself,
-define an event-repair protocol.
+Since 64-bit prefixes are not universally unique, this MSC applies itself twice
+(more efficient than a single 128-bit pass) to bytes `31..24` and then to bytes
+`23..16`.
 
-The 128-bit accumulator does not prove frame agreement. Before subtracting
-strata or extraction sketches, a consuming protocol MUST verify both sides are
-comparing the same frame, snapshot, population kind, digest profile, and element
-canonicalization. If agreement cannot be established, the comparison MUST abort.
+```python
+import base64
+# room: !nD4Jy1hp0We0VmIM9ubjqWLBX_uV8YlTBBPa3a_v2uk  (#matrix-spec:matrix.org)
+e = "nD4Jy1hp0We0VmIM9ubjqWLBX_uV8YlTBBPa3a_v2uk"
+d = base64.urlsafe_b64decode(e  + "=" * (-len(e) % 4))
+print(d.hex())
+# Decoded bytes:
+# 0x9c3e09cb5869d167b456620cf6e6e3a962c15ffb95f189530413daddafefdae9
+# Split in four 8-byte chunks:
+# 0x9c3e09cb5869d167   <----\ we take the
+# 0xb456620cf6e6e3a9   <----/ largest two.
+# 0x62c15ffb95f18953
+# 0x0413daddafefdae9
+# h64_q4_sketch_v1 processes 0x9c3e09cb5869d167. h64_q3_sketch_v1 processes 0xb456620cf6e6e3a9
+# There is no h64_q2, nor h64_q1.
+q4 = d[0:8]  # bytes 0–7: most-significant 64 bits
+q3 = d[8:16] # bytes 8–15: next 64 bits
+q4i = int.from_bytes(q4, "big")  # 0x9c3e09cb5869d167
+q3i = int.from_bytes(q3, "big")  # 0xb456620cf6e6e3a9
+prefix16 = q4 + q3
+print(prefix16.hex())
+print(d[:16].hex())  # the same
+# print encoded prefix
+prefix15_b64u = base64.urlsafe_b64encode(d[:15]).rstrip(b"=").decode()
+print(prefix15_b64u)
+# nD4Jy1hp0We0VmIM9ubj
+```
 
 ## Summary of protocol bounds and recommendations
 
