@@ -136,10 +136,8 @@ backoff state.
 
 This direct-over-notary preference complements earlier federation transport and
 discovery work such as
-[MSC1711: X.509 certificate verification for federation
-connections](https://github.com/matrix-org/matrix-spec-proposals/pull/1711),
-[MSC1708: `.well-known` support for server name
-resolution](https://github.com/matrix-org/matrix-spec-proposals/pull/1708),
+[MSC1711: X.509 certificate verification for federation connections](https://github.com/matrix-org/matrix-spec-proposals/pull/1711),
+[MSC1708: `.well-known` support for server name resolution](https://github.com/matrix-org/matrix-spec-proposals/pull/1708),
 and
 [MSC1831: SRV lookups after `.well-known`](https://github.com/matrix-org/matrix-spec-proposals/pull/1831).
 Those proposals aim to make direct origin-domain verification over TLS more
@@ -525,6 +523,14 @@ cryptographic signature verification without introducing a new `valid_until_ts`
 requirement. The 7-day cache validity clamp restricts the window in which the
 key is authorized to sign new events, but does not invalidate historically
 signed events when verifying them years later.
+
+`expired_ts` is not required to be less than or equal to `valid_until_ts`. These
+timestamps have independent meanings, and a response MUST NOT be rejected only
+because `expired_ts` is later. For room versions whose signature rules consult
+both timestamps, an event's `origin_server_ts` MUST be earlier than each
+applicable limit; equivalently, the earlier timestamp bounds verification. For
+earlier room versions, only `expired_ts` supplies this historical validity
+limit.
 
 <!-- synapse-derived: complement coverage keeps the outer X-Matrix request on a
 currently valid key while separately exercising historical PDU verification on
@@ -994,8 +1000,7 @@ requirements that can be readily adopted. No API endpoints substantially change.
   [MSC4029: Fixing `X-Matrix` request authentication](https://github.com/matrix-org/matrix-spec-proposals/pull/4029),
   which clarifies current practice around direct key retrieval for federation
   request verification, and
-  [MSC3383: Include destination in `X-Matrix` Auth
-  Header](https://github.com/matrix-org/matrix-spec-proposals/pull/3383),
+  [MSC3383: Include destination in `X-Matrix` Auth Header](https://github.com/matrix-org/matrix-spec-proposals/pull/3383),
   which makes the intended destination server name explicit during federation
   authentication. Those proposals strengthen the broader "verify the named
   origin directly when possible" posture which this MSC relies upon, but are not
