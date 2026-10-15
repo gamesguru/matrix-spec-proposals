@@ -178,6 +178,8 @@ contribute one accumulated element. Redactions of timeline events, and
 redactions of state events not selected in the resolved state at `E`, contribute
 nothing.
 
+### Synergy with MSC4521: state-set sketch reconciliation
+
 This redaction accumulator answers a narrower question than history-wide
 reconciliation: do the peers agree about redactions that affect the presentation
 of the selected state at this DAG point? It intentionally does not accumulate
@@ -913,24 +915,6 @@ not required to implement this proposal.
     Propagation with Homomorphic Hashing._ IACR Cryptology ePrint Archive,
     2019/227. Available at: <https://eprint.iacr.org/2019/227>
 
-[^0.a]: See MSC4242 (State DAGs).
-
-[^0.b]:
-    Hash array mapped trie: a persistent data structure with properties of an
-    in-memory set or dictionary, achieving efficient read/write requirements via
-    "structural sharing."
-
-[^0.c]:
-    In cryptography, a _commitment_ is an opaque value (typically encrypted or
-    hashed, and unalterable) which one party generates, shares, or signs
-    (without fully revealing) that another party can later verify or
-    independently reconstruct.
-
-[^0.d]:
-    **Meta Platforms, Inc.** _folly::crypto::LtHash — Homomorphic hash using
-    lattice-based cryptography._ Facebook Folly Library. Available at:
-    <https://github.com/facebook/folly/blob/main/folly/crypto/LtHash.h>
-
 [^0.e]:
     Forum discussion and example commercial use case for an `LtHash16` function.
 
@@ -953,11 +937,6 @@ not required to implement this proposal.
 [^1.2.n2]:
     **Digital Asset (Canton).** _LtHash16 Scala Documentation._ Available at:
     <https://docs.digitalasset.com/operate/3.5/scaladoc/com/digitalasset/canton/crypto/LtHash16.html>
-
-[^3.1.a]:
-    **Solana Labs (2025).** _SIMD-0215: Accounts Lattice Hash._ Solana
-    Improvement Documents. Available at:
-    <https://github.com/solana-foundation/solana-improvement-documents/pull/215>
 
 [^4]:
     **Micciancio, D. (2002).** _Generalized Compact Knapsacks, Cyclic Lattices,
