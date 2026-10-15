@@ -527,10 +527,10 @@ signed events when verifying them years later.
 `expired_ts` is not required to be less than or equal to `valid_until_ts`. These
 timestamps have independent meanings, and a response MUST NOT be rejected only
 because `expired_ts` is later. For room versions whose signature rules consult
-both timestamps, an event's `origin_server_ts` MUST be earlier than each
-applicable limit; equivalently, the earlier timestamp bounds verification. For
-earlier room versions, only `expired_ts` supplies this historical validity
-limit.
+both timestamps, an event's `origin_server_ts` MUST be earlier than `expired_ts`
+and the `valid_until_ts` asserted while that key was active; equivalently, the
+earlier applicable timestamp bounds verification. For earlier room versions,
+only `expired_ts` supplies this historical validity limit.
 
 <!-- synapse-derived: complement coverage keeps the outer X-Matrix request on a
 currently valid key while separately exercising historical PDU verification on
