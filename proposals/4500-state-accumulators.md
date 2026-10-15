@@ -29,11 +29,9 @@ and Go[^1.2.go].
 
 The basic proposed behavior/changes in federation are:
 
-- Non-state events (messages, non-state redactions): No change, no
-  `state_hashes`.
-- State events (identical hash): Resolve using local state group.
-- State events (divergent hash): Use `minisketch` strata or full `/state_ids`
-  call
+- Non-state events (messages, non-state redactions): No change or `state_hashes`
+- State events (identical hash): Resolve using local state group
+- State events (divergent hash): Use `minisketch` strata or call `/state_ids`
 
 Changes in C2S behavior (tentative list):
 
