@@ -313,7 +313,13 @@ multiple different public key bodies for the same key ID (e.g., across
 against Synapse in TestMSC4499Key/IdenticalCrossMapIsLegal -->
 
 The same key body appearing under one key ID in both `verify_keys` and
-`old_verify_keys` is legal.
+`old_verify_keys` is legal. When this occurs, the `old_verify_keys` entry's
+`expired_ts` MUST be applied to that key ID: its presence in `verify_keys` MUST
+NOT override or reset the retirement timestamp. For historical event
+verification, the key MUST be treated as retired at `expired_ts`; the duplicate
+active entry does not extend the period for which events signed by that key are
+valid. The key body remains the same binding in both maps, so this is not a key
+ID collision.
 
 <!-- /synapse-derived -->
 
