@@ -106,15 +106,14 @@ The top-level component hashes `prev_events_hash`, `auth_events_hash`,
 leaf-hash construction above. `state_predecessors_hash` hashes the field named
 `prev_state_events` when the room version defines State DAGs. For this Part C
 commitment, a room version without State DAGs hashes `prev_events`; the adopting
-room version takes on MSC4242, so this fallback does not apply to it. This
-Part C rule is distinct from MSC4500's resolution-input accumulator, which
-encodes an empty list when `prev_state_events` is undefined.
-`state_predecessors_hash` is never the leaf hash of a literal `null` for any
-room version this MSC can adopt into. `content_hash` is instead the `inner_hash`
-combination of `redacted_content_hash` and
-`redactable_content_hash`, each of which is itself a leaf hash over the room
-version's redaction-surviving and redaction-stripped event body fields
-respectively, as shown above.
+room version takes on MSC4242, so this fallback does not apply to it. This Part
+C rule is distinct from MSC4500's resolution-input accumulator, which encodes an
+empty list when `prev_state_events` is undefined. `state_predecessors_hash` is
+never the leaf hash of a literal `null` for any room version this MSC can adopt
+into. `content_hash` is instead the `inner_hash` combination of
+`redacted_content_hash` and `redactable_content_hash`, each of which is itself a
+leaf hash over the room version's redaction-surviving and redaction-stripped
+event body fields respectively, as shown above.
 
 The domain-separation strings use the stable MSC identifier `msc4511` and are
 part of the event ID derivation. Implementations MUST NOT use the unstable

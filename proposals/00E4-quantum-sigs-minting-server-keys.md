@@ -408,8 +408,8 @@ unpadded base64url encoding of the first 16 bytes of that final `key_id`.
 ### Graph derivation
 
 This section records the historical pre-profile construction. Its action tag is
-distinct from the normative profile tag above so the two seed derivations
-cannot be conflated.
+distinct from the normative profile tag above so the two seed derivations cannot
+be conflated.
 
 A given graph contains a 42-cycle only with some probability, so the prover
 iterates the nonce until the resulting graph is solvable. For each nonce,
@@ -981,8 +981,8 @@ Field semantics:
   full 32-byte SHA-256 `key_id` derived from that observation's canonical
   minting object under this profile. It distinguishes colliding bodies that
   share the truncated `short_key_id` and is used for unordered deduplication.
-  When the corresponding full response is embedded, verifiers MUST recompute
-  the minting-derived digest and reject a mismatch.
+  When the corresponding full response is embedded, verifiers MUST recompute the
+  minting-derived digest and reject a mismatch.
 - `server_key_package_sha256` is the unpadded base64url-encoded SHA-256 digest
   of that observation's origin `/_matrix/key/v2/server` response, after Matrix
   Canonical JSON serialization with `signatures` and `unsigned` removed,

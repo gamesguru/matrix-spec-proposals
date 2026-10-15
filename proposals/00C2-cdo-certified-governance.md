@@ -15,10 +15,9 @@ Resolution v2.
 ## V3 resolution rules
 
 The rules in this section define the V3 behavior used by this room version;
-implementations MUST NOT rely on an unspecified external meaning of
-"Rezzy V3.0.0". All comparisons use verified event data and exact causal
-reachability. Timestamps, depth, and arrival order MUST NOT establish causality
-or authority.
+implementations MUST NOT rely on an unspecified external meaning of "Rezzy
+V3.0.0". All comparisons use verified event data and exact causal reachability.
+Timestamps, depth, and arrival order MUST NOT establish causality or authority.
 
 For each state key, the candidates are its causally maximal admitted writers.
 The resolver selects the maximum candidate by the following lexicographic rank:
@@ -32,19 +31,19 @@ polarity. Other events are neutral. Power-level events have governance
 specificity, membership events membership specificity, join-rule events access
 policy specificity, and other state events generic-state specificity.
 
-In each repair round, the resolver selects one candidate per state key and
-forms an immutable provisional state from all selections. It checks every
-selected event against that same state, including ordinary authorization and
-the cross-key revocation rule below. A revocation by sender $s$ against user $u$
-may suppress $u$'s unrelated concurrent event only when $s$'s power level is
+In each repair round, the resolver selects one candidate per state key and forms
+an immutable provisional state from all selections. It checks every selected
+event against that same state, including ordinary authorization and the
+cross-key revocation rule below. A revocation by sender $s$ against user $u$ may
+suppress $u$'s unrelated concurrent event only when $s$'s power level is
 strictly greater than $u$'s power level both in the revocation's canonical
 branch-auth snapshot and in the current provisional state. If either comparison
 is false or unavailable, the revocation does not suppress that event. The
-resolver removes all failing events simultaneously, then repeats selection.
-When a round removes none, the
-provisional state is final. If any causal or authorization fact needed by these
-rules is unavailable, resolution is incomplete and MUST be deferred; missing
-information MUST NOT be treated as concurrency or as authorization success.
+resolver removes all failing events simultaneously, then repeats selection. When
+a round removes none, the provisional state is final. If any causal or
+authorization fact needed by these rules is unavailable, resolution is
+incomplete and MUST be deferred; missing information MUST NOT be treated as
+concurrency or as authorization success.
 
 ## Motivation
 
@@ -125,10 +124,10 @@ kick of `B` by `A`:
   the later creator grant may restore B according to its own auth.
 - If the grant is causally before the kick, ordinary authorization applies; this
   proposal grants B no tenure.
-- If they are concurrent and A's power level in the kick's canonical
-  branch-auth snapshot is no greater than B's newly certified power level, the
-  grant dominates the kick. Otherwise the special grant rule does not apply;
-  both events are handled by the V3 selection and authorization rules above.
+- If they are concurrent and A's power level in the kick's canonical branch-auth
+  snapshot is no greater than B's newly certified power level, the grant
+  dominates the kick. Otherwise the special grant rule does not apply; both
+  events are handled by the V3 selection and authorization rules above.
 
 In the concurrent case the resolver MUST retain the certificate's membership
 witness and grant as the cross-key governance result and MUST NOT admit the

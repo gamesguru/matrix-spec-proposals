@@ -232,21 +232,20 @@ keys that agree on the first $5k$ routing bits is a birthday search costing
 about $2^{(5k/2)}$ hash evaluations, up to the $2^{128}$ work needed for a full
 256-bit collision. Full-depth exhaustion is computationally infeasible, but a
 shallow-prefix collision is substantially cheaper than matching a fixed key's
-prefix.
-The threat model assumes (1) the key is per-room, so a precomputed collision set
-for one room does not transfer to another; and (2) implementations locally hash
-keys against the namespace's structural_key before routing, rather than
-accepting unkeyed wire-derived routing hashes. Because the key is public and
-fixed to `room_id`, an attacker who already knows the target room can precompute
-a shallow-prefix collision set for it in advance — the per-room keying stops
-that work from being reused against other rooms, it does not prevent a targeted
-attacker from grinding a few extra levels of depth against a single chosen room.
-That residual cost (seconds of compute for a handful of levels, per the
-$2^{(5k)}$ bound above) is accepted as out of scope: full-depth exhaustion
-remains infeasible, and if this bound becomes reachable in practice, it is a
-server-side rate-limiting or admission problem, not something later versions of
-this key scheme are expected to close. No such rate-limiting or admission
-control is specified or implemented by this proposal or its reference
+prefix. The threat model assumes (1) the key is per-room, so a precomputed
+collision set for one room does not transfer to another; and (2) implementations
+locally hash keys against the namespace's structural_key before routing, rather
+than accepting unkeyed wire-derived routing hashes. Because the key is public
+and fixed to `room_id`, an attacker who already knows the target room can
+precompute a shallow-prefix collision set for it in advance — the per-room
+keying stops that work from being reused against other rooms, it does not
+prevent a targeted attacker from grinding a few extra levels of depth against a
+single chosen room. That residual cost (seconds of compute for a handful of
+levels, per the $2^{(5k)}$ bound above) is accepted as out of scope: full-depth
+exhaustion remains infeasible, and if this bound becomes reachable in practice,
+it is a server-side rate-limiting or admission problem, not something later
+versions of this key scheme are expected to close. No such rate-limiting or
+admission control is specified or implemented by this proposal or its reference
 implementation — this is an explicitly open operational concern for homeserver
 deployments, not a solved mitigation this spec is deferring to. If maximum depth
 is reached during insertion, the builder MUST return an error rather than

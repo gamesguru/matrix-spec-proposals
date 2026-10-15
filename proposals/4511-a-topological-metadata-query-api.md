@@ -420,10 +420,10 @@ to a single `room_id`, emitting it in every row is redundant dead weight.
 If a server does not know a dense field, does not store it efficiently, or
 declines to disclose it, it emits `null` in that position. Every event row MUST
 have exactly the length and field order of `event_fields`. Diagnostic sidecars
-(`edge_errors` and `start_event_errors`) are not dense fields: they are
-returned only when named in `include`, as maps keyed by event ID. A server MUST
-NOT repeat a requested dense field in `event_fields`. Dense fields unavailable
-for every returned event MAY be omitted from `event_fields` except `event_id`.
+(`edge_errors` and `start_event_errors`) are not dense fields: they are returned
+only when named in `include`, as maps keyed by event ID. A server MUST NOT
+repeat a requested dense field in `event_fields`. Dense fields unavailable for
+every returned event MAY be omitted from `event_fields` except `event_id`.
 Requesters MUST ignore unrecognized field names while preserving positional
 alignment. A room version or extension MAY define additional queryable fields;
 its request schema extends the v1 core schema, so the core schema's open top
@@ -672,13 +672,13 @@ Edge targets that cannot be traversed are reported in `edge_errors`:
 - `truncated`: the edge target was not inspected because a limit or work budget
   was reached.
 
-When `start_event_errors` is requested, the response MUST include a map keyed
-by each omitted seed event ID. Its value is `wrong_room` only when the
-requester is authorized to learn that the seed belongs to another room;
-otherwise the value MUST be `not_available`, which also covers unknown or
-invisible seeds. Malformed seed IDs fail the request with `M_INVALID_PARAM` and
-are never reported in this map. If the sidecar was not requested, an omitted
-seed MUST cause `limited: true`.
+When `start_event_errors` is requested, the response MUST include a map keyed by
+each omitted seed event ID. Its value is `wrong_room` only when the requester is
+authorized to learn that the seed belongs to another room; otherwise the value
+MUST be `not_available`, which also covers unknown or invisible seeds. Malformed
+seed IDs fail the request with `M_INVALID_PARAM` and are never reported in this
+map. If the sidecar was not requested, an omitted seed MUST cause
+`limited: true`.
 
 #### Federation authorization and trust model
 

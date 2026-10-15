@@ -429,8 +429,8 @@ decoder.
 Stratum $s_i$ contains the same odd syndrome coordinates $s_1$ through $s_{15}$
 as an extraction sketch, but only for elements whose $h_{64}(e)$ has exactly $i$
 trailing zero bits when $i < 31$. Stratum 31 contains every value with 31 or
-more trailing zero bits. Thus each stratum has probability $2^{-(i+1)}$ for
-each independently uniform $h_{64}$ value, including the stratum-31 tail. Each
+more trailing zero bits. Thus each stratum has probability $2^{-(i+1)}$ for each
+independently uniform $h_{64}$ value, including the stratum-31 tail. Each
 stratum is a 64-byte sketch.
 
 Two peers XOR corresponding strata to estimate $d$ before choosing between a
@@ -456,9 +456,9 @@ and MUST pair the result with an explicit `low_confidence` indicator whenever
 the $\max$ clamps (i.e. whenever $T \le k$) — precisely the cases where the
 estimate is driven by the observed overflow threshold rather than by the decoded
 measurement itself. It is a low-confidence sizing estimate, not a guaranteed
-upper or lower bound. Consumers MAY use a low-confidence estimate to
-size an initial extraction request the same as an ordinary estimate, or MAY
-instead provision a smaller-than-indicated starting capacity and rely on
+upper or lower bound. Consumers MAY use a low-confidence estimate to size an
+initial extraction request the same as an ordinary estimate, or MAY instead
+provision a smaller-than-indicated starting capacity and rely on
 `capacity_exceeded` to trigger a split; consumers MUST NOT, on confidence
 grounds alone, treat a low-confidence estimate as grounds to refuse a `sketch`
 exchange outright — a consuming protocol's own budget precondition over the
@@ -470,10 +470,10 @@ be collapsed into the $\max(T, k+1) \cdot 2^r$ case above: stratum 31 is the
 catch-all for every element with 31 or more trailing zero bits, so its own
 expected population exceeds $k$ only when $d$ is on the order of
 $(k+1) \cdot 2^{31} \approx 1.9 \times 10^{10}$ — far past any divergence this
-profile is meant to size. This is genuine saturation:
-the estimator has no usable signal at all. The estimator MUST return `null` in
-place of an integer estimate; consumers MUST treat `null` as unmeasurable, never
-as a literal count, and MUST NOT begin an extraction exchange sized from it.
+profile is meant to size. This is genuine saturation: the estimator has no
+usable signal at all. The estimator MUST return `null` in place of an integer
+estimate; consumers MUST treat `null` as unmeasurable, never as a literal count,
+and MUST NOT begin an extraction exchange sized from it.
 
 The estimator is advisory. It MUST NOT override a consumer's population check,
 and it MUST NOT substitute for 128-bit accumulator verification of a decoded
@@ -503,8 +503,8 @@ comparison is correct, nor does it replace decoding or tree splitting.
 
 ## Decode and verification
 
-A decoder recovers up to $k$ elements from a capacity-$k$ syndrome residual.
-It returns `decoded` only when root finding succeeds and re-encoding the roots
+A decoder recovers up to $k$ elements from a capacity-$k$ syndrome residual. It
+returns `decoded` only when root finding succeeds and re-encoding the roots
 reproduces the residual syndrome. It returns `capacity_exceeded` only when the
 well-formed residual's minimal recurrence degree is greater than $k$. Any other
 failure to produce a syndrome-consistent root set is `decode_failed`. These
@@ -517,10 +517,9 @@ lacks. Let $D_{local}$ and $D_{remote}$ be that peer's and its counterpart's
 node-summary digests for $N$, respectively, and let $A(\cdot)$ be the XOR of
 $h_{128}$ over a set of elements. For a fixed frame,
 $D_{local} \oplus D_{remote} = A(L) \oplus A(M)$ over the roots decoded from
-$N$. A node
-whose verification fails is split, or reported as failed at the depth cap,
-without affecting its siblings; the consuming protocol falls back for that
-node's prefix only. The peer cannot compute $A(M)$ until it holds the
+$N$. A node whose verification fails is split, or reported as failed at the
+depth cap, without affecting its siblings; the consuming protocol falls back for
+that node's prefix only. The peer cannot compute $A(M)$ until it holds the
 identifiers for $M$, so verification has two phases and the result MUST NOT be
 admitted before phase 2 completes.
 
@@ -530,18 +529,18 @@ _Phase 1, at decode time._ The decode MUST be rejected unless:
   sketch reproduces the residual syndrome (an $O(k^2)$ check);
 - every decoded root lies inside the node, that is, its leading `depth` bits
   equal `prefix`;
-- $\mathrm{count}_{local} - \mathrm{count}_{remote} = |L| - |M|$, using the
-  two node summaries for a frame snapshot both sides digested, where $|L|$ and
-  $|M|$ count decoded roots, not resolved elements (a colliding shared element
-  can make a root land in the wrong set, and this check rejects that before any
+- $\mathrm{count}_{local} - \mathrm{count}_{remote} = |L| - |M|$, using the two
+  node summaries for a frame snapshot both sides digested, where $|L|$ and $|M|$
+  count decoded roots, not resolved elements (a colliding shared element can
+  make a root land in the wrong set, and this check rejects that before any
   fetch); and
 - if $M$ is empty, $D_{local} \oplus D_{remote} = A(L)$.
 
 _Phase 2, after the consumer's authenticated follow-up._ The follow-up returns
 the identifiers for $M$. The peer MUST check that every returned identifier
 re-derives to one of the roots in $M$, that every root in $M$ is covered exactly
-once, and that $D_{local} \oplus D_{remote} = A(L) \oplus A(M)$. On any
-failure the node's result MUST be discarded and the consumer MUST fall back to its
+once, and that $D_{local} \oplus D_{remote} = A(L) \oplus A(M)$. On any failure
+the node's result MUST be discarded and the consumer MUST fall back to its
 non-reconciliation recovery path for that node's prefix. A phase-2 result is
 bound to its node: a follow-up for one node MUST NOT be applied to another.
 
@@ -570,7 +569,8 @@ missing even syndromes are derived or implied. Implementations MAY use
 Berlekamp-Massey or an equivalent recurrence solver to derive a locator
 polynomial. Before decoding, a receiver MUST reject malformed frame or request
 structure, including a wrong syndrome length, out-of-range field elements,
-invalid node summaries, or invalid request shape. Such input MUST NOT be retried.
+invalid node summaries, or invalid request shape. Such input MUST NOT be
+retried.
 
 For a structurally valid residual, a minimal recurrence degree greater than $k$
 returns `capacity_exceeded` and MAY trigger child requests. This status does not

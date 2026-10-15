@@ -52,13 +52,13 @@ new active epoch, governance participants, threshold, and previous checkpoint
 ID. Every governance operation is a checkpoint transition, even when it leaves
 the roster and threshold unchanged.
 
-For clarity, the governance operation is the **successor checkpoint event**;
-the checkpoint it advances is its **parent checkpoint**. In the wire format,
-the `checkpoint` field names the parent checkpoint, while the governance event
+For clarity, the governance operation is the **successor checkpoint event**; the
+checkpoint it advances is its **parent checkpoint**. In the wire format, the
+`checkpoint` field names the parent checkpoint, while the governance event
 itself records the successor checkpoint.
 
-**Certificate** is a threshold signature over one exact operation and its
-parent checkpoint. The room version fixes its message encoding and verification.
+**Certificate** is a threshold signature over one exact operation and its parent
+checkpoint. The room version fixes its message encoding and verification.
 
 **Slot** is `(room_id, parent_checkpoint_id)`. A signer MUST issue at most one
 signature share for a slot. This deliberately serializes governance: there is
@@ -101,11 +101,11 @@ Every governance operation MUST carry this signed extension:
 all signed event fields, including room ID, type, state key, sender, content,
 causal/state references, checkpoint ID, epoch, and slot, with `signatures` and
 `unsigned` omitted as required by Matrix event signing. Before hashing, remove
-both `operation_hash` and `certificate` from the
-`tk.nutra.quorum_governance` extension. This projection avoids self-reference
-while binding every other signed operation field and extension field. The
-certificate is verified over the resulting operation hash. A certificate for
-one target, checkpoint, or transition MUST NOT validate for another.
+both `operation_hash` and `certificate` from the `tk.nutra.quorum_governance`
+extension. This projection avoids self-reference while binding every other
+signed operation field and extension field. The certificate is verified over the
+resulting operation hash. A certificate for one target, checkpoint, or
+transition MUST NOT validate for another.
 
 The governance event itself becomes the next checkpoint. It contains the
 monotonically increasing epoch, previous checkpoint ID, canonical participant
@@ -174,11 +174,11 @@ that prevents a threshold from communicating. Allowing partitioned unilateral
 governance would recreate the indistinguishability problem.
 
 This room version defines no in-protocol recovery from loss of a signing
-threshold. If a threshold is permanently lost, no further governance
-transitions can be certified and the room's governance is frozen. Recovery
-requires migration to a different room under a separately specified protocol;
-an uncertified recovery checkpoint, timestamp, server assertion, or new fork
-MUST NOT bypass the predecessor-certificate chain.
+threshold. If a threshold is permanently lost, no further governance transitions
+can be certified and the room's governance is frozen. Recovery requires
+migration to a different room under a separately specified protocol; an
+uncertified recovery checkpoint, timestamp, server assertion, or new fork MUST
+NOT bypass the predecessor-certificate chain.
 
 ## Security considerations
 
