@@ -241,8 +241,11 @@ newest to oldest for `direction: backwards`.
 The decoded canonical event stream is the concatenation of those length-prefixed
 canonical JSON byte strings. `canonical_events_sha256` is computed over that
 decoded stream and encoded as unpadded standard Base64 (RFC 4648 §4).
-`content_sha256` is computed over `chunk_stream`, excluding the manifest length
-and manifest bytes, and encoded as unpadded standard Base64 (RFC 4648 §4).
+`content_sha256` is computed over the complete original raw `chunk_stream`,
+excluding the manifest length and manifest bytes, and encoded as unpadded
+standard Base64 (RFC 4648 §4). A resumed response does not redefine this hash
+over its retransmitted suffix: the receiver combines its previously verified
+prefix with the received suffix before checking the global `content_sha256`.
 `canonical_events_sha256` duplicates the per-chunk `decoded_sha256` coverage,
 but is retained as defense-in-depth over the complete decoded event sequence and
 event order.

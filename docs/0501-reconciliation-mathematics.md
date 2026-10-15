@@ -148,7 +148,8 @@ Let `A` and `B` be the event sets held by two peers, both restricted to the same
 
 ### Theorem 3: closure criterion
 
-For `R \subseteq B \\ A`, the recovered set `A \cup R` is closed if and only if
+Assume `A` is `\Phi`-closed. For `R \subseteq B \\ A`, the recovered set
+`A \cup R` is closed if and only if
 
 $$
 \forall e \in R:\quad
@@ -646,14 +647,15 @@ room-directed requests. Then
 
 $$
 \frac{\ln\delta}
-{(1-\rho)\lfloor T/P_r\rfloor
- \ln\left(1-q_{\mathrm{reach}}q_{\mathrm{frame}}q_{\mathrm{hold}}\right)}
+{\lfloor T/P_r\rfloor
+ \ln\left(1-(1-\rho)q_{\mathrm{reach}}q_{\mathrm{frame}}q_{\mathrm{hold}}\right)}
 \leq f \leq
 \frac{P C}{R_{\mathrm{active}}\alpha}.
 $$
 
 The lower bound is Corollary 10.2 with useful-peer probability factored into
-measurable components and persistent offline slots discounted. The upper bound
+measurable components; each scheduled slot is useful with probability
+`(1-\rho)q_reach q_frame q_hold`. The upper bound
 is the inbound load constraint solved for fanout. `N` appears in neither bound:
 under constant event-specific `q`, the connectivity ratio `f/N` tends to zero as
 the room grows.

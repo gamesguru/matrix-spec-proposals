@@ -227,9 +227,12 @@ or the room directory). This is a deliberate choice: it gives every server
 processing the same room the same namespace with no key distribution or rotation
 problem, at the cost of not hiding the namespace from a prospective attacker
 before they join or observe the room. This is safe for HAMT routing because
-BLAKE2b-256 provides 128-bit collision resistance: grinding a shallow-prefix
-collision (k levels of 5-bit agreement) costs $2^{(5k)}$ hash evaluations, and
-full-depth exhaustion (52 levels = 2^260 hashes) is computationally infeasible.
+BLAKE2b-256 provides 128-bit collision resistance: finding a pair of distinct
+keys that agree on the first $5k$ routing bits is a birthday search costing
+about $2^{(5k/2)}$ hash evaluations, up to the $2^{128}$ work needed for a full
+256-bit collision. Full-depth exhaustion is computationally infeasible, but a
+shallow-prefix collision is substantially cheaper than matching a fixed key's
+prefix.
 The threat model assumes (1) the key is per-room, so a precomputed collision set
 for one room does not transfer to another; and (2) implementations locally hash
 keys against the namespace's structural_key before routing, rather than

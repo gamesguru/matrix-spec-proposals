@@ -31,8 +31,11 @@ A compatible future room version modifies event hashing to generate an
 - `auth_events_hash`: canonical hash of the event's `auth_events`;
 - `state_predecessors_hash`: canonical hash of the event's state-predecessor
   edges. In room versions defining State DAGs, this is the canonical hash of
-  `prev_state_events`; in earlier room versions, it is the canonical hash of
-  `prev_events` (the fallback state-predecessor relation from MSC4500);
+  `prev_state_events`; for a room version that adopts Part C without defining
+  State DAGs, Part C uses the canonical hash of `prev_events`. This fallback is
+  specific to Part C's event-identity commitment and does not change MSC4500's
+  resolution-input accumulator rule, which encodes an empty list when the room
+  version does not define `prev_state_events`;
 - `event_header_root`: Merkle root over routing and authorship fields:
   `room_id`, `sender_localpart`, `sender_domain`, `type`, `state_key`,
   `redacts`, `depth`, and `origin_server_ts`;
@@ -101,13 +104,14 @@ is the UTF-8 encoding of the canonical JSON value; and
 The top-level component hashes `prev_events_hash`, `auth_events_hash`,
 `state_predecessors_hash`, and `other_signed_fields_hash` are computed with the
 leaf-hash construction above. `state_predecessors_hash` hashes the field named
-`prev_state_events` when the room version defines State DAGs. Every other room
-version defines `prev_events`, so the fallback in that case is always to hash
-`prev_events`. (The adopting room version takes on MSC4242, so this fallback
-does not fire there; a pre-MSC4242 adoption would differ from MSC4500, which
-encodes an empty list.) `state_predecessors_hash` is never the leaf hash of a
-literal `null` for any room version this MSC can adopt into. `content_hash` is
-instead the `inner_hash` combination of `redacted_content_hash` and
+`prev_state_events` when the room version defines State DAGs. For this Part C
+commitment, a room version without State DAGs hashes `prev_events`; the adopting
+room version takes on MSC4242, so this fallback does not apply to it. This
+Part C rule is distinct from MSC4500's resolution-input accumulator, which
+encodes an empty list when `prev_state_events` is undefined.
+`state_predecessors_hash` is never the leaf hash of a literal `null` for any
+room version this MSC can adopt into. `content_hash` is instead the `inner_hash`
+combination of `redacted_content_hash` and
 `redactable_content_hash`, each of which is itself a leaf hash over the room
 version's redaction-surviving and redaction-stripped event body fields
 respectively, as shown above.
@@ -350,7 +354,7 @@ populations; proving equality still requires the root hash.
 
 Of the operations above, inclusion and non-inclusion proof generation and
 verification are implemented in both reference implementations (see "Draft
-causal sparse Merkle sum trie vectors" above). The empty-run compression scheme
+causal sparse Merkle sum trie vectors" below). The empty-run compression scheme
 is additionally implemented in `rezzy`
 (`merkle::causal::{compress_causal_path, decompress_causal_path}`), matching the
 `(start_depth, length)` semantics specified above, but not yet in

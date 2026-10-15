@@ -89,9 +89,14 @@ The following signing algorithms are recognized for Matrix federation:
 
 <!-- markdownlint-enable MD013 -->
 
-For transition-period membership checks, implementations MUST treat
-`tk.nutra.msc45xx.fndsa512` as equivalent to `fndsa512`, or normalize that
-unstable identifier to `fndsa512` before checking the allowlist.
+While MSC00E4 is under consideration and has not yet been incorporated into
+the Matrix specification, a server implementing MSC00E4 MUST accept
+`tk.nutra.msc45xx.fndsa512` as an alias for `fndsa512` when checking
+federation key-response algorithms. Once MSC00E4 is incorporated into the
+Matrix specification, the alias period ends and the stable identifier is used.
+This alias rule does not add the unstable identifier to the Room Version N
+signature allowlist: Room Version N recognizes only `ed25519` and, if MSC00E4
+is incorporated before Room Version N is finalized, `fndsa512`.
 
 All other algorithm identifiers — including but not limited to custom elliptic
 curves, RSA-based schemes, vendor-specific key types, and any algorithm not

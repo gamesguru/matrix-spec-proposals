@@ -407,6 +407,10 @@ unpadded base64url encoding of the first 16 bytes of that final `key_id`.
 
 ### Graph derivation
 
+This section records the historical pre-profile construction. Its action tag is
+distinct from the normative profile tag above so the two seed derivations
+cannot be conflated.
+
 A given graph contains a 42-cycle only with some probability, so the prover
 iterates the nonce until the resulting graph is solvable. For each nonce,
 compute:
@@ -414,7 +418,7 @@ compute:
 ```text
 SHA-256(
     canonical_json({
-        "action": "tk.nutra.msc45xx.serverkey.v1.graph",
+        "action": "fn-dsa-key-graph",
         "public_key": "<unpadded-base64-fn-dsa-512-pubkey>",
         "server_name": "example.com"
     }) || uint64_le(nonce)
@@ -973,9 +977,12 @@ Field semantics:
   `key_id` in both `first` and `conflicting` entries equals
   `<algorithm>:<short_key_id>` and MUST reject any record where `key_id` does
   not match.
-- `full_key_id` in each observation is the unpadded base64url 32-byte SHA-256
-  Key ID digest computed over that observation's key body, providing a unique
-  full-digest identifier for collision proof and unordered deduplication.
+- `full_key_id` in each observation is the unpadded base64url encoding of the
+  full 32-byte SHA-256 `key_id` derived from that observation's canonical
+  minting object under this profile. It distinguishes colliding bodies that
+  share the truncated `short_key_id` and is used for unordered deduplication.
+  When the corresponding full response is embedded, verifiers MUST recompute
+  the minting-derived digest and reject a mismatch.
 - `server_key_package_sha256` is the unpadded base64url-encoded SHA-256 digest
   of that observation's origin `/_matrix/key/v2/server` response, after Matrix
   Canonical JSON serialization with `signatures` and `unsigned` removed,
@@ -1038,6 +1045,8 @@ len16(short_key_id) ||
 short_key_id ||
 len16(first.key_id) ||
 first.key_id ||
+len16(first.full_key_id) ||
+first.full_key_id ||
 len16(first.server_key_package_sha256) ||
 first.server_key_package_sha256 ||
 uint64_be(first.first_observed_ts) ||
@@ -1045,6 +1054,8 @@ len16(first.observed_via) ||
 first.observed_via ||
 len16(conflicting.key_id) ||
 conflicting.key_id ||
+len16(conflicting.full_key_id) ||
+conflicting.full_key_id ||
 len16(conflicting.server_key_package_sha256) ||
 conflicting.server_key_package_sha256 ||
 uint64_be(conflicting.first_observed_ts) ||
@@ -1062,9 +1073,9 @@ verifiers MUST verify that `key_id` equals `<algorithm>:<short_key_id>` before
 using it.
 
 - Dedup identity: a record is identified by the tuple
-  `(observed_server_name, algorithm, short_key_id, first.key_id, conflicting.key_id)`,
-  with the `key_id` pair treated as unordered. A notary MUST NOT emit more than
-  one record for the same identity within a single response; consumers
+  `(observed_server_name, algorithm, short_key_id, first.full_key_id, conflicting.full_key_id)`,
+  with the full digest pair treated as unordered. A notary MUST NOT emit more
+  than one record for the same identity within a single response; consumers
   aggregating records from multiple sources or over time MUST deduplicate on
   this identity.
 - Retention: notaries SHOULD retain equivocation records at least as long as

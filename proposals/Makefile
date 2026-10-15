@@ -36,10 +36,12 @@ QDF_NORMALIZER ?= ../tools/normalize_pdf_qdf.pl
 pdf:
 	$(require_f)
 	set -e; \
-	title="$$(sed -n '/^# /{s/^# //p;q;}' "$(f)")"; \
+	title="$$(awk '/^# / { sub(/^# /, ""); print; exit } /^=+[[:space:]]*$$/ { print previous; exit } /^[[:space:]]*$$/ { next } { previous = $$0 }' "$(f)")"; \
 	raw_pdf="$(f).tmp.raw.pdf"; \
 	qdf_pdf="$(f).tmp.qdf.pdf"; \
 	norm_pdf="$(f).tmp.norm.qdf.pdf"; \
+	final_tmp="$(f).tmp.final.pdf"; \
+	trap 'rm -f "$$raw_pdf" "$$qdf_pdf" "$$norm_pdf" "$$final_tmp"' EXIT; \
 	SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" FORCE_SOURCE_DATE=1 \
 	pandoc "$(f)" -o "$$raw_pdf" \
 	  --pdf-engine=xelatex \
@@ -56,8 +58,8 @@ pdf:
 	  -M keywords="commit $(GIT_COMMIT)"; \
 	"$(QPDF)" --qdf --object-streams=disable "$$raw_pdf" "$$qdf_pdf"; \
 	perl "$(QDF_NORMALIZER)" "$$qdf_pdf" "$$norm_pdf"; \
-	"$(QPDF)" --deterministic-id --linearize "$$norm_pdf" "$(f).pdf"; \
-	rm -f "$$raw_pdf" "$$qdf_pdf" "$$norm_pdf"
+	"$(QPDF)" --deterministic-id --linearize "$$norm_pdf" "$$final_tmp"; \
+	mv "$$final_tmp" "$(f).pdf"; \
 
 .PHONY: sign
 sign:

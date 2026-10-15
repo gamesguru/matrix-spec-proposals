@@ -157,9 +157,9 @@ the requesting server.
 For EDU types with a clear origin server, the responding server MUST be
 authoritative for the returned entries. In practice, that means `m.presence` and
 `m.device_list_update` entries MUST be sourced from the user's homeserver, and
-`m.receipt` / `m.typing` entries MUST be sourced from the authoritative room
-server for that stream. Requesters MUST treat entries from a non-authoritative
-server as invalid.
+`m.receipt` entries MUST be sourced from the authoritative room server for that
+stream. `m.typing` is excluded from reconciliation as transient state.
+Requesters MUST treat entries from a non-authoritative server as invalid.
 
 **Authorization (Privacy):**
 

@@ -2,6 +2,14 @@
 
 _A formal treatment, with application to Matrix federation and MSC0501_
 
+> **Historical draft analysis:** The protocol critique below was written against
+> an earlier MSC0501 design that used windowed Bloom filters. The current
+> [MSC0501](../proposals/0501-federation-room-gossip-reconciliation.md) uses
+> `extremity` and `sketch` diff modes with the `algebraic_v1` profile from
+> [MSC4521](../proposals/4521-algebraic-set-reconciliation.md); it rejects the
+> Bloom design discussed here. Bloom-specific claims below describe that
+> superseded draft, not the current protocol.
+
 ---
 
 ## Abstract
@@ -271,7 +279,8 @@ $s_{2i} = s_i^2$ in characteristic 2; they carry no information. Then:
 > coordinate projection, and:
 >
 > - $\sigma_1$ **is** the XOR accumulator: $s_1 = \bigoplus_{e \in S} h(e)$.
->   MSC0501's `room_xor_sum` is $\sigma_1$ at $\ell = 128$.
+>   MSC0501's `digest` field with `digest_type: algebraic_v1` carries the
+>   profile's 128-bit accumulator at $\ell = 128$.
 > - $\sigma_1$ computed on a partition of $\mathcal{U}$ into $b$ blocks is the
 >   bucketed digest.
 > - $\sigma_k$ is exactly a PinSketch of capacity $k$: Berlekamp–Massey recovers

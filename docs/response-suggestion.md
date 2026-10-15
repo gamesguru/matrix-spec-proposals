@@ -1,13 +1,9 @@
 # Rationale: Duplicate JSON key detection for key responses
 
-A SHOULD is likely too weak for duplicate JSON key detection in key response
-payloads, for the following reasons: **The MSC already says MUST at
-[proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L299-L313):**
-
-> _"A single key response payload MUST NOT contain multiple different public key
-> bodies for the same key ID (e.g., across `verify_keys` and `old_verify_keys`,
-> **or duplicated within the same dictionary**) ... the entire response MUST be
-> rejected as malformed."_
+A previous draft of this note argued that a SHOULD was too weak. The current
+MSC already mandates raw-byte duplicate-key rejection throughout the complete
+response document, so that argument is obsolete. See the current requirement
+in [MSC4499](../proposals/4499-key-caching.md#L344-L354).
 
 So the normative requirement is already MUST reject. The only question is
 whether _detecting_ it should be SHOULD or MUST. I'd argue: keep the MUST
@@ -32,19 +28,8 @@ reject, and upgrade the detection guidance too. Here's the case:
    get exactly the parser-divergence attack the MSC is trying to prevent — just
    at a different layer.
 
-**Recommendation:**
-
-The canonical proposal in
-[proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L328-L335)
-enforces the scoped MUST mandate for key response payloads:
-
-```text
-Implementations MUST employ a JSON parser or pre-processing step capable of
-detecting duplicate keys within a single JSON object for key response payloads
-(/_matrix/key/v2/server and /_matrix/key/v2/query responses), as standard JSON
-parsers in most languages silently deduplicate them. This requirement is specific
-to key response payloads due to their cryptographic sensitivity; it does not
-impose a general duplicate-key detection mandate on all Matrix JSON parsing.
-The cross-map collision check (same key ID appearing in both verify_keys and
-old_verify_keys with different key material) MUST be implemented regardless.
-```
+**Recommendation:** No amendment is needed. The current proposal already
+requires duplicate-key rejection on the raw bytes before canonicalization, at
+any depth throughout the response document. That requirement is stronger than
+the earlier scoped wording this note proposed. See
+[proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L344-L354).

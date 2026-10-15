@@ -26,24 +26,38 @@ sub stable_prefix {
 	return $prefix;
 }
 
+
+# Subset prefixes are font-name metadata, not arbitrary tokens in streams or
+# document text. Restrict normalization to the two PDF font-name dictionary
+# entries that carry subset names.
 $text =~ s{
+	(/(?:BaseFont|FontName)\s+/)
 	([A-Z]{6})\+
 	([A-Za-z0-9\-]+?)
 	(?:-(Identity-[HV]|UTF16))?
-	\b
+	(?=[\s/>])
 }{
-	my $source_prefix = $1;
-	my $full = $2;
-	my $suffix = defined($3) ? "-$3" : "";
+	my $entry = $1;
+	my $source_prefix = $2;
+	my $full = $3;
+	my $suffix = defined($4) ? "-$4" : "";
 	my $core = $full;
 	$core =~ s/-(?:Identity-[HV]|UTF16)$//;
 
 	my $font_key = "$source_prefix+$core";
 	$font_prefix{$font_key} //= stable_prefix($next_prefix++);
-	$font_prefix{$font_key} . '+' . $core . $suffix;
+	$entry . $font_prefix{$font_key} . '+' . $core . $suffix;
 }gex;
 
-$text =~ s{/ID \[<[^>]+><[^>]+>\]}{/ID [<00000000000000000000000000000000><00000000000000000000000000000000>]}g;
+# The trailer ID is outside all streams. Only normalize an /ID in the final
+# trailer section, avoiding matching identical bytes inside compressed data.
+
+my $trailer_start = rindex($text, "\ntrailer");
+if ($trailer_start >= 0) {
+	my $trailer = substr($text, $trailer_start + 1);
+	$trailer =~ s{/ID\s+\[<[^>]+><[^>]+>\]}{/ID [<00000000000000000000000000000000><00000000000000000000000000000000>]}g;
+	substr($text, $trailer_start + 1, length($text) - $trailer_start - 1, $trailer);
+}
 
 open my $out, '>:raw', $outfile or die "open($outfile): $!";
 print {$out} $text;

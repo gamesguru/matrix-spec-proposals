@@ -430,9 +430,9 @@ MSC.
 
 ##### `/get_missing_events`
 
-An additional top-level key `state_dag` is added. If `true`, the receiving
-server walks back via `prev_state_events` and not `prev_events`. Default:
-`false`.
+An additional top-level key `org.matrix.msc4242.state_dag` is added. If `true`,
+the receiving server walks back via `prev_state_events` and not `prev_events`.
+Default: `false`.
 
 Example:
 
@@ -441,7 +441,7 @@ Example:
   "earliest_events": ["$last_known_state_events_fwd_extremities"],
   "latest_events": ["$event_received_via_send"],
   "limit": 10,
-  "state_dag": true
+  "org.matrix.msc4242.state_dag": true
 }
 ```
 

@@ -12,6 +12,40 @@ version. A server which does not implement this room version MUST reject or
 remain unable to join the room; it MUST NOT resolve the room with ordinary State
 Resolution v2.
 
+## V3 resolution rules
+
+The rules in this section define the V3 behavior used by this room version;
+implementations MUST NOT rely on an unspecified external meaning of
+"Rezzy V3.0.0". All comparisons use verified event data and exact causal
+reachability. Timestamps, depth, and arrival order MUST NOT establish causality
+or authority.
+
+For each state key, the candidates are its causally maximal admitted writers.
+The resolver selects the maximum candidate by the following lexicographic rank:
+the sender's power level in the event's canonical branch-auth snapshot;
+transition polarity (ban, revoke/leave, neutral, then grant); event-family
+specificity (governance, membership, access policy, then generic state); and
+canonical event ID as the deterministic final tie-break. A membership ban has
+ban polarity, leave has revoke polarity, join/invite/knock has grant polarity;
+public join rules have grant polarity and other join-rule changes have revoke
+polarity. Other events are neutral. Power-level events have governance
+specificity, membership events membership specificity, join-rule events access
+policy specificity, and other state events generic-state specificity.
+
+In each repair round, the resolver selects one candidate per state key and
+forms an immutable provisional state from all selections. It checks every
+selected event against that same state, including ordinary authorization and
+the cross-key revocation rule below. A revocation by sender $s$ against user $u$
+may suppress $u$'s unrelated concurrent event only when $s$'s power level is
+strictly greater than $u$'s power level both in the revocation's canonical
+branch-auth snapshot and in the current provisional state. If either comparison
+is false or unavailable, the revocation does not suppress that event. The
+resolver removes all failing events simultaneously, then repeats selection.
+When a round removes none, the
+provisional state is final. If any causal or authorization fact needed by these
+rules is unavailable, resolution is incomplete and MUST be deferred; missing
+information MUST NOT be treated as concurrency or as authorization success.
+
 ## Motivation
 
 State Resolution v2 performs iterative authorization after sorting divergent
@@ -75,7 +109,7 @@ only if all conditions below hold:
 6. Ordinary authorization succeeds when the grant is checked exclusively against
    that canonical branch-auth snapshot.
 7. The grant raises `target`'s power level relative to the authenticated prior
-   power-level event. The new level is at least the concurrent kicker's level.
+   power-level event.
 
 Certification is recursive and cached by event ID. Missing dependencies are an
 incomplete-context/fetch condition, not proof that the PDU is invalid. Only a
@@ -91,8 +125,10 @@ kick of `B` by `A`:
   the later creator grant may restore B according to its own auth.
 - If the grant is causally before the kick, ordinary authorization applies; this
   proposal grants B no tenure.
-- If they are concurrent and A's certified authority is no greater than B's
-  newly certified authority, the grant dominates the kick.
+- If they are concurrent and A's power level in the kick's canonical
+  branch-auth snapshot is no greater than B's newly certified power level, the
+  grant dominates the kick. Otherwise the special grant rule does not apply;
+  both events are handled by the V3 selection and authorization rules above.
 
 In the concurrent case the resolver MUST retain the certificate's membership
 witness and grant as the cross-key governance result and MUST NOT admit the

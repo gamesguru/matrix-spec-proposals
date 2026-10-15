@@ -134,7 +134,8 @@ Repo-root files that must NOT land on any PR branch:
 - `msc4499-draft2-guided-review.md` (internal review notes)
 - `4521-algebraic-set-reconciliation.md.pdf` (rendered artifact)
 - `.tmp/pr-comments-4511-travis-2026-07-06.{json,txt}` (scratch notes)
-- this file, `.tmp/pr-update-discovery-2026-08-15.md`
+- `proposals/docs/pr-update-discovery-2026-08-15.md` is retained here as a
+  historical repository note; do not copy it onto an individual MSC PR branch.
 
 Each PR update should touch **exactly** its MSC's `.md` file(s), nothing else.
 

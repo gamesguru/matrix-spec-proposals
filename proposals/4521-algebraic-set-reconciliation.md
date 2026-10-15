@@ -1,24 +1,19 @@
 # MSC4521: Adaptive Set Reconciliation via PinSketch
 
-This MSC defines a protocol primitive (synchronizing elements in a set between
-diverged servers) and one foundational applications: room federation syncs
-(including state events, redactions, and full timeline/full room event DAGs).
+This MSC defines `algebraic_v1`, a protocol profile for reconciling divergent
+sets between federation peers. It specifies the element-to-digest bindings,
+PinSketch syndrome encoding, a 128-bit XOR accumulator for verification,
+cardinality estimation, bounded dynamic-tree extraction, and recovery behavior.
+MSC0501 uses this profile for room event sets; other consumers may define
+additional bindings under this profile.
 
-The protocol primitive is not limited to federation. It can be later applied to
-the C2S API, but this MSC only self-references and prescribes federated uses.
-
-The algorithm requires agreement on a population, typically a room from
-creation. One side sends a "sketch" or "strata" to the other; if the difference
-is small enough (< 20 events diverged), a single request can decode the
-differing elements. Elements are only decoded to their **high 64-bits**, meaning
-the upper quarter.
-
-There are edge cases (i.e., where a bucket overflows or returns null) where the
-MSC does not specify behavior. These cases are left up to implementations and
-server admins. Admins should be able to configure or tune the degree to which
-buckets are extended over additional rounds of responses. The default happy path
-will fail (e.g., if `c > 4` or `c > 16`, where `c` is the symmetric difference,
-or sum of the number of events one side has but the other doesn't).
+The decoder returns 64-bit element roots, not full identifiers. A decoded
+difference MUST NOT be accepted until it passes the phase-one checks and the
+authenticated phase-two identifier and accumulator checks below. This provides
+probabilistic integrity: the 128-bit accumulator is not a binding commitment,
+and distinct identifiers can collide on the 64-bit root. Therefore the profile
+does not claim unconditional exactness; consumers MUST use the specified
+fallback when verification fails or the depth/capacity bounds are reached.
 
 ## Scope
 
@@ -190,11 +185,11 @@ This binding is identified on the wire as `state_map`. For resolved room state
 (as used by state-set consumers such as MSC4500), each element is one occupied
 `(type, state_key)` slot in the resolved state map at a given DAG point. `D(e)`
 is the `SHA-256` digest of the following injective encoding, using UTF-8 bytes
-and unsigned 16-bit little-endian byte lengths:
+and unsigned 64-bit little-endian byte lengths of the UTF-8 byte strings:
 
 ```text
-u16le(len(type)) || type ||
-u16le(len(state_key)) || state_key ||
+u64le(len(type)) || type ||
+u64le(len(state_key)) || state_key ||
 event_id
 ```
 
@@ -433,8 +428,10 @@ decoder.
 
 Stratum $s_i$ contains the same odd syndrome coordinates $s_1$ through $s_{15}$
 as an extraction sketch, but only for elements whose $h_{64}(e)$ has exactly $i$
-trailing zero bits. Stratum 31 also includes every value with 31 or more
-trailing zero bits. Each stratum is therefore a 64-byte sketch.
+trailing zero bits when $i < 31$. Stratum 31 contains every value with 31 or
+more trailing zero bits. Thus each stratum has probability $2^{-(i+1)}$ for
+each independently uniform $h_{64}$ value, including the stratum-31 tail. Each
+stratum is a 64-byte sketch.
 
 Two peers XOR corresponding strata to estimate $d$ before choosing between a
 single depth-0 extraction, provisioning an initial dynamic-tree request, or
@@ -446,21 +443,20 @@ Let $k = 8$ be the per-stratum decode capacity used throughout this section.
 When $r = 0$, every stratum decoded and no capacity was ever exceeded, so the
 estimate is simply $\hat d = T$.
 
-When $r \ne 0$, stratum $r - 1$ overflowed its capacity-$k$ decode — that is the
-reason decoding stopped at $r$ — which by construction requires $|D_{r-1}| > k$,
-i.e. $d \gtrsim (k+1) \cdot 2^r$. This lower bound holds regardless of what $T$
-turns out to be, and MUST NOT be discarded just because $T$ itself is small: a
-raw $T \cdot 2^r$ estimate silently understates $d$ whenever $T \le k$, not only
-in the $T = 0$ case, since the failed stratum below already proves a materially
-larger difference than $T$ alone suggests. The estimator MUST instead compute
+When $r \ne 0$, stratum $r - 1$ exceeded its capacity-$k$ decode, which is
+consistent with an expected population of at least $k+1$ and an overall
+difference on the order of $(k+1) \cdot 2^r$. This is a statistical sizing
+signal, not a deterministic lower bound: hash collisions and random stratum
+assignment mean it does not prove a minimum population. The estimator MUST NOT
+discard this signal just because $T$ itself is small. It MUST compute
 
 $$\hat d = \max(T,\ k + 1) \cdot 2^r$$
 
 and MUST pair the result with an explicit `low_confidence` indicator whenever
 the $\max$ clamps (i.e. whenever $T \le k$) — precisely the cases where the
-estimate is driven by the capacity-overflow bound rather than by the decoded
-measurement itself, and is therefore a deliberate, conservative lower bound
-rather than a point estimate. Consumers MAY use a low-confidence estimate to
+estimate is driven by the observed overflow threshold rather than by the decoded
+measurement itself. It is a low-confidence sizing estimate, not a guaranteed
+upper or lower bound. Consumers MAY use a low-confidence estimate to
 size an initial extraction request the same as an ordinary estimate, or MAY
 instead provision a smaller-than-indicated starting capacity and rely on
 `capacity_exceeded` to trigger a split; consumers MUST NOT, on confidence
@@ -472,10 +468,9 @@ to an ordinary estimate of the same value.
 Stratum 31 failing to decode is a distinct, more severe condition and MUST NOT
 be collapsed into the $\max(T, k+1) \cdot 2^r$ case above: stratum 31 is the
 catch-all for every element with 31 or more trailing zero bits, so its own
-decode failure only happens once
-$d \gtrsim (k+1) \cdot 2^{31} \approx 1.9 \times 10^{10}$ — far past any
-divergence this profile is meant to size, and past the point where a lower-bound
-estimate at that magnitude is useful to a consumer. This is genuine saturation:
+expected population exceeds $k$ only when $d$ is on the order of
+$(k+1) \cdot 2^{31} \approx 1.9 \times 10^{10}$ — far past any divergence this
+profile is meant to size. This is genuine saturation:
 the estimator has no usable signal at all. The estimator MUST return `null` in
 place of an integer estimate; consumers MUST treat `null` as unmeasurable, never
 as a literal count, and MUST NOT begin an extraction exchange sized from it.
@@ -509,17 +504,20 @@ comparison is correct, nor does it replace decoding or tree splitting.
 ## Decode and verification
 
 A decoder recovers up to $k$ elements from a capacity-$k$ syndrome residual.
-Decode either succeeds with a set of $h_{64}$ values, or fails.
-
-Decode failure is loud, and this is the central operational property of the
-profile: a failed decode is reported as failure, not as an empty difference.
-Consumers MUST distinguish `decoded` from `capacity_exceeded`.
+It returns `decoded` only when root finding succeeds and re-encoding the roots
+reproduces the residual syndrome. It returns `capacity_exceeded` only when the
+well-formed residual's minimal recurrence degree is greater than $k$. Any other
+failure to produce a syndrome-consistent root set is `decode_failed`. These
+statuses describe the decoder result; they do not prove that a remote peer's
+claimed population is honest. A failed decode is never an empty difference.
 
 **Verification.** Verification is per node. For a node $N$, let $L$ be the
 decoded roots the verifying peer holds locally and $M$ the decoded roots it
-lacks. Let $D_A$, $D_B$ be the two sides' node-summary digests for $N$ and
-$A(\cdot)$ the XOR of $h_{128}$ over a set of elements. For a fixed frame,
-$D_A \oplus D_B = A(L) \oplus A(M)$ over the roots decoded from $N$. A node
+lacks. Let $D_{local}$ and $D_{remote}$ be that peer's and its counterpart's
+node-summary digests for $N$, respectively, and let $A(\cdot)$ be the XOR of
+$h_{128}$ over a set of elements. For a fixed frame,
+$D_{local} \oplus D_{remote} = A(L) \oplus A(M)$ over the roots decoded from
+$N$. A node
 whose verification fails is split, or reported as failed at the depth cap,
 without affecting its siblings; the consuming protocol falls back for that
 node's prefix only. The peer cannot compute $A(M)$ until it holds the
@@ -532,18 +530,18 @@ _Phase 1, at decode time._ The decode MUST be rejected unless:
   sketch reproduces the residual syndrome (an $O(k^2)$ check);
 - every decoded root lies inside the node, that is, its leading `depth` bits
   equal `prefix`;
-- $\mathrm{count}_A - \mathrm{count}_B = |L| - |M|$ from the verifying peer's
-  perspective, using the two node summaries for a frame snapshot both sides
-  digested, where $|L|$ and $|M|$ count decoded roots, not resolved elements (a
-  colliding shared element can make a root land in the wrong set, and this check
-  rejects that before any fetch); and
-- if $M$ is empty, $D_A \oplus D_B = A(L)$.
+- $\mathrm{count}_{local} - \mathrm{count}_{remote} = |L| - |M|$, using the
+  two node summaries for a frame snapshot both sides digested, where $|L|$ and
+  $|M|$ count decoded roots, not resolved elements (a colliding shared element
+  can make a root land in the wrong set, and this check rejects that before any
+  fetch); and
+- if $M$ is empty, $D_{local} \oplus D_{remote} = A(L)$.
 
 _Phase 2, after the consumer's authenticated follow-up._ The follow-up returns
 the identifiers for $M$. The peer MUST check that every returned identifier
 re-derives to one of the roots in $M$, that every root in $M$ is covered exactly
-once, and that $D_A \oplus D_B = A(L) \oplus A(M)$. On any failure the node's
-result MUST be discarded and the consumer MUST fall back to its
+once, and that $D_{local} \oplus D_{remote} = A(L) \oplus A(M)$. On any
+failure the node's result MUST be discarded and the consumer MUST fall back to its
 non-reconciliation recovery path for that node's prefix. A phase-2 result is
 bound to its node: a follow-up for one node MUST NOT be applied to another.
 
@@ -553,35 +551,12 @@ with more than one local candidate MUST be resolved by phase 2 or cause the
 result to be discarded; it MUST NOT be treated as evidence of peer misbehavior.
 See [Security considerations](#security-considerations) for adversarial limits.
 
-**Repeated failure.** A phase-1 failure is not a capacity problem. A node can
-fail spuriously: an over-capacity decode can return a wrong set that looks
-valid. A split fixes that as reliably as a larger capacity does, because each
-child carries about half the difference. An $h_{64}$ collision is different: a
-larger capacity cannot help, because the same identifiers are in the node every
-time, while a split can, because the colliding pair lands in one child and the
-other child verifies. On a phase-1 failure a requester SHOULD therefore split
-the node rather than raise its capacity; the existing capacity ladder remains
-for `capacity_exceeded`.
-
-A requester SHOULD treat a node as a _known collision_ when it fails phase 1
-again, under a different sketch (a different depth or capacity, not a repeat of
-the same request), with the same set of decoded roots restricted to that node,
-where the earlier failure was on that node or one of its ancestors. An empty
-root set counts: an opposite-sided pair with $M$ empty fails with no roots. A
-known collision does not mean "stop". The requester SHOULD keep splitting it
-until the node's population (the larger of the two sides' node counts) falls
-below an implementation threshold, or the depth cap or the round budget is
-exhausted, and only then mark that prefix ladder-failed under the TTL rule in
-[Potential issues](#potential-issues). A threshold of about twice the largest
-bucket capacity is a reasonable starting point: the loss then shrinks from the
-whole population to roughly that many elements in about $\log_2(n/T)$ rounds,
-and the node's siblings verify in parallel throughout.
-
-A phase-2 failure happens after the exchange has ended and cannot be split or
-retried inside it. A requester MAY narrow it the same way, by re-running only
-the failed node's two children, and SHOULD stop under the same population,
-depth, and budget limits as a known collision: below them, the node goes
-straight to the per-prefix fallback instead of costing another pass.
+**Failed verification.** A phase-1 or phase-2 verification failure is not
+evidence of capacity overflow. It can indicate a hash collision, inconsistent
+summaries, or malicious input. The requester MUST discard the node result and
+use the consuming protocol's fallback; it MUST NOT split or retry that node as
+`capacity_exceeded`. Only the explicit `capacity_exceeded` decoder status may
+trigger child requests.
 
 A requester SHOULD also check, on every split, that the responder's two child
 summaries XOR and sum to the parent's summary. The children can arrive in
@@ -593,19 +568,19 @@ parent prefix SHOULD be marked ladder-failed immediately.
 over $\mathbb{F}_{2^{64}}$. The sketch exposes odd-power syndromes, and the
 missing even syndromes are derived or implied. Implementations MAY use
 Berlekamp-Massey or an equivalent recurrence solver to derive a locator
-polynomial of degree at most $k$. Decode failure MUST be classified into one of
-two distinct outcomes, and the two MUST NOT be conflated:
+polynomial. Before decoding, a receiver MUST reject malformed frame or request
+structure, including a wrong syndrome length, out-of-range field elements,
+invalid node summaries, or invalid request shape. Such input MUST NOT be retried.
 
-- **`capacity_exceeded`**: the syndrome is well-formed (correct length, valid
-  field elements) but the true difference exceeds the requested capacity $k$ —
-  root searching fails to produce a consistent set of $\le k$ roots for an
-  otherwise-valid input. This is the only case in which the caller MAY split the
-  node and retry at a smaller prefix.
-- **Malformed input**: the syndrome is not well-formed for this profile (wrong
-  length, out-of-range field elements, or other structural violation). A
-  receiver MUST reject a malformed frame outright and MUST NOT retry it as a
-  capacity overflow — retrying malformed input as `capacity_exceeded` risks
-  masking invalid or malicious input as ordinary capacity growth.
+For a structurally valid residual, a minimal recurrence degree greater than $k$
+returns `capacity_exceeded` and MAY trigger child requests. This status does not
+claim the remote population is honest; it is the deterministic decoder outcome
+for that residual. If the degree is at most $k$ but root finding, syndrome
+re-encoding, node verification, or the authenticated follow-up fails, the result
+is `decode_failed` or `verification_failed`, respectively. Those outcomes MUST
+be discarded and MUST NOT be retried as capacity overflow. This prevents an
+inconsistent or malicious syndrome from being treated as ordinary capacity
+growth.
 
 Implementations SHOULD enforce a computational work budget across polynomial
 root-finding during an exchange to prevent denial-of-service attacks from many
@@ -918,8 +893,9 @@ For room version 4 and later, the leading `$` is stripped before decoding the
 remaining unpadded URL-safe base64 payload.
 
 ```text
-input:  $ || URL_SAFE_NO_PAD.encode([0x00; 7] ++ [0x2a] ++ [0x00; 24])
-h128:   0x0000_0000_0000_002a_0000_0000_0000_0000
+input:  $ || URL_SAFE_NO_PAD.encode([0x00; 7] ++ [0x2a] ++
+        [0x00; 15] ++ [0x3b] ++ [0x00; 8])
+h128:   0x0000_0000_0000_003b_0000_0000_0000_0000
 h64:    0x0000_0000_0000_002a
 ```
 
@@ -1001,8 +977,8 @@ implemented three incompatible ways:
   $\max(T, k+1) \cdot 2^r =
   \max(0, 9) \cdot 2^1 = 18$ — not a literal
   $T \cdot 2^r = 0$, and not `null`. The true $d$ here is exactly 9; the
-  estimate is a deliberate, conservative over-estimate, which is the safe
-  direction for capacity sizing.
+  estimate is a low-confidence sizing value, not a guaranteed over-estimate for
+  arbitrary hash outputs.
 
 - **Saturation (`null`).** Constructing a genuine stratum-31 decode failure
   requires $d \gtrsim 9 \cdot 2^{31}$ elements sharing high-order structure,

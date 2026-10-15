@@ -143,7 +143,7 @@ feedback's point is:
 - A "rejection" of the upstream payload results in `200 {"server_keys": []}` —
   the key is absent, not a 5xx error.
 - The in-repo MSC at
-  [proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L315-L320)
+  [proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L331-L334)
   explicitly specifies this notary behavior: "If a notary rejects an upstream
   key response as malformed, it MUST still return HTTP 200 for the enclosing
   `/_matrix/key/v2/query` response, omit that response from the `server_keys`
@@ -155,7 +155,7 @@ feedback's point is:
 >
 > [!NOTE]  
 > The canonical MSC specification in `proposals/4499-key-caching.md` (lines
-> 315–320) defines this observable notary rejection requirement.
+> 329–332) defines this observable notary rejection requirement.
 
 ### 2c: `TestIntraPayloadRejection` — Mischaracterized Threat Model
 
@@ -254,7 +254,7 @@ hard-asserts `foundKey == expectedKeyBase64`.
 > **Verdict: Addressed in canonical MSC.** While earlier drafts stated "MUST be
 > rejected as malformed" without detailing notary response format, the canonical
 > MSC text at
-> [proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L315-L320)
+> [proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L331-L334)
 > explicitly defines observable notary rejection: return HTTP 200 and omit the
 > malformed response from the `server_keys` array.
 
@@ -263,7 +263,7 @@ hard-asserts `foundKey == expectedKeyBase64`.
 > **Verdict: Addressed in canonical MSC.** The MSC distinguishes case B
 > (different material, cross-map → MUST reject) from case C (identical material
 > → legal). Case A (literal duplicate JSON keys) is explicitly addressed at
-> [proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L328-L335):
+> [proposals/4499-key-caching.md](../proposals/4499-key-caching.md#L344-L354):
 > _"Furthermore, implementations MUST reject key response payloads containing
 > duplicate keys within a single JSON object, at any depth, anywhere in the
 > response document... This rejection applies to the raw received bytes before

@@ -132,7 +132,7 @@ deliberately not used as a fallback, because it would make $I(P)$ the entire
 causal past, which state resolution does not read and whose union at merges
 costs $O(\text{history})$. This commits the auth topology as well as node
 labels. A missing referenced event makes only the resolution-input assertion
-limited: the entry's `resolution_inputs_before` is JSON `null` and its other
+unavailable: the entry's `resolution_inputs_before` is JSON `null` and its other
 digests are unaffected. A gap is never represented by a synthetic placeholder.
 
 Each element of $I(P)$ is serialized as

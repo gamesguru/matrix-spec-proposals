@@ -2,8 +2,8 @@
 
 Non-normative implementation notes. This is **not** a Matrix Spec Change — it
 documents local homeserver storage-engine decisions that sit entirely behind the
-wire boundary defined by [MSC4500](4500-state-accumulators.md) (state
-accumulator digests) and [MSC4521](4521-algebraic-set-reconciliation.md)
+wire boundary defined by [MSC4500](../4500-state-accumulators.md) (state
+accumulator digests) and [MSC4521](../4521-algebraic-set-reconciliation.md)
 (algebraic set reconciliation). Nothing described here is part of, or implied
 by, either MSC's normative text; it exists so the local engineering rationale
 behind those proposals' "Implementation notes" sections is written down
@@ -70,11 +70,11 @@ $|\Delta| \cdot \log_{32} N$ — paying trie depth per differing key, not the
 total room size $N$ — without transmitting or comparing the trie itself over
 federation.
 
-This solves a different problem from MSC4500's
-[Fast local divergence lookup](4500-state-accumulators.md#fast-local-divergence-lookup-optional):
+This solves a different problem from LCA forest search, which operates over
+the local state-group delta-parent structure:
 
-- **LCA forest search (binary lifting)**, described there, operates over the
-  _delta-parent storage forest_ (`state_group` parent pointers) to find, in
+- **LCA forest search (binary lifting)** operates over the _delta-parent
+  storage forest_ (`state_group` parent pointers) to find, in
   $O(\log n)$ hops, the historical group at which two DAG tips' delta chains
   diverged. It answers "where in history did these two lineages split."
 - **State-map key diffing (Merkle-ized prefix trie)**, described here, operates

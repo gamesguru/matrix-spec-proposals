@@ -136,8 +136,10 @@ backoff state.
 
 This direct-over-notary preference complements earlier federation transport and
 discovery work such as
-[MSC1711: X.509 certificate verification for federation connections](https://github.com/matrix-org/matrix-spec-proposals/pull/1711),
-[MSC1708: `.well-known` support for server name resolution](https://github.com/matrix-org/matrix-spec-proposals/pull/1708),
+[MSC1711: X.509 certificate verification for federation
+connections](https://github.com/matrix-org/matrix-spec-proposals/pull/1711),
+[MSC1708: `.well-known` support for server name
+resolution](https://github.com/matrix-org/matrix-spec-proposals/pull/1708),
 and
 [MSC1831: SRV lookups after `.well-known`](https://github.com/matrix-org/matrix-spec-proposals/pull/1831).
 Those proposals aim to make direct origin-domain verification over TLS more
@@ -714,10 +716,10 @@ believe they were following the room version.
   that opposite failure mode (see
   [Negative caching and backoff](#key-caching-requirements)). An operator who
   learns of a compromise out-of-band before the 7-day window naturally lapses
-  can use out-of-band operator action to clear the stale binding immediately;
-  this MSC does not standardize that peer-local mechanism. The next signature
-  check against that `key_id` then triggers a fresh fetch, rather than the
-  operator action itself reaching out to the origin.
+  can use the manual cache-eviction mechanism in
+  [Recovery from key loss](#recovery-from-key-loss) to clear the stale binding
+  immediately. The next signature check against that `key_id` then triggers a
+  fresh fetch; the operator action itself does not contact the origin.
 
 - **Origin spoofing.** While allowing direct fetches to override provisional
   notary-learned keys prevents notary-enforced lock-in, it temporarily exposes
@@ -992,7 +994,8 @@ requirements that can be readily adopted. No API endpoints substantially change.
   [MSC4029: Fixing `X-Matrix` request authentication](https://github.com/matrix-org/matrix-spec-proposals/pull/4029),
   which clarifies current practice around direct key retrieval for federation
   request verification, and
-  [MSC3383: Include destination in `X-Matrix` Auth Header](https://github.com/matrix-org/matrix-spec-proposals/pull/3383),
+  [MSC3383: Include destination in `X-Matrix` Auth
+  Header](https://github.com/matrix-org/matrix-spec-proposals/pull/3383),
   which makes the intended destination server name explicit during federation
   authentication. Those proposals strengthen the broader "verify the named
   origin directly when possible" posture which this MSC relies upon, but are not

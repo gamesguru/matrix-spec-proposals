@@ -5,9 +5,10 @@ aggCap = 4096;
 (* Header overhead per request in bytes *)
 H = 64; 
 
-(* Performance models *)
-(* CPU time in ms (based on your benchmarks: T(k) ≈ 0.00094 * k^2) *)
-cpuTime[k_] := (aggCap / k) * (0.00094 * k^2);
+(* Illustrative performance models, not implementation complexity bounds. *)
+(* Assumed empirical per-bucket decode time in milliseconds. *)
+perBucketDecodeMs[k_] := 0.00094 * k^2;
+cpuTime[k_] := (aggCap / k) * perBucketDecodeMs[k];
 
 (* Network overhead in bytes *)
 netPayload[k_] := (aggCap / k) * (H + 8 * k);
@@ -36,8 +37,9 @@ pNet = Plot[netPayload[k]/1000, {k, 4, 64},
 
 plot = GraphicsColumn[{pCpu, pNet}, PlotLabel -> "Protocol Trade-offs at Constant Aggregate Capacity (4096)"];
 
-res = Export["tradeoff.pdf", plot];
+outputPath = FileNameJoin[{DirectoryName[$InputFileName], "tradeoff.pdf"}];
+res = Export[outputPath, plot];
 If[res === $Failed,
-  Print["Error exporting plot to tradeoff.pdf."]; Exit[1],
-  Print["Plot exported to tradeoff.pdf."]
+  Print["Error exporting plot to " <> outputPath <> "."]; Exit[1],
+  Print["Plot exported to " <> outputPath <> "."]
 ];

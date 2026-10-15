@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Regenerate the MSC PR-update status table as CSV.
 
-Reads tools/pr_update_status.config.json (edit that file to add/remove MSCs,
-branches, or impl repos -- no code changes needed for routine upkeep) and
+Reads the local, git-ignored tools/pr_update_status.config.json (copy
+tools/pr_update_status.config.example.json to create it, then edit MSCs,
+branches, or implementation repos) and
 re-derives everything else straight from git, each time it's run:
 
   * current PR-branch head SHA / date / subject
@@ -60,6 +61,30 @@ def diff_stat(repo: Path, ref_a: str, ref_b: str, files: list[str]) -> tuple[int
     return ins, dele
 
 
+def comparison_paths(repo: Path, ref_a: str, ref_b: str, files: list[str]) -> list[str]:
+    """Include renames and same-MSC split files touching configured paths."""
+    paths = set(files)
+    msc_prefixes = {
+        (Path(path).parent, match.group(1).lower())
+        for path in files
+        if (match := re.match(r"(00[A-F0-9]{2}|[0-9]{4})", Path(path).name, re.IGNORECASE))
+    }
+    out = run_git(repo, "diff", "--name-status", "--find-renames", ref_a, ref_b)
+    if out:
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if parts[0].startswith(("R", "C")) and len(parts) == 3:
+                old_path, new_path = parts[1:]
+                if old_path in paths or new_path in paths:
+                    paths.update((old_path, new_path))
+            elif parts[0] in {"A", "D"} and len(parts) == 2:
+                path = parts[1]
+                match = re.match(r"(00[A-F0-9]{2}|[0-9]{4})", Path(path).name, re.IGNORECASE)
+                if match and (Path(path).parent, match.group(1).lower()) in msc_prefixes:
+                    paths.add(path)
+    return sorted(paths)
+
+
 def files_at_ref(repo: Path, ref: str, files: list[str]) -> set[str]:
     """Subset of `files` that actually exist at `ref` (handles splits/renames)."""
     present = set()
@@ -103,6 +128,11 @@ def main() -> int:
 
     script_dir = Path(__file__).resolve().parent
     config_path = Path(args.config) if args.config else script_dir / "pr_update_status.config.json"
+    if not config_path.is_file():
+        ap.error(
+            f"config not found: {config_path}; copy "
+            f"{script_dir / 'pr_update_status.config.example.json'} to create it"
+        )
     config = json.loads(config_path.read_text())
 
     repo_root = Path(run_git(script_dir, "rev-parse", "--show-toplevel") or script_dir)
@@ -118,16 +148,22 @@ def main() -> int:
         pr_valid = ref_exists(repo_root, pr_branch)
         local_valid = ref_exists(repo_root, local_ref)
 
+        compared_files = (
+            comparison_paths(repo_root, pr_branch, local_ref, files)
+            if pr_valid and local_valid
+            else files
+        )
+
         pr_head = head_info(repo_root, pr_branch) if pr_valid else f"<{pr_branch}: not found>"
         local_head = head_info(repo_root, local_ref) if local_valid else f"<{local_ref}: not found>"
 
         if pr_valid and local_valid:
-            local_files = files_at_ref(repo_root, local_ref, files)
-            pr_files = files_at_ref(repo_root, pr_branch, files)
+            local_files = files_at_ref(repo_root, local_ref, compared_files)
+            pr_files = files_at_ref(repo_root, pr_branch, compared_files)
             only_local = local_files - pr_files
             only_pr = pr_files - local_files
             structural = "yes" if bool(only_local or only_pr) else "no"
-            ins_val, dele_val = diff_stat(repo_root, pr_branch, local_ref, files)
+            ins_val, dele_val = diff_stat(repo_root, pr_branch, local_ref, compared_files)
             ins = str(ins_val)
             dele = str(dele_val)
             only_local_str = "; ".join(sorted(only_local)) or "-"
@@ -140,8 +176,8 @@ def main() -> int:
             only_pr_str = "UNAVAILABLE"
 
         if local_valid:
-            local_lines = str(local_line_count(repo_root, local_ref, files))
-            refs = placeholder_refs(repo_root, local_ref, files, placeholder_pattern)
+            local_lines = str(local_line_count(repo_root, local_ref, compared_files))
+            refs = placeholder_refs(repo_root, local_ref, compared_files, placeholder_pattern)
         else:
             local_lines = "N/A"
             refs = "UNAVAILABLE"

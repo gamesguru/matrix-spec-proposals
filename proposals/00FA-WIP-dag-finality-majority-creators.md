@@ -61,7 +61,14 @@ The `content` of an `m.room.finality` event contains the following keys:
 - `checkpoint_event_id` (string; required): The event ID of the historical event
   being endorsed as the finality checkpoint.
 - `depth` (integer; required): The `depth` of the endorsed checkpoint event.
-  This is used to optimize validation.
+  The receiver MUST resolve `checkpoint_event_id` and verify that this value
+  equals the referenced event's stored `depth`. Because the origin asserts
+  `depth`, this equality is only an integrity check on the hint: implementations
+  MUST NOT use it to skip ancestry paths or to establish reachability. It MAY
+  prioritize traversal. Checkpoint ancestry MUST be established by walking
+  verified `prev_events` edges. The walk MUST obey an explicit work limit; if
+  that limit is reached before the result is known, validation is incomplete
+  and the event MUST be deferred rather than accepted or rejected by the hint.
 
 ```json
 {
@@ -142,10 +149,11 @@ the DAG via `prev_events`. For highly active rooms with deep DAGs, this walk can
 be computationally expensive.
 
 - **Mitigation:**
-  1. Derive the traversal bound directly from `checkpoint_event_id`. Since
-     Matrix events retain a `depth` field, authorization MUST verify that it
-     matches the referenced checkpoint's actual depth before using it as a
-     traversal bound.
+  1. Resolve `checkpoint_event_id` and compare the supplied `depth` with the
+     referenced event's stored value. Use the value only as a traversal hint;
+     the reachability check MUST walk verified `prev_events` edges and stop
+     only on finding the checkpoint, exhausting the relevant DAG, or reaching
+     an explicit work limit.
   2. Homeservers can cache the lineage of finalized checkpoints. Once
      $H_{latest}$ is known and cached, checking whether $E$ is a descendant of
      $H_{latest}$ can be optimized using pre-computed reachability indexes or
