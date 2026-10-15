@@ -12,6 +12,10 @@ OTK = "OTK"
 OTKs = "OTKs"
 Iy = "Iy"
 fo = "fo"
+ANDed = "ANDed"
+Ded = "Ded"
+Ba = "Ba"
+Ptd = "Ptd"
 
 [files]
 extend-exclude = [
