@@ -524,9 +524,9 @@ requirement. The 7-day cache validity clamp restricts the window in which the
 key is authorized to sign new events, but does not invalidate historically
 signed events when verifying them years later.
 
-`expired_ts` is not required to be less than or equal to `valid_until_ts`. These
-timestamps have independent meanings, and a response MUST NOT be rejected only
-because `expired_ts` is later.
+`expired_ts` is not required to be less than or equal to the `valid_until_ts` in
+the same response. These timestamps have independent meanings, and a response
+MUST NOT be rejected solely because `expired_ts` is later.
 
 <!-- synapse-derived: complement coverage keeps the outer X-Matrix request on a
 currently valid key while separately exercising historical PDU verification on
