@@ -1,4 +1,15 @@
-# MSC4521: Adaptive Set Reconciliation via PinSketch
+# MSC4521: Set Reconciliation: `libminisketch` primitive
+
+One of the current gaps in federation is partition tolerance and catch up.
+Sometimes we would like to forward-fill events, but we don't even know which
+events (and there is not, at this time, a forward-fill endpoint).
+
+Other times we may wish to compare sets, for example over `/state_ids`, without
+sending the full set or list over federation. The protocol in this MSC allows
+quickly synchronizing small to medium divergences (1 to 1000 events).
+
+This MSC also enhances passive message, timeline, and state recovery by
+including a
 
 This MSC defines `algebraic_v1`, a protocol profile for reconciling divergent
 sets between federation peers. It specifies the element-to-digest bindings,
@@ -58,6 +69,28 @@ prefix15_b64u = base64.urlsafe_b64encode(d[:15]).rstrip(b"=").decode()
 print(prefix15_b64u)
 # nD4Jy1hp0We0VmIM9ubj
 ```
+
+## Expected performance / input sizes
+
+A PinSketch’s capacity k is the number of differing event-ID roots it can
+decode. It does not carry the PDUs. The requester uses the decoded roots to
+identify which events to fetch and validate afterward.
+
+The sketch itself is exactly 8k bytes. MSC4521’s sizing rule allows slack for
+uncertainty and events arriving during the round trip: k = min(32, ceil(1.5c) +
+4 + ceil(r_obs × RTT)), where c is the estimated difference size. The table
+below omits the final in-flight-events term, so it shows the baseline sketch
+size; real requests may need more capacity.
+
+| Estimated diff c |  Capacity k | Sketch bytes |
+| ---------------: | ----------: | -----------: |
+|                1 |           6 |         48 B |
+|                2 |           7 |         56 B |
+|                4 |          10 |         80 B |
+|                8 |          16 |        128 B |
+|               12 |          22 |        176 B |
+|               16 |          28 |        224 B |
+|               20 | 32 (capped) |        256 B |
 
 ## Summary of protocol bounds and recommendations
 
