@@ -55,16 +55,16 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   inlines leaf entries directly into the parent node rather than boxing them as
   child nodes, so each internal node also caches a subtree digest used to skip
   unchanged subtrees during delta isolation (below). By default this is a
-  256-bit hash keyed with a per-server secret, computed over the two bitmaps,
-  every inlined `(type, state_key, event_id)` tuple marked in `datamap`, and the
-  digests of every child marked in `nodemap` (see Security considerations for
-  why this is the default, and for the optional stronger variant). This digest
-  is over logical content only — the bitmaps and the (key, digest) pairs they
-  index — never over physical array layout. A reference layout may pack inlined
-  entries from the front of a single backing array and child pointers from the
-  back; that packing choice must not leak into the digest, or
-  independently-written implementations produce non-reproducible digests for
-  identical content.
+  256-bit hash keyed with the namespace's `structural_key` (the room's
+  `room_id`; see below), computed over the two bitmaps, every inlined
+  `(type, state_key, event_id)` tuple marked in `datamap`, and the digests of
+  every child marked in `nodemap` (see Security considerations for why this is
+  the default, and for the optional stronger variant). This digest is over
+  logical content only — the bitmaps and the (key, digest) pairs they index —
+  never over physical array layout. A reference layout may pack inlined entries
+  from the front of a single backing array and child pointers from the back;
+  that packing choice must not leak into the digest, or independently-written
+  implementations produce non-reproducible digests for identical content.
 - **Collision nodes:** Where the 5-bit hash-fragment path is exhausted and
   distinct keys still collide, entries are held in a node with no intrinsic
   ordering. Its digest contribution MUST use a fixed canonical ordering (e.g.
@@ -79,10 +79,10 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   otherwise server-local value at the root would not be comparable to another
   server's accumulator, which would defeat the point of building this structure
   on top of MSC4500. Implementations SHOULD also cache a 32-byte
-  `BLAKE2b-256(lattice)` alongside it — the same collapse MSC4500 already
-  defines for the wire-facing digest, so this introduces no new primitive — so
-  the common-case root comparison is a cheap fixed-width equality check rather
-  than a 2048-byte one, while the full lattice is retained for homomorphic
+  `BLAKE3-256(lattice)` alongside it — the same collapse MSC4500 already defines
+  for the wire-facing digest, so this introduces no new primitive — so the
+  common-case root comparison is a cheap fixed-width equality check rather than
+  a 2048-byte one, while the full lattice is retained for homomorphic
   incremental updates.
 
 **Canonicality invariant.** Non-canonical shape does not affect the soundness of
@@ -125,8 +125,8 @@ server to instantly deduplicate the state group without $O(S)$ comparisons.
 The 2048-byte lattice itself is a poor primary key — 256× the width of an int64
 in every index entry, B-tree page, and foreign-key reference that points at a
 state group. Implementations SHOULD key the state-group table on
-`BLAKE2b-256(lattice)` (32 bytes — the same collapse MSC4500 already defines)
-and store the lattice as the row value, updating it homomorphically in place;
+`BLAKE3-256(lattice)` (32 bytes — the same collapse MSC4500 already defines) and
+store the lattice as the row value, updating it homomorphically in place;
 foreign references then carry the 32-byte key, not the full lattice.
 
 ### Write-path cost and snapshot-cliff elimination
@@ -203,21 +203,22 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
    the subtree in $O(1)$.
 2. **Digest comparison:** Otherwise (e.g., across process boundaries or database
    reloads), compare the cached subtree digests of $A'$ and $B'$ — by default
-   the 256-bit per-server-keyed hash, or the full unkeyed `LtHash16` sub-lattice
-   under the optional stronger variant (see Security considerations). If they
-   match, skip the subtree. The strength of this check comes from the digest's
-   width and the underlying hash's collision resistance — and, for the keyed
-   variant, from the attacker's inability to target a digest computed with a
-   secret they don't have — not from homomorphism, which only buys cheap $O(1)$
-   composition when a digest is updated incrementally. The root is a deliberate
-   exception to the default keyed scheme, not an oversight: under the default
-   variant every other level compares keyed 256-bit hashes, but the root always
-   compares the mandatory unkeyed lattice, because the root's comparison must be
-   reproducible across servers (it is the State Group ID) while internal-node
-   comparisons never leave the local server. Applied at the root, this is the
-   $O(1)$ whole-state-map convergence check described above, and implementations
-   SHOULD compare the cached `BLAKE2b-256(lattice)` there rather than the full
-   2048 bytes, for the same reason.
+   the 256-bit `structural_key`-keyed hash, or the full unkeyed `LtHash16`
+   sub-lattice under the optional stronger variant (see Security
+   considerations). If they match, skip the subtree. The strength of this check
+   comes from the digest's width and the underlying hash's collision resistance
+   — and, for the keyed variant, from the attacker's inability to target a
+   digest computed with a secret they don't have — not from homomorphism, which
+   only buys cheap $O(1)$ composition when a digest is updated incrementally.
+   The root is a deliberate exception to the default keyed scheme, not an
+   oversight: under the default variant every other level compares keyed 256-bit
+   hashes, but the root always compares the mandatory unkeyed lattice, because
+   the root's comparison must be reproducible across servers (it is the State
+   Group ID) while internal-node comparisons never leave the local server.
+   Applied at the root, this is the $O(1)$ whole-state-map convergence check
+   described above, and implementations SHOULD compare the cached
+   `BLAKE3-256(lattice)` there rather than the full 2048 bytes, for the same
+   reason.
 3. **Deep diff:** Only when digests differ, iterate the 32-bit CHAMP bitmaps and
    recurse into differing children to extract the exact mismatched leaves.
 
@@ -227,7 +228,7 @@ or the room directory). This is a deliberate choice: it gives every server
 processing the same room the same namespace with no key distribution or rotation
 problem, at the cost of not hiding the namespace from a prospective attacker
 before they join or observe the room. This is safe for HAMT routing because
-BLAKE2b-256 provides 128-bit collision resistance: finding a pair of distinct
+BLAKE3-256 provides 128-bit collision resistance: finding a pair of distinct
 keys that agree on the first $5k$ routing bits is a birthday search costing
 about $2^{(5k/2)}$ hash evaluations, up to the $2^{128}$ work needed for a full
 256-bit collision. Full-depth exhaustion is computationally infeasible, but a
@@ -439,10 +440,10 @@ content-derived, homomorphic state identifier — which is what MSC4500's
 ## Dependencies
 
 This proposal has a hard dependency on [MSC4500](4500-state-accumulators.md):
-the state-group root's mandatory lattice, the `BLAKE2b-256` collapse used for
-the cached root digest and state-group table key, and the deterministic State
-Group ID scheme in `O(1)` State group ID generation & deduplication (above) all
-assume `LtHash16` is available. Without MSC4500, this proposal has no
+the state-group root's mandatory lattice, the `BLAKE3-256` collapse used for the
+cached root digest and state-group table key, and the deterministic State Group
+ID scheme in `O(1)` State group ID generation & deduplication (above) all assume
+`LtHash16` is available. Without MSC4500, this proposal has no
 cross-server-comparable identifier to build the HAMT root around, and reduces to
 a purely local delta-chain replacement with no branch-obliviousness or
 state-identity benefit.
@@ -471,19 +472,27 @@ Two variants close the grinding path at internal nodes, and they are not
 interchangeable — the default is a smaller cache _alongside_ the mandatory root
 lattice, not a substitute for it:
 
-- **Default: 256-bit hash keyed with a per-server secret.** Cheap (32
+- **Default: 256-bit hash keyed with the room's `structural_key`.** Cheap (32
   bytes/node), gives a genuine 128-bit collision-security margin rather than the
-  ~64-bit birthday bound a 128-bit output would provide, closes grinding because
-  the attacker cannot target a digest computed with a secret they don't have,
-  and is the more attractive default given the memory analysis in Trade-offs. It
-  is not homomorphic, so it cannot replace the root lattice for the `O(1)`
-  incremental State Group ID updates described above — that still requires the
-  true unkeyed lattice at the root, maintained independently. Because these
-  digests are never compared across servers, only across reloads of the same
-  server, the key MUST be persisted and stable across restarts: an
-  implementation that regenerates or rotates it on boot invalidates every cached
-  internal-node digest on disk, forcing a full subtree-digest rebuild before
-  delta isolation can skip anything again.
+  ~64-bit birthday bound a 128-bit output would provide, and is the more
+  attractive default given the memory analysis in Trade-offs. The default
+  `structural_key` is the public `room_id` (see Fast delta isolation, above), so
+  the key provides namespace separation, not secrecy: grinding is closed by the
+  digest's width and collision resistance, and a shallow-prefix routing
+  collision remains the bounded, accepted cost described there. It is not
+  homomorphic, so it cannot replace the root lattice for the `O(1)` incremental
+  State Group ID updates described above — that still requires the true unkeyed
+  lattice at the root, maintained independently.
+  - **Local hardening (MAY):** a server that wants the attacker unable to
+    precompute collisions for a room it has not yet joined MAY instead derive
+    `structural_key = HMAC-SHA256(server_secret, room_id)`. Because these
+    digests are never compared across servers, only across reloads of the same
+    server, the secret MUST then be persisted and stable across restarts:
+    regenerating or rotating it on boot invalidates every cached internal-node
+    digest and routing path on disk, forcing a full rebuild before delta
+    isolation can skip anything again. The structural key is local to node
+    identity and routing, so this choice is not interoperable state; it never
+    affects the root lattice or State Group ID.
 - **Optional: full unkeyed `LtHash16` sub-lattice at every internal node.** At
   2048 bytes/node this is not grindable regardless of keying, gives exact,
   key-independent lattice-strength equality at every level (not just the root),
@@ -492,7 +501,7 @@ lattice, not a substitute for it:
   than just the root, should pick this variant and budget the memory cost
   accordingly (see Trade-offs).
 
-Either way, implementations SHOULD cache a 32-byte `BLAKE2b-256` of the root
+Either way, implementations SHOULD cache a 32-byte `BLAKE3-256` of the root
 lattice alongside the lattice itself — the same collapse MSC4500 already defines
 — so the common-case convergence check (step 2 of delta isolation, applied at
 the root) is a cheap fixed-width comparison rather than a 2048-byte one, while
