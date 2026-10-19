@@ -104,12 +104,15 @@ The following summary consolidates the shared bounds used throughout this MSC.
 | Per-entry capacity cap               |   `32` | A single entry's `capacity` MUST NOT exceed 32.                |
 | Aggregate exchange capacity          | `4096` | The sum of `capacity` across an exchange MUST NOT exceed 4096. |
 | Strata count (trailing-zero buckets) |   `32` | Implementations SHOULD maintain 32 strata entries.             |
+| Requester round cap                  |   `20` | A requester MUST stop an exchange after 20 rounds.             |
+| Requester no-progress cap            |    `3` | A requester MUST stop after 3 consecutive no-progress rounds.  |
 
 <!-- markdownlint-enable MD013 -->
 
 The first three rows are hard protocol bounds. The strata entry count is
 advisory sizing guidance for implementations that expose the pre-decode
-estimator.
+estimator. The last two rows are requester-side limits with no wire encoding;
+see [Round limits](#round-limits).
 
 ### Terminology
 
@@ -157,12 +160,15 @@ comparison. Other MSCs that reuse a binding, such as MSC4500's redaction
 accumulator, refer to it by this identifier.
 
 `libminisketch` requires non-zero inputs over $\mathbb{F}_{2^{64}}$.
-Implementations derive $h_{64}(e)$ and $h_{128}(e)$ from $D(e)$ using network
-byte order (big-endian):
+Implementations derive $h_{64}(e)$, $q_3(e)$ and $h_{128}(e)$ from $D(e)$ using
+network byte order (big-endian):
 
 - **$h_{64}(e)$ (64-bit field element):** Scan $D(e)$ in four 8-byte big-endian
   chunks. $h_{64}(e)$ MUST be the first non-zero chunk interpreted as an
   unsigned 64-bit integer, or $1$ if all four chunks are zero.
+- **$q_3(e)$ (64-bit strata element):** Take bytes 8 through 15 of $D(e)$ as an
+  unsigned 64-bit big-endian integer, or $1$ if it is zero. This value feeds
+  only the strata estimator.
 - **$h_{128}(e)$ (128-bit accumulator element):** Take the last 16 bytes of
   $D(e)$ (bytes 16 through 31) as an unsigned 128-bit big-endian integer. Zero
   is permitted here; the accumulator is a plain XOR sum, so it does not need the
@@ -460,11 +466,18 @@ pre-decode summary to estimate $d = |S_A \triangle S_B|$ before committing to a
 decoder.
 
 Stratum $s_i$ contains the same odd syndrome coordinates $s_1$ through $s_{15}$
-as an extraction sketch, but only for elements whose $h_{64}(e)$ has exactly $i$
-trailing zero bits when $i < 31$. Stratum 31 contains every value with 31 or
-more trailing zero bits. Thus each stratum has probability $2^{-(i+1)}$ for each
-independently uniform $h_{64}$ value, including the stratum-31 tail. Each
-stratum is a 64-byte sketch.
+as an extraction sketch, but computed over $q_3(e)$ rather than $h_{64}(e)$, and
+only for elements whose $q_3(e)$ has exactly $i$ trailing zero bits when
+$i < 31$. Stratum 31 contains every value with 31 or more trailing zero bits.
+Thus each stratum has probability $2^{-(i+1)}$ for each independently uniform
+$q_3$ value, including the stratum-31 tail. Each stratum is a 64-byte sketch.
+
+Strata use $q_3$ so the estimator is independent of the tree. The tree and the
+extraction sketches key on $h_{64}$, so an adversary who grinds identifiers into
+one $h_{64}$ prefix or into a pure $h_{64}$ collision does not thereby place
+them in one stratum. Two elements aliasing in the estimator ($q_3 \in \{0, 1\}$
+both map to $1$) is harmless: the estimate is advisory and the $h_{64}$ tree
+recovers any miss.
 
 Two peers XOR corresponding strata to estimate $d$ before choosing between a
 single depth-0 extraction, provisioning an initial dynamic-tree request, or
@@ -506,7 +519,12 @@ $(k+1) \cdot 2^{31} \approx 1.9 \times 10^{10}$ — far past any divergence this
 profile is meant to size. This is genuine saturation: the estimator has no
 usable signal at all. The estimator MUST return `null` in place of an integer
 estimate; consumers MUST treat `null` as unmeasurable, never as a literal count,
-and MUST NOT begin an extraction exchange sized from it.
+and MUST NOT size an extraction exchange from it. A requester that receives
+`null` SHOULD instead start tree extraction from a single depth-0 request at the
+$k = 32$ capacity cap, which needs no estimate: the $h_{64}$ tree splits any
+overflowing node on its own, and the [round limits](#round-limits) bound the
+cost. Because strata use $q_3$, an adversary who saturates the estimator gains
+nothing against the tree beyond the loss of the sizing hint.
 
 The estimator is advisory. It MUST NOT override a consumer's population check,
 and it MUST NOT substitute for 128-bit accumulator verification of a decoded
@@ -525,8 +543,8 @@ each driving its own maximum trial count. The budget ceiling for a full pass is
 stratum implicitly draws its own work allowance, and a full pass could cost up
 to 32× the per-stratum ceiling. If the budget is exhausted before completing the
 tail search, the implementation MUST treat the estimate as provisional or
-saturated and fall back to direct extremity difference, routing away from
-optimistic sketch reconciliation.
+saturated and treat the estimate as `null`, handled as below. Exhaustion alone
+is not grounds for direct extremity difference.
 
 In other words, the estimator emits a cardinality estimate for the symmetric
 difference; it does not itself emit a sketch capacity. The requester then
@@ -651,8 +669,10 @@ stratum 0 or 31 can force `DecodeFailure` or a saturated delta estimate, denying
 optimistic sketch reconciliation. This attack is only effective if the adversary
 can ensure the ground events remain in the symmetric difference — e.g., via
 selective federation or withholding — since replicated events cancel out of the
-XOR residual. In v1, $h_{64}$ is unkeyed and the stratum assignment is
-deterministic; the TTL-scoped fallback under
+XOR residual. In v1, $q_3$ and $h_{64}$ are unkeyed and the stratum assignment
+is deterministic; saturation only removes the sizing hint, since a requester
+falls back to depth-0 tree extraction (see
+[Strata estimator](#strata-estimator)); the TTL-scoped fallback under
 [Potential issues](#potential-issues) is the mitigation, and keying belongs to a
 future `digest_type`.
 
@@ -702,6 +722,23 @@ The escalation sequence is:
    depth, treat it as a frame problem rather than a reconciliation problem — see
    the scale boundary section below.
 
+### Round limits
+
+A requester MUST end an exchange after 20 rounds. It MUST also end it after 3
+consecutive no-progress rounds, so a poisoned prefix is not recursed to
+depth 32. A round is no-progress when at least one split's children both fail to
+decode, no split sibling in that round decodes, and no decoded node yields a
+root. Any sibling that decodes (even empty) or any newly decoded root resets the
+counter. The counter is global, not per split chain: it is coarser than
+per-lineage tracking but is enough to cap an adversary who keeps a crafted
+difference on both sides of every split.
+
+On reaching either limit, the requester keeps every root already decoded and
+verified, and marks only the unresolved prefixes ladder-failed under the TTL
+rule in [Potential issues](#potential-issues). Sibling nodes that verified MUST
+still be admitted; the fallback applies per failed prefix, not to the whole
+room.
+
 ### Scalability
 
 Dynamic tree extraction is for bounded interior gaps within an agreed frame, not
@@ -744,9 +781,13 @@ identifiers and not part of the fixed state.
 1. Compute $y = h_{128}(e)$ and $x = h_{64}(e)$.
 2. XOR $y$ into the integrity accumulator. On insert, increment the count by 1;
    on remove, decrement by 1.
-3. Choose the estimator stratum from `x.trailing_zeros()`.
-4. Compute $x^2$ once and reuse it for the remaining odd powers.
-5. Update $\left(x, x^3, ..., x^{15}\right)$ by repeatedly multiplying by $x^2$.
+3. Let $z = q_3(e)$ and choose the estimator stratum from `z.trailing_zeros()`,
+   capped at 31.
+4. Compute $x^2$ once and reuse it for the remaining odd powers, and likewise
+   $z^2$ for the strata update.
+5. Update the extraction coordinates $\left(x, x^3, ..., x^{15}\right)$, and the
+   chosen stratum's $\left(z, z^3, ..., z^{15}\right)$, by repeatedly
+   multiplying by the respective square.
 
 In characteristic 2, insertion and removal are the same XOR operation, so no
 separate deletion path is needed.
@@ -988,9 +1029,9 @@ are cheap to construct and MUST be covered by conformance tests, since a
 implemented three incompatible ways:
 
 - **Low-confidence estimate (`r != 0`, $T \le k$).** Let $S_A$ be the following
-  nine 64-bit values, standing in directly for $h_{64}(e)$ (i.e. treat these as
-  the hash outputs, not as event IDs to be hashed), and let $S_B = \emptyset$,
-  so the residual difference is exactly $S_A$ and the true $d = 9$:
+  nine 64-bit values, standing in directly for $q_3(e)$ (i.e. treat these as the
+  hash outputs, not as event IDs to be hashed), and let $S_B = \emptyset$, so
+  the residual difference is exactly $S_A$ and the true $d = 9$:
 
   ```text
   0x0000000000000003  0x0000000000000005  0x0000000000000007
