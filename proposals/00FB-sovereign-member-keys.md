@@ -54,10 +54,12 @@ Related proposals available in this repository are:
 
 ## Cryptographic objects and encoding
 
-The initial signing profile uses Ed25519 and SHA-256. Binary values use unpadded
-base64url. JSON objects use Matrix Canonical JSON. Counters are nonnegative
-integers within its safe integer range; overflow fails validation. Objects
-reject duplicate keys, unknown mandatory versions, and unknown suites.
+Signing keys select an explicitly registered algorithm; this construction is not
+specific to Ed25519. SHA-256 is the identifier and state-digest hash for this
+version. Binary values use unpadded base64url. JSON objects use Matrix Canonical
+JSON. Counters are nonnegative integers within its safe integer range; overflow
+fails validation. Objects reject duplicate keys, unknown mandatory versions, and
+unknown algorithms or suites required for validation.
 
 For an object type `T`, define:
 
@@ -79,6 +81,44 @@ The examples show typed payloads and abbreviated public keys and signatures. A
 `signatures` field is an envelope field, never part of the signed payload.
 Transport metadata is also outside the payload. The final wire specification
 must fix the complete set of allowed fields for each object type.
+
+### Generic signing keys and algorithm policy
+
+Signing keys are embedded in the documents that authorize them. Each has
+`algorithm` and `public_key` fields, as shown in the device delegation below;
+identity roots, recovery keys, and witness keys use the same structure.
+
+The registry fixes each algorithm's raw public-key and signature formats,
+validation rules, signing operation, and any revision-dependent parameters. For
+example, a key can select `ed25519` or the FN-DSA-512 algorithm defined by
+[MSC00E4](00E4-quantum-sigs-minting-server-keys.md) and
+[MSC00EA](00EA-quantum-sigs-e2ee.md). For the latter, use the existing unstable
+wire token `tk.nutra.msc45xx.fndsa512`; `fndsa512` is its intended stable name.
+`fn-dsa-512` is a descriptive spelling, not an additional accepted wire alias.
+This wrapper encodes the registered raw bytes as base64url and signs the
+domain-separated bytes defined above; it does not import the server-key object's
+base64 alphabet, signing projection, or minting context.
+
+A root and its devices need not use the same algorithm. A root's signature on a
+delegation is checked using the root's registered algorithm; the device's proof
+and subsequent actions use the device key's algorithm. An encryption key
+independently selects an encryption `suite`, which must specify the full
+encryption or key-agreement construction. A signing algorithm does not select or
+imply an encryption suite.
+
+The room version fixes the supported registry and the authenticated room policy
+fixes allowed algorithms for each role. Verifiers dispatch by the signed key's
+exact algorithm token and MUST NOT retry verification under another algorithm or
+silently fall back when a required algorithm is unsupported or invalid. Root and
+device bindings, content-addressed key IDs, and witness policies all commit to
+the algorithm as well as the public key. An algorithm change is an authorized
+key transition, not reinterpretation of an existing key.
+
+The baseline gives each witness one active signing key under its current policy.
+Quorum counts distinct witness principals, never the number of algorithms or
+signatures a principal supplies. A future hybrid profile must explicitly specify
+its required component signatures and verification rule; algorithm agility alone
+does not define a hybrid construction.
 
 ## Identity and key hierarchy
 
@@ -126,7 +166,7 @@ A root signs this `device_delegation` payload:
     "enrollment_nonce": "<random enrollment nonce>"
   },
   "signing_key": {
-    "algorithm": "ed25519",
+    "algorithm": "<registered signing algorithm>",
     "public_key": "<public key>"
   },
   "encryption_key": {
@@ -138,6 +178,10 @@ A root signs this `device_delegation` payload:
   "permissions": ["send", "rotate_own_prekey"]
 }
 ```
+
+Here `signing_key` is an embedded key with a registered algorithm such as
+Ed25519 or FN-DSA-512; it is not a separate document. Its `public_key` contains
+the algorithm's raw public-key bytes encoded as unpadded base64url.
 
 The root signature authenticates both signing and encryption key bindings.
 Admission also requires a device signature proving possession of its signing
