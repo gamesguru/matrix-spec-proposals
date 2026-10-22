@@ -845,10 +845,19 @@ canonical feature flag for this profile is:
 ```json
 {
   "unstable_features": {
-    "tk.nutra.msc4521.digest.algebraic_v1.0.0": true
+    "tk.nutra.msc4521.digest.algebraic_v1.0.0": true,
+    "tk.nutra.msc4521.binding.event_id_v1": true,
+    "tk.nutra.msc4521.binding.state_map_v1": true
   }
 }
 ```
+
+The `binding.*` flags advertise which element-to-digest bindings
+([Matrix event-ID binding](#matrix-event-id-binding),
+[State-map binding](#state-map-binding)) a server implements. A binding flag is
+meaningful only alongside the profile flag. A consumer MUST NOT start an
+exchange over a binding the peer has not advertised, and a peer that omits a
+binding flag is treated as not supporting that binding.
 
 Dynamic tree extraction is part of `algebraic_v1.0.0` itself, not a separate
 `digest_type`: a server that supports `algebraic_v1.0.0` supports depth-0
@@ -1115,6 +1124,8 @@ implemented three incompatible ways:
 | ------------------------- | ----------- | ------------------------------------------ |
 | `algebraic_v1.0.0`        | digest type | `algebraic_v1.0.0`                         |
 | feature flag              | capability  | `tk.nutra.msc4521.digest.algebraic_v1.0.0` |
+| feature flag              | capability  | `tk.nutra.msc4521.binding.event_id_v1`     |
+| feature flag              | capability  | `tk.nutra.msc4521.binding.state_map_v1`    |
 
 <!-- markdownlint-enable MD013 -->
 

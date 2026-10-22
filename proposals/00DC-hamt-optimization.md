@@ -440,18 +440,13 @@ content-derived, homomorphic state identifier — which is what MSC4500's
 ## Dependencies
 
 **Accumulator profile.** The lattice and its 32-byte collapse in this proposal
-are those of the `msc4500:lthash16:blake3:v1` profile: element expansion to the
-2048-byte `LtHash16` lanes uses BLAKE3's extendable output, and the collapse is
-`BLAKE3-256(lattice)`. This profile is **not byte-compatible with MSC4500** as
-published, which specifies SHAKE256 expansion and a BLAKE2b-256 collapse. A
-server using the published MSC4500 primitives computes a different lattice and a
-different State Group ID for the same state, so State Group IDs are only
-comparable between servers that use the same profile. Domain-separation tags are
-versioned (`...:blake3:v1`) so digests from different profiles cannot be
-confused. The HAMT structure itself does not depend on the profile, and the
-shared-primitive reasoning in this proposal applies to either; a deployment that
-needs interop with published MSC4500 values MUST use the published primitives
-and the corresponding State Group IDs.
+are those of the `msc4500:lthash16:blake3:v1` profile defined by MSC4500:
+element expansion to the 2048-byte `LtHash16` lanes uses BLAKE3's
+extendable-output function, and the collapse is `BLAKE3-256(lattice)`. This
+profile is not byte-compatible with the earlier `SHAKE256` + `BLAKE2b-256`
+profile that MSC4500 superseded; an implementation still using that profile
+computes a different lattice and State Group ID for the same state. The tag is
+versioned so digests from the two profiles cannot be confused.
 
 This proposal has a hard dependency on [MSC4500](4500-state-accumulators.md):
 the state-group root's mandatory lattice, the `BLAKE3-256` collapse used for the

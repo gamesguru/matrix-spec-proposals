@@ -88,10 +88,20 @@ endpoint revisions can be added without changing the stable version document.
 {
   "unstable_features": {
     "tk.nutra.msc0501.reconciliation": true,
-    "tk.nutra.msc4521.digest.algebraic_v1.0.0": true
+    "tk.nutra.msc4521.digest.algebraic_v1.0.0": true,
+    "tk.nutra.msc4521.binding.event_id_v1": true,
+    "tk.nutra.msc0501.strata": true,
+    "tk.nutra.msc0501.inline_pdus": true
   }
 }
 ```
+
+`tk.nutra.msc0501.strata` advertises the `/strata` form of `room_digest`, and
+`tk.nutra.msc0501.inline_pdus` advertises `inline_pdus` in `room_diff`
+responses. A requester MUST NOT send a `sketch` exchange that needs the strata
+preflight to a peer that has not advertised `strata`, and MUST NOT rely on
+`inline_pdus` from a peer that has not advertised it. Peers that omit the latter
+fall back to `room_events`.
 
 A server that receives a `501 Not Implemented` response, or a `404` response
 with `M_UNRECOGNIZED` or a non-Matrix body, from a reconciliation endpoint MUST
@@ -1209,6 +1219,8 @@ endpoints.
 | `/_matrix/federation/v1/room_diff/{roomId}`          | endpoint        | `/_matrix/federation/unstable/tk.nutra.msc0501/room_diff/{roomId}`          |
 | `/_matrix/federation/v1/room_events/{roomId}`        | endpoint        | `/_matrix/federation/unstable/tk.nutra.msc0501/room_events/{roomId}`        |
 | `algebraic_v1.0.0`                                   | digest type     | `algebraic_v1.0.0`                                                          |
+| feature flag                                         | capability      | `tk.nutra.msc0501.strata`                                                   |
+| feature flag                                         | capability      | `tk.nutra.msc0501.inline_pdus`                                              |
 | `X-Matrix-Partial-State`                             | response header | `X-Matrix-Unstable-Partial-State`                                           |
 
 <!-- markdownlint-enable MD013 -->
