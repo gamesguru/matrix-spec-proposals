@@ -1,479 +1,644 @@
 # MSC00FB: Sovereign Member Keys and In-band Revocation
 
 **Status:** Design draft for a future room version. `00FB` is a local draft
-identifier. Wire formats below are provisional.
+identifier. Schemas and agreement rules are provisional.
 
-Users control the keys which authorize their identity and their devices. A
-homeserver transports events and co-signs them; it cannot originate an action as
-a user without a signature from a key that user authorized. Each room carries
-the public keys and delegation records needed to verify its members' actions.
-Key changes and revocations are distributed through room events.
+Users control the keys which authorize their identity and devices. Homeservers
+relay signed objects and enforce transport policy. Room members can verify user
+actions, enroll devices, and distribute encryption keys without consulting a
+homeserver key directory or a notary.
 
-Revocation is prospective. It must not make a previously finalized action
-unauthorized, and an attacker must not be able to manufacture a supposedly
-earlier action by choosing an old timestamp or old DAG predecessors.
+Hash links authenticate declared history. They do not prove that a signer did
+not know an omitted event. In particular, a compromised device can sign a new
+event with predecessors from before its revocation. Preventing that event from
+becoming supposedly historical requires an agreed admission order.
 
-This proposal separates two guarantees that need different mechanisms:
+This room version uses certified admission batches as its sole state order. User
+signatures prove consent; witness certificates finalize admission and commit to
+the resulting room state. Revocation affects subsequent admissions and preserves
+the authorization of events already finalized. A flat state hash supports
+certified snapshots without an MMR or a Merkle tree.
 
-- **Causal authorization:** verify a signature and its delegation against the
-  authenticated history of an event. This needs signatures and hash links.
-- **Final authorization:** establish an irreversible ordering between an action
-  and a revocation, including actions which omit the revocation from their
-  declared history. This needs an agreed admission order.
-
-The recommended profile supplies both guarantees through a certified chain of
-admission batches. It requires neither a Merkle mountain range (MMR) nor an
-authenticated tree over room history. Its cost is quorum availability for final
-admission. A causal-only profile can remain available during partitions, but
-cannot offer the same protection against retrospective branch creation.
+Devices can prepare delegations and encrypted messages offline. Making a new
+delegation, action, or revocation final requires a reachable witness quorum.
+This availability cost is part of the design.
 
 ## Relationship to existing proposals
 
 [MSC4430: Member Keys](https://github.com/matrix-org/matrix-spec-proposals/pull/4430)
-is the adjacent proposal for bringing member verification keys into room
-verification. This draft develops the additional ownership, delegation,
-revocation, and finality requirements. Exact wire compatibility with MSC4430
-remains a review item; this draft does not assume that its field names or key
-ownership rules match those of MSC4430.
+is adjacent work on in-band member verification keys. This draft adds explicit
+user ownership, offline delegation, encryption-key distribution, ordered
+revocation, and certified snapshots. Exact compatibility with MSC4430 remains a
+review item; no equivalence of wire formats or ownership rules is assumed.
 
-Relevant proposals present in this repository include:
+Related proposals available in this repository are:
 
-- [MSC1756: Cross-signing](1756-cross-signing.md), for the existing master,
-  self-signing, and device-key hierarchy. Cross-signing trust alone does not
-  make a key an authorizer of room PDUs.
-- [MSC4499: Key caching](4499-key-caching.md), for hardening existing server
-  keys. It remains relevant to legacy rooms and federation transport.
-- [MSC4242: State DAGs](4242-state-dags.md), for deriving authorization context
-  from authenticated state history.
+- [MSC1756: Cross-signing](1756-cross-signing.md), for existing account and
+  device trust. Using an existing master key for new signing purposes requires
+  explicit user consent and domain separation.
+- [MSC4499: Key caching](4499-key-caching.md), for legacy server signing keys
+  and federation transport. Server keys are outside historical user-event
+  verification in this room version.
 - [MSC00C3: Quorum-certified governance](00C3-quorum-certified-governance.md),
-  for durable signing locks and explicit quorum assumptions. Final admission
-  here covers user actions as well as key-management operations.
+  for quorum assumptions and durable locks. Here admission covers all authored
+  room events, rather than only privileged governance.
 - [The creator-majority finality draft](00FA-WIP-dag-finality-majority-creators.md),
-  for the related goal of closing historical branches. A majority of mutable
-  endorsements is not sufficient for this draft's Byzantine finality claim.
+  for the related goal of closing old branches. Mutable majority endorsements do
+  not supply this draft's Byzantine finality guarantee.
+- [MSC4242: State DAGs](4242-state-dags.md), for a different approach to causal
+  authorization. This room version replaces DAG state resolution with batch
+  execution; it does not run both resolvers.
 - [MSC4511C](4511-c-merkleized-room-version-upgrade.md) and
   [MSC4500](4500-state-accumulators.md), for optional proof and synchronization
-  optimizations. Neither is required for the initial construction.
+  techniques. Neither is required for the initial construction.
 
-## Identity and key hierarchy
+## Cryptographic objects and encoding
 
-### Account root
+The initial signing profile uses Ed25519 and SHA-256. Binary values use unpadded
+base64url. JSON objects use Matrix Canonical JSON. Counters are nonnegative
+integers within its safe integer range; overflow fails validation. Objects
+reject duplicate keys, unknown mandatory versions, and unknown suites.
 
-An account has a signing root controlled by its owner. Its initial identity
-identifier is a content address of its genesis document:
+For an object type `T`, define:
 
 ```text
-identity_id = base64url(SHA-256(
-  "tk.nutra.msc00fb.identity.v1\0" || canonical_json(genesis)
+H(T, payload) = base64url(SHA-256(
+  UTF8("tk.nutra.msc00fb/" + T + "/v1") || 0x00 ||
+  canonical_json(payload)
 ))
 ```
 
-The genesis document contains a version, root public key and algorithm, random
-nonce, and explicit recovery policy. It excludes signatures and `identity_id`
-from its own hash input. Every public key identifier similarly commits to its
-algorithm and exact public key bytes; operator-selected key labels are hints.
-Encodings use unpadded base64url and Matrix Canonical JSON.
+Every object has a fixed typed `payload`, with signatures outside that payload.
+Its identifier is `H(T, payload)`. Signatures cover the UTF-8 domain string,
+zero separator, and canonical payload bytes used by that hash. A signature for
+one type MUST NOT verify as another. Signature lists contain distinct signer key
+IDs; their order does not affect the object's identifier. An algorithm and its
+exact public key bytes determine a public key's content-addressed key ID.
 
-An MXID is a discoverable account address. Binding an MXID to this identity is
-recorded at enrollment and remains distinct from proof of control of the
-identity. A homeserver cannot replace an enrolled root by serving a new key
-under the same MXID. First contact still needs a trust decision: an in-band
-self-signature proves possession, not that a stranger is the intended person.
+The examples show typed payloads and abbreviated public keys and signatures. A
+`signatures` field is an envelope field, never part of the signed payload.
+Transport metadata is also outside the payload. The final wire specification
+must fix the complete set of allowed fields for each object type.
 
-Root rotation preserves `identity_id` through a verified succession chain from
-genesis. The active root signs its successor and the successor proves possession
-of its private key. If the old root is unavailable, only the recovery policy
-already committed in the identity chain can authorize continuity. An unrelated
-replacement root constitutes a new identity.
+## Identity and key hierarchy
 
-### Delegation
+### Identity genesis and root succession
 
-The usual authority path is:
+An identity starts with a genesis document containing a root public key, random
+nonce, and recovery policy. Its stable identifier is `H("identity", genesis)`.
+An MXID is an address bound to that identity during room enrollment; a server
+cannot replace an enrolled identity simply by changing the key it serves.
+Self-certification proves key possession, not the real-world identity of an
+unknown person. Peers still authenticate the intended identity at first contact.
+
+The root authorizes devices directly:
 
 ```text
-account root -> room administration key -> room device signing keys
+identity root -> device signing key + initial encryption-key binding
 ```
 
-The root may authorize a room administration key to enroll and revoke device
-keys, while keeping root succession and recovery under separate authority.
-Devices generate and retain their own private keys. A device can itself have a
-local root and rotate operational keys beneath it; its authority to act as the
-account still comes from the account's delegation.
+There is no mandatory room administration key and devices cannot delegate
+account authority onward. The root or a recovery authority explicitly named in
+the existing policy signs key-management operations. A device may rotate its own
+encryption prekeys under its delegation's permissions; that does not let it
+enroll another signing device or revoke its siblings.
 
-Each signed delegation names the identity, exact room ID, membership enrollment,
-parent delegation, public key, permitted operations, and whether further
-delegation is permitted. Descendants MUST only narrow scope and permissions.
-Room bindings use the immutable room ID, not an alias or name.
+Root succession requires signatures by the active root and the successor root.
+Recovery requires the previously committed recovery policy. Both become
+effective separately in each room when admitted there, preserve the genesis
+identity ID, and increment that room's root epoch. The baseline policy retires
+all old-root device delegations at this transition; replacement delegations can
+be installed atomically with it. A server password reset grants no root
+succession authority.
 
-Room keys SHOULD be generated independently. A public counter is a version
-number, not a secret and not a cryptographic key. Deriving room secrets from a
-master secret is optional and requires a separately specified derivation scheme
-which does not expose the master when a room key is compromised.
+### Direct device delegation
 
-## In-band enrollment
-
-A self-join membership event carries the following conceptual extension:
+A root signs this `device_delegation` payload:
 
 ```json
 {
-  "tk.nutra.msc00fb.member_keys": {
-    "version": 1,
-    "identity_id": "<genesis digest>",
-    "enrollment_nonce": "<random nonce>",
-    "genesis": "<genesis document>",
-    "identity_chain": [],
-    "room_delegation": "<signed delegation with public key>",
-    "device_delegations": ["<signed device delegation with public key>"],
-    "initial_key_epoch": 0
-  }
+  "version": 1,
+  "identity_id": "<genesis digest>",
+  "root_epoch": 0,
+  "device_id": "<signing key digest>",
+  "scope": {
+    "room_id": "!room:example.org",
+    "enrollment_nonce": "<random enrollment nonce>"
+  },
+  "signing_key": {
+    "algorithm": "ed25519",
+    "public_key": "<public key>"
+  },
+  "encryption_key": {
+    "suite": "<registered encryption suite>",
+    "public_key": "<initial encryption public key>",
+    "prekey_version": 0,
+    "usage": "reusable"
+  },
+  "permissions": ["send", "rotate_own_prekey"]
 }
 ```
 
-The example abbreviates embedded documents as strings; a wire specification will
-define them as typed objects. The account signs the join's authorization payload
-and the room key proves possession. That payload includes room ID, sender,
-identity ID, enrollment nonce, membership content, and state references. The
-membership event ID then identifies the enrollment for subsequent events. The
-nonce lets the join's delegations bind this enrollment without referring to the
-join's own event ID and creating a hash cycle.
+The root signature authenticates both signing and encryption key bindings.
+Admission also requires a device signature proving possession of its signing
+key. An encryption suite must define public-key validation, proof of possession
+where needed, and its key-usage rules; a signing proof alone does not prove
+possession of an encryption private key.
 
-Invites and third-party kicks do not require the target's signature. They
-require the acting member's signature and ordinary room authorization. An
-invitation does not enroll a root on behalf of its recipient.
+The baseline uses room-specific delegations. A future `room_id: "*"` profile
+could reuse a root authorization across rooms, but must still register the
+specific delegation in each room before final use. This draft makes no global
+revocation or shared enrollment claim. An epoch is a version, not key material.
 
-Rejoining starts a new enrollment. Old delegations do not silently reactivate.
-The room verifies both ordinary membership authorization and the identity
-binding; possession of an identity key alone does not grant room access.
+A user wanting room unlinkability can generate an independent identity root for
+each room. Publishing a common genesis ID, root, device key, MXID, or cross-room
+certificate still links rooms; independent roots alone do not hide those other
+identifiers or network metadata. Secret room keys SHOULD be independently
+generated unless a separately specified derivation scheme is used.
 
-All public keys, signatures, succession records, and enrollment proofs necessary
-for verification MUST be available through room replication. Hash references are
-permitted when the referenced objects are retrievable as room proof material.
-Missing objects make validation incomplete; a verifier MUST NOT substitute a
-notary answer or the homeserver's current device list.
+## In-band enrollment and offline onboarding
 
-Key-management records MUST survive redaction in the adopting room version.
-Backfill and join responses MUST include the relevant enrollment, key changes,
-and admission proofs, including records which are no longer current state.
-Retention policy cannot remove these proofs while retaining claims of
-independent verification for the affected events.
+### Local preparation
 
-## Signing user actions
+A new device generates its signing and encryption keys locally. An existing
+device with access to the identity root can authenticate it through QR, a
+verified cable connection, or an authenticated local handshake, then return a
+signed device delegation. No homeserver upload or key-directory query is
+required. BLE and LAN discovery alone do not authenticate the peer; the pairing
+must bind the exact public keys and challenge transcript to the user's intent.
 
-Every authored event references its enrollment event, device delegation, and key
-epoch. Its user signature binds those references and all authorization- relevant
-event fields, including its body, sender, room, and causal references. Both user
-and server signatures are excluded from the signing projection. The room version
-fixes that projection and domain separation; an implementation MUST NOT let the
-sender choose which fields the user signature covers.
+The new device can receive cached room state, certificates, and identity proofs
+through the same channel. It verifies them against its intended room trust
+anchor. This establishes a valid delegation document and historical context, not
+a claim that the device is already admitted or that the cache is current. In
+this two-tier profile a phone holding only an ordinary device key cannot issue
+another device delegation; local onboarding needs root access or the explicit
+recovery authority.
 
-The server adds its co-signature using the same fixed event projection. Server
-verification keys used for room co-signatures must also have an authenticated
-in-band binding and prospective lifecycle. A transport TLS identity or a notary
-lookup cannot substitute for that binding. The room-version integration must
-specify this binding, including the room creator's bootstrap key.
+### Room enrollment
 
-User authorization and server co-signature validation are independent checks. A
-server signature cannot repair a missing user signature, extend a delegation, or
-reset an identity. Conversely, a user signature does not bypass membership,
-power levels, bans, or the room's admission policy.
-
-Client signatures are verified by clients as well as servers. A compromised
-homeserver may withhold an event or refuse to co-sign it; it cannot change its
-signed contents or forge another action as the user.
-
-## Key changes and revocations
-
-An identity's room key state advances through an explicit chain:
+A self-join carries this `member_keys` object in its signed membership content:
 
 ```json
 {
-  "type": "tk.nutra.msc00fb.key_change",
-  "state_key": "<identity_id>",
-  "content": {
-    "enrollment": "$join_event",
-    "previous": "$previous_key_change_or_join",
-    "epoch": 3,
-    "operation": "revoke",
-    "delegation_ids": ["<compromised device delegation digest>"]
-  }
+  "version": 1,
+  "identity_id": "<genesis digest>",
+  "genesis": {
+    "root_key": "<typed key>",
+    "nonce": "<nonce>",
+    "recovery_policy": "<typed policy>",
+    "version": 1
+  },
+  "identity_chain": [],
+  "enrollment_nonce": "<fresh nonce>",
+  "membership_generation": 1,
+  "device_delegations": ["<signed device delegation envelope>"]
 }
 ```
 
-A change MUST increment the previous epoch by exactly one and must be signed by
-a key authorized to perform that specific change. Revoking a delegation also
-revokes all authority derived through it. A device does not acquire the right to
-revoke its parent or siblings merely by signing ordinary messages.
+Abbreviated typed objects above will receive complete schemas before
+implementation. The root signs the enrollment, including room ID, MXID,
+membership generation, nonce, and the delegation IDs. The initial device also
+signs the joining event. The delegation binds the nonce rather than the join's
+own event ID, avoiding a hash cycle. Admission establishes the event ID of the
+active enrollment.
 
-Supported operations are enroll, revoke, replace, root succession, and identity
-recovery under the precommitted recovery policy. Replacement is atomic: its
-single transition retires the old authorization and installs the new one.
-Whole-enrollment revocation disables all of its device delegations.
+Invites and third-party kicks require the actor's authority, not the target's
+signature. An invite cannot install an identity for its recipient. Rejoining
+advances the retained membership generation and uses a fresh nonce. Previously
+revoked or retired delegations do not reactivate automatically.
 
-Neither the signed timestamp nor a claimed `effective_from` date determines
-effectiveness. An integer epoch prevents accidental rollback along a verified
-chain; it does not select between two signed successors of the same parent.
-Conflicting successors are equivocation evidence and require the admission
-mechanism below. Implementations MUST NOT select the highest advertised epoch
-without verifying its predecessor chain and admission.
+Additional devices enter through root-signed key-management operations, using
+the existing enrollment. Their delegation documents can be created offline and
+relayed through any accepting peer. Enrollment and key operations are pending
+until the ordered admission machine accepts them.
 
-A key change may be relayed by any server or member. The lifecycle operation's
-authority comes from the identity signature; its carrier does not gain the right
-to change its contents. The adopting room version must provide a deduplicated
-submission path for revocation records so that the compromised device's
-homeserver is not their sole delivery route. Rate limits and object size bounds
-still apply.
+Public identity, delegation, and key-management objects travel through room
+replication or directly between peers. A missing proof defers validation; a
+notary answer or a server's current device list is not a replacement. The room
+version retains verification material across redaction. Current joins can use
+snapshots; historical backfill supplies the historical proofs it claims.
 
-## Causal revocation and its limit
+## User signatures and transport independence
 
-In a causal-only profile, an event whose authenticated authorization context
-includes a revocation cannot use the revoked delegation. An earlier event
-remains verifiable against its own context. Concurrent events may still use the
-delegation under the room version's explicit concurrency policy.
+Every ordinary event signs a fixed `event` payload containing its room ID,
+sender identity and address, enrollment ID, delegation ID, per-delegation
+`action_nonce`, event type, state key where applicable, content commitment, and
+`prev_events`. The identifier is `H("event", payload)`. A later batch
+certificate is not part of this payload, avoiding an admission hash cycle.
 
-This rule cannot distinguish an event created during an honest partition from
-one created after revocation with deliberately stale predecessors. A key thief
-can copy an old epoch and sign a new event on an old branch. Hash links prove
-the references that were included; they do not prove what the signer omitted.
-First-seen policies make this decision receiver-dependent.
+User signatures bind all authorization-relevant contents and references.
+Witnesses and clients both verify them. Signed content commitments permit
+redaction of bodies under the adopting room version's fixed redaction rules;
+fields needed for authorization and key verification remain available.
 
-Consequently, causal-only rooms MUST NOT claim irreversible revocation or
-protection against retrospective admission. State DAGs improve the integrity of
-declared context but do not remove this limit. An MMR or another Merkle
-structure would not establish the missing agreement either.
+Homeservers may sign federation HTTP requests or add ingress receipts for
+transport authentication, rate limits, and spam controls. Those signatures are
+not conditions of historical event validity. A historical verifier checks the
+user signature and witness admission certificate. It needs no server-key
+succession chain. A relay holding a witness key acts under the separately
+certified witness policy, not under its server transport identity.
 
-## Recommended profile: certified admission batches
+Any accepting peer or alternate relay can carry events, key operations, and
+certificates. This room version must expose submission independently of the
+sender's MXID domain; ordinary Matrix domain-origin checks cannot silently be
+reapplied at final admission. Transport independence grants no right to force a
+relay to store or forward data.
 
-### Witnesses and bootstrap
+## Batch order is the state order
 
-The room create event fixes a witness policy and initial witness public keys.
-Witnesses are independently controlled signing principals; room members can
-delegate this role to their devices or explicitly chosen services. Counting
-several devices controlled by one adversary as independent witnesses does not
-provide the assumed fault tolerance. Homeservers remain carriers and co-signers,
-and acquire no account authority from hosting a witness.
+Uncertified events form a pool of proposals and may be shown as pending. Their
+DAG references express authenticated causal dependencies. They do not choose the
+membership, key, or power-level state used to authorize admission. Reply
+relationships use their normal content references; a reply is not automatically
+an authorization dependency.
 
-For `N` witnesses, threshold `q`, and at most `f` Byzantine witnesses, safety
-requires `2q - N > f`. The familiar choice is `N = 3f + 1`, `q = 2f + 1`. An
-ordinary majority has a weaker fault assumption and MUST NOT be presented as
-satisfying this Byzantine bound.
+For sequence `S`, execute entries against the state after `S-1`, in their listed
+order. Each admitted state event replaces the corresponding state value under
+ordinary event-type permission rules evaluated against that state. This room
+version does not run Matrix DAG state resolution or a second causal-state
+authorization pass. A permission at an old branch point does not override the
+current ordered state.
 
-The create event and witness policy form the initial trust anchor. They require
-an explicit creator identity signature and include its public verification
-material. As with any room join, authenticating the intended room is a separate
-trust decision. This document's authority model does not bootstrap identity from
-an unauthenticated server assertion.
+All required causal dependencies must be already finalized or appear earlier in
+the same batch, with room creation as the bootstrap exception. Missing
+dependencies defer the proposal. Dependency membership uses prior admission
+proofs; it does not require an unbounded set of event IDs in the active state.
 
-### Ordered records
+Each ordinary device action consumes exactly its current `next_action_nonce`,
+then increments it. Witnesses reject other values. These counters are scoped to
+a specific delegation and enrollment. New delegations start at zero; retired
+ones cannot return. Root key operations instead consume an exact management
+epoch and name its current predecessor. Join generations and key identifiers
+prevent replay through leave/rejoin or revoke/re-enroll cycles. Replay-relevant
+counters and identity generations survive in snapshots, including necessary
+tombstones for inactive identities.
 
-A certified record contains:
+### Key-management transitions
+
+A root-signed `key_change` payload has the following shape:
 
 ```json
 {
   "version": 1,
   "room_id": "!room:example.org",
-  "previous_record": "<previous record digest>",
-  "sequence": 42,
-  "witness_policy": "<active policy digest>",
-  "entries": ["$message_A", "$device_revocation", "$message_B"]
+  "identity_id": "<genesis digest>",
+  "enrollment": "<active enrollment event ID>",
+  "previous_change": "<previous key operation or enrollment ID>",
+  "management_epoch": 3,
+  "operation": "revoke",
+  "delegation_ids": ["<compromised delegation digest>"]
 }
 ```
 
-Its identifier is SHA-256 over a domain-separated canonical payload, excluding
-its identifier and signatures. The certificate consists initially of distinct
-witness signatures over that digest. No aggregate signature scheme is needed.
-The genesis record names the create event as its predecessor and has sequence
-zero. Later records increment sequence by exactly one.
+The management epoch must be exactly the current value plus one. Its signature
+must satisfy the active root or recovery policy for that operation. Supported
+transitions are device enrollment, revocation, atomic replacement, root
+succession, policy change, and recovery. The transition rules specify required
+fields by operation; an ordinary device signature cannot substitute for root
+permission. An authorized whole-enrollment revocation retires all its devices.
 
-These records are separate from the room PDUs they admit. A PDU is signed and
-hashed before admission, so its event ID MUST NOT depend on the certificate
-which will later list that ID. A certificate can be disseminated through a room
-proof object or later carrier event. Verification uses the record payload and
-certificate, not the carrier's arrival time or DAG position.
-
-Witnesses check the complete batch in its listed order against the preceding
-certified state. A referenced PDU's required causal and authorization
-dependencies must be admitted in earlier records or earlier entries of the same
-batch, with the create event as the bootstrap exception. Dependencies which
-affect authorization cannot be hidden in an unadmitted old branch.
-
-Each entry must pass its user and server signature checks, its causal room
-authorization, and authorization against the certified state at that entry. A
-key change updates that state for subsequent entries. Admission is unique: an
-event ID already admitted cannot be reintroduced at a different position.
-Invalid or incomplete entries prevent certification of the proposed batch.
-
-The profile covers **all authored room events**, including membership and other
-authorization-changing state. Certifying only revocations while allowing
-uncertified old-key messages to become final would leave the retrospective
-admission problem unsolved. Batched admission avoids a consensus round per
-message, although it does not eliminate the coordination cost.
-
-### Agreement and durable locks
-
-Honest witnesses MUST NOT finalize conflicting records for the same predecessor
-and MUST persist protocol locks before issuing signatures. A threshold
-certificate has finality only under the configured fault assumption and the
-agreement protocol's locking rules.
-
-A minimal experiment may lock one proposal per predecessor permanently. That has
-a simple safety argument but can stall if honest signatures split among
-proposals. A production profile needs a specified Byzantine agreement protocol
-with rounds, proposal selection, lock transfer, and view changes; it MUST NOT
-unlock merely on timeout. Defining and implementing that protocol is an open
-item for this draft, not a guarantee supplied by an array of signatures.
-
-Witness policy changes require an ordered transition certified by the old
-policy. The successor policy applies only after that transition. A new policy
-cannot rewrite earlier records or certify an alternative successor to an old
-record. Restarts must restore durable locks; rollback of witness signing state
-can violate the fault assumption.
-
-### Effect of revocation
-
-Final authorization is determined by certified admission position:
+A revocation takes effect immediately after its entry in the batch. It cannot
+name a past effective timestamp or retroactively invalidate a finalized entry.
+Conflicting operations with the same predecessor compete for admission; the
+first valid one in batch order consumes that predecessor and the other fails.
+Competing pending signatures alone are not proof of malicious equivocation.
 
 ```text
-record 41:  [old-device message A]
-record 42:  [revoke old device, new-device message B]
-attempt:    old-device message C with timestamp and DAG refs from record 40
-result:     C cannot obtain valid admission after the revocation
-history:    A retains its authorization and signature proof
+batch 41:  [old-device message A]
+batch 42:  [revoke old device, new-device message B]
+attempt:   old-device C with old timestamp and old DAG predecessors
+result:    C cannot be admitted after the revocation
+backfill:  A remains valid when delivered after batch 42
 ```
 
-If message A is delivered after record 42 but proves admission in record 41, it
-is valid historical replication. If message C has no prior admission proof, an
-old timestamp, old key epoch, or old predecessor list cannot make it historical.
-Adding a later branch does not change the ordered entries in a certified record.
+A root-signed revocation can be relayed even when the compromised device's
+server refuses it. Root management admission does not require an active
+ordinary-device signature. A revocation is pending until finalized; an action
+admitted before it is earlier in protocol order regardless of physical signing
+time. Offline-created old-key actions have no exemption from this rule.
 
-A revocation submitted to one node is pending until admitted. If a competing
-action is admitted before it, that action precedes the effective revocation.
-This is protocol order, not a claim about physical creation time. After the
-revocation is final, the old delegation cannot authorize another final event.
-Already admitted events remain authorized; moderation can still redact their
-content without changing that historical authorization result.
+## Batch records and certified snapshots
 
-### Verification, offline devices, and freshness
+### Record format
 
-A verifier receives genesis, identity and delegation chains, relevant PDUs, and
-the admission-record chain from its trusted anchor. It checks hashes,
-certificates, witness-policy transitions, ordered state changes, and event
-signatures. Public verification material travels with room history.
+A `batch` payload is:
 
-Without an authenticated tree, a verifier must process the intervening ordered
-entries to reconstruct state. Locally trusted snapshots may accelerate restarts;
-a fresh verifier cannot accept an arbitrary snapshot merely because a server
-labels it current. Succinct state or history proofs are future work.
+```json
+{
+  "version": 1,
+  "room_id": "!room:example.org",
+  "sequence": 42,
+  "previous_record": "<batch 41 digest>",
+  "policy_epoch": 2,
+  "policy_id": "<current witness policy digest>",
+  "policy_anchor": "<latest handoff digest or create-event ID>",
+  "entries": ["<message A ID>", "<revocation ID>", "<message B ID>"],
+  "state_root": "<post-execution state digest>",
+  "handoff": null
+}
+```
 
-A valid old prefix proves historical authorization. It does not prove that no
-later revocation exists. Clients persist their highest verified record and
-reject rollback below it; a new or long-offline client must synchronize before
-claiming current authorization. A fresh challenge answered by a quorum can
-provide a synchronization barrier, but requires an explicit protocol and live
-witnesses. Offline proofs alone cannot prove current absence of revocation.
+The record ID is `H("batch", payload)`. Sequence zero names the authenticated
+create event as its predecessor. Each successor increments sequence by one. The
+final certificate consists of at least `q` distinct witness precommits for this
+record ID at the same sequence, policy, and round. The consensus round is
+outside the batch payload so the same batch can be reproposed in later rounds.
 
-During a partition, events may be displayed as **pending** subject to client
-policy. They are not final until admitted. An offline device synchronizes key
-state before submission; an event made with a subsequently revoked delegation
-may be refused even if its author says it was written earlier. Preserving final
-history therefore costs availability for disconnected writers.
+Witnesses MUST obtain all entries and required data, validate signatures,
+execute every transition, and compute the advertised post-state before voting
+for a non-null batch. A batch with an invalid entry is invalid as a whole.
+Normal witnesses retain and serve the data they certify under the room's
+retention rules; a certificate is not a guarantee of perpetual availability.
+
+### Snapshot contents and verification
+
+Define `state_root = H("state", state)`. The canonical state document contains
+all state necessary to authorize the next event: membership and bans, power
+levels and join rules, identity and active root bindings, recovery policies,
+active device signing and encryption keys, management epochs, action counters,
+replay tombstones, and the active witness policy. It includes state event IDs
+and their retained authorization fields. It excludes witness private keys,
+private consensus locks, message bodies, and unrelated implementation caches.
+
+A fast-joining client authenticates the room's create event and initial witness
+policy, verifies the witness-policy handoff chain, verifies a certified batch,
+and hashes the supplied full state document. It accepts the snapshot only if its
+digest equals that batch's `state_root`. Honest witnesses certify the actual
+executed post-state; accepting their state attestation is an explicit use of the
+same quorum fault assumption as admission.
+
+This avoids replaying ordinary message batches. It does not provide a compact
+proof for one member: without a tree the client downloads and hashes the whole
+state document. Snapshot size includes retained replay metadata and can grow
+with historical enrollment, not only the number of current members. A client
+which independently audits every transition can still replay the full log.
+
+A snapshot is sufficient to authorize future operations, not to reconstruct
+arbitrary past authorization. Historical verification needs the event's batch
+and the applicable earlier state or a quorum-certified snapshot preceding it,
+plus subsequent entries up to that event. The historical user signature and
+delegation remain independently checkable. An entries list supplies inclusion by
+explicit enumeration; there is no logarithmic inclusion proof.
+
+### Witness-policy handoffs
+
+The authenticated create event fixes the initial witness keys, quorum, and
+policy epoch. A change is a special handoff batch, signed under the old policy,
+whose payload commits to the complete successor policy and its `state_root`. The
+handoff is the last batch allowed under the old policy; the next batch must name
+it as predecessor and use the successor policy and epoch. The state transition
+is itself authorized under current room policy. Old-policy witnesses MUST reject
+a handoff if they have already locked or finalized an incompatible batch for
+that sequence.
+
+Each handoff also references the preceding policy anchor. Clients can verify a
+sequence of certified handoff payloads starting at the create event, obtain each
+successor roster, and authenticate a later snapshot certificate. All batches
+under a policy bind that policy's unique anchor. Clients need not fetch
+intervening ordinary batches merely to authenticate roster changes; they are
+relying on the old quorum's certified handoff and state attestation rather than
+proving the skipped execution independently.
+
+An old policy cannot start another successor chain after handing off. Under the
+fault assumption, any quorum intersects the handoff quorum in an honest witness
+whose durable state forbids that continuation. Conflicting certified handoffs
+are a finality failure, not a state-resolution tie.
+
+The fault assumption must cover historical witness keys as well as current ones.
+Later compromise of enough retired keys can forge an alternative history for a
+fresh client. A pinned recent checkpoint, forward-secure signing, or another
+separately specified defense is needed against that long-range threat; a
+roster-transition chain alone does not solve it.
+
+### Freshness
+
+A valid snapshot proves state at its sequence, not that it is the newest
+snapshot. Clients pin their highest verified checkpoint and reject rollback. An
+offline client must synchronize before claiming that a key is currently active.
+Live freshness needs a separately specified quorum synchronization barrier; a
+nonce signed by a single relay is insufficient. Certificate validity alone
+cannot prove absence of a later revocation.
+
+## Witness agreement
+
+### Fault model and messages
+
+The baseline policy has `N = 3f + 1` independent witnesses and `q = 2f + 1`.
+More generally safety requires `2q - N > f`, with availability additionally
+requiring enough honest reachable witnesses. Several devices controlled by one
+adversary do not count as independent fault domains. A quorum can censor; it
+cannot forge a required identity signature. Safety is claimed only within the
+configured Byzantine bound. Liveness requires eventual timely delivery,
+available proposal data, and an honest proposer with enough time to complete a
+round.
+
+For a fixed sequence and predecessor, rounds use proposer
+`witnesses[(sequence + round) mod N]`, where roster order is committed in the
+policy. This is rotating leadership, not a leaderless protocol. A two-phase
+round uses the following signed payloads:
+
+```json
+{
+  "version": 1,
+  "room_id": "!room:example.org",
+  "policy_id": "<policy digest>",
+  "policy_anchor": "<anchor digest>",
+  "sequence": 42,
+  "previous_record": "<predecessor digest>",
+  "round": 3,
+  "phase": "prevote",
+  "value": "<batch digest or null>",
+  "witness_id": "<witness key digest>"
+}
+```
+
+`vote` signs this payload, with `phase` restricted to `prevote` or `precommit`.
+Every quorum proof contains `q` distinct matching signatures under one policy,
+anchor, sequence, predecessor, round, phase, and value. Signatures from
+different rounds cannot be combined into one certificate. Null votes never
+finalize.
+
+A proposer signs a `proposal` payload binding the same context, current round,
+batch digest, and `valid_round` (null or an earlier round). A non-null
+`valid_round` requires the complete matching prevote quorum proof for that
+batch. A proposal carries the batch and all execution data separately.
+
+### Round and lock rules
+
+Witnesses durably maintain their votes, current round, `locked_value` and
+`locked_round`, and highest verified non-null prevote proof (`valid_value`,
+`valid_round`). Initially values are null and lock rounds are absent. Round
+progress alone MUST NOT clear a lock. The following rules are the draft's
+agreement requirements, to be implemented with an established, reviewed
+round-based agreement engine before deployment:
+
+1. A witness proposes its highest known `valid_value` with its proof when it is
+   proposer; otherwise it proposes a new valid batch. It gossips newly obtained
+   quorum proofs and advertises them when advancing rounds.
+2. A witness prevotes at most once per round. It prevotes a fully validated
+   proposer batch if unlocked, if it is the locked value, or if the proposal
+   carries a valid prevote proof for that value from a round greater than or
+   equal to its locked round and strictly less than the current round. Without
+   an acceptable proposal by its proposal deadline, it prevotes null.
+3. On seeing a current-round non-null prevote quorum, a witness records the
+   proof and, if it has not precommitted in that round, durably locks that value
+   at that round and precommits it. It must have validated the batch itself.
+   Conflicting batches cannot both have a prevote quorum in one round within the
+   fault bound.
+4. A witness precommits at most once per round. If its prevote collection
+   deadline expires without a suitable quorum, it may precommit null while
+   retaining its lock. Learning a proof after a null precommit updates the known
+   valid proof for later proposals; it does not authorize a second vote.
+5. A quorum of matching non-null precommits finalizes a batch, including when
+   learned after the witness advanced to another round. Finalization advances
+   the sequence; it is not reversed by timeouts or later proposals.
+6. A signed `timeout` binds room, policy, anchor, sequence, predecessor, and
+   round under its own object type. Witnesses may sign it after their local
+   round deadline. A quorum of timeouts permits advancing to the next round,
+   carrying locks and valid proofs forward. Timeout signatures do not assert
+   that no quorum or commitment exists. They MUST NOT authorize unlocking.
+
+Deadlines increase across rounds. Witnesses continue processing delayed quorum
+proofs and commit certificates and serve finalized records to lagging peers. A
+node behind in sequence synchronizes finalized state before voting at the next
+sequence. Round catch-up, deadline scheduling, and proof dissemination need
+explicit implementation rules; a timeout counter by itself is not a complete
+liveness protocol.
+
+### Why timeout-only unlocking is insufficient
+
+A quorum of timeouts does not prove absence of an earlier certificate. Some
+witnesses can time out while a certificate or its constituent votes are delayed
+or selectively delivered. Clearing locks based on that absence claim removes the
+safety argument. Conversely, keeping every precommit lock permanent across all
+rounds can stall if only a minority received the prevote proof and locked.
+
+Locks therefore survive timeouts, but may move through verified prevote proofs
+and the round rules above. Once a value has a commit quorum, at least `f + 1`
+honest witnesses locked it. A first later conflicting prevote quorum would need
+one of those witnesses; that witness would need an earlier conflicting prevote
+proof to justify its vote. Choosing the first conflicting quorum makes this
+impossible. This argument depends on honest lock persistence, fixed quorum
+context, and signature non-equivocation; it is not a claim that a short custom
+implementation is automatically correct.
+
+After restart, votes and locks must be recovered before signing. Policy
+transitions cannot erase outstanding locks or make old signing state reusable.
+Consensus state requires model checking and adversarial scheduling tests,
+including delayed certificates and changing rosters, before deployment.
+
+## In-band encryption keys and peer channels
+
+The initial device encryption key is root-bound in its delegation and included
+in certified state. Peers with that state can authenticate the binding and
+prepare ciphertext through a supported asynchronous encryption protocol without
+querying a homeserver. A static X25519 public key alone is not an encryption
+protocol; the selected suite must define encapsulation or key agreement,
+transcript binding, key derivation, authenticated encryption, and validation.
+
+A signed device event may carry `next_encryption_key` with suite, public key,
+prekey version, and usage. It must have `rotate_own_prekey` permission and
+advance the version by exactly one. Batch execution installs that key for later
+entries and snapshots. The signing delegation and enrollment authenticate the
+update; no root signature or server key upload is needed for every rotation.
+Directly exchanged updates can be used by explicit peer policy while pending,
+but they are not finalized room key state until admitted.
+
+The baseline advertises reusable rolling prekeys. Publishing a key to every
+member does not make it a one-time key: many senders may use it concurrently.
+True one-time consumption needs an explicit claim/reservation protocol or an
+encryption protocol designed to tolerate reuse. This document does not silently
+replace one-time-prekey semantics with a shared public directory.
+
+Rotating public keys alone does not establish forward secrecy or compromise
+recovery. Those require a specified session protocol, fresh secret entropy,
+appropriate ratcheting, deletion of old private keys, and explicit assumptions
+about delayed ciphertext. Deleting a retired prekey may prevent decrypting late
+messages addressed to it; retention policy trades delayed delivery against
+exposure after compromise. HPKE, X3DH, Olm, Megolm, and MLS are not
+interchangeable wire formats and retain their own security and membership
+requirements.
+
+In particular, authenticating a recipient device key does not by itself
+authorize access to a room's historical Megolm keys or make an MLS Welcome
+consistent with an MLS group epoch. E2EE integrations must define those rules
+and bind recipient identity, device, enrollment, room, suite, and key version to
+the session transcript or authenticated encryption context.
+
+An offline peer can verify that a key was authorized at a cached certified
+sequence and encrypt to it, subject to the session protocol. It cannot know that
+no later revocation exists. A newly paired device can prepare encrypted traffic
+immediately, but final room admission still needs its delegation and membership
+to be accepted by witnesses. Cached state carries no private room secrets;
+sharing those during pairing is a separate authorized transfer.
 
 ## Security and operational considerations
 
-- **Master compromise:** an attacker holding the active root can exercise its
-  permissions until a permitted recovery transition is admitted. Revocation
-  preserves prior final history; it cannot identify which past signatures were
-  made by the legitimate person.
-- **Recovery:** loss of every authorized recovery key means loss of continuity.
-  Server password resets cannot silently create a replacement cryptographic
-  identity. Recovery policy weakening is itself an authorized, ordered change.
-- **Cross-room propagation:** each room has its own effective revocation point.
-  One root-signed statement may target multiple explicit enrollments, but every
-  affected room must independently admit it. This draft promises no atomic
-  global revocation across rooms.
-- **Censorship:** alternate relays reduce dependence on one homeserver. A
-  blocking witness coalition can still halt admission; signatures cannot force a
-  service to participate. Witnesses cannot forge user consent, but can deny
-  availability.
-- **Privacy:** publishing a common account root or identity ID across rooms
-  links those memberships. Independently generated room keys do not hide that
-  linkage if the public delegation exposes the common root. Unlinkable
-  delegation would need a separate credential design.
-- **Resource limits:** bound delegation depth, key counts, batch size, proof
-  bytes, and history traversal work. Missing proofs defer validation; resource
-  limits cannot justify accepting an unverified key or certificate.
-- **Cryptographic suites:** an initial profile can use Ed25519 signatures and
-  SHA-256 identifiers. Post-quantum or hybrid suites may be specified using the
-  companion drafts, including [MSC00EA](00EA-quantum-sigs-e2ee.md). A suite
-  transition must preserve identity succession and admitted history.
+- **Partitions:** local pairing and document signing work offline. Peer channels
+  can work without any homeserver. Final room progress requires quorum
+  connectivity, which may be provided by LAN or mesh transports. Events remain
+  pending when that quorum is unavailable.
+- **Root compromise:** a stolen active root can exercise its powers until an
+  authorized recovery transition is admitted. The protocol cannot distinguish
+  the legitimate owner from an attacker holding the same key. Retained final
+  history remains authorized even after recovery.
+- **Cross-room revocation:** every affected room must independently admit its
+  change. A root-signed multi-room statement would still have separate effective
+  positions. There is no atomic global revocation.
+- **Censorship and size:** alternate relays remove one server's exclusive
+  control over submission. A blocking witness coalition can still halt progress.
+  Bound snapshot size, batch size, proposal bytes, key counts, and dependency
+  traversal. Insufficient context defers validation rather than relaxing it.
+- **Witness availability:** witness quorum need not be online at every user
+  device, but enough independently controlled witnesses must be reachable.
+  Changing a lost quorum through an uncertified reset would abandon finality;
+  recovery policy must state this risk in advance.
+- **Cryptographic migration:** post-quantum or hybrid suites can follow the
+  companion drafts, including [MSC00EA](00EA-quantum-sigs-e2ee.md). Suite
+  changes must preserve identity succession, type separation, and existing
+  certificates.
 
-## Alternatives
+## Alternatives and scope
 
-### Only commit the latest device list in room state
+Causal-only revocation remains a possible different room profile, with weaker
+guarantees: a signed old branch cannot be distinguished from an honest offline
+writer merely by inspecting its references. Counters, timestamps, and first
+observation do not remove that ambiguity.
 
-This makes keys discoverable in-band but does not by itself establish the
-authority of the publisher, retain old proofs, or order revocation against an
-event deliberately created on stale state. Explicit delegations and historical
-admission proofs address those separate requirements.
+Merkle trees and MMRs could make inclusion and partial-state proofs smaller.
+They do not determine which conflicting history to finalize. The flat snapshot
+and explicit entries lists intentionally trade bandwidth for simpler proof
+structures. A state hash certifies integrity through witness attestation; it
+does not prove execution without that trust assumption.
 
-### Counters, wall-clock expiry, or first observation
+This is a substantial new room version, not an advisory extension to existing
+Matrix rooms. It replaces causal state resolution, removes domain-origin
+signatures from historical admission, and introduces batch finality. Existing
+rooms and transports do not acquire these properties automatically.
 
-Counters help detect rollback within a chain but allow conflicting chains.
-Timestamps and expiry require additional clock assumptions and do not prove
-creation time. First observation can be useful local policy, but different
-receivers observe different orders. None supplies shared final authorization.
+## Integration work before implementation
 
-### Merkle trees or MMRs
+The remaining work is to fix complete typed schemas and signing projections,
+identity-to-MXID mapping, join and root-recovery authorization, redaction
+commitments, and the full deterministic state document. Submission, snapshot,
+handoff, historical-proof, and E2EE integration APIs need resource bounds and an
+explicit live synchronization protocol.
 
-These structures can compress inclusion or append-only consistency proofs. They
-do not determine who can choose a root, which conflicting root wins, or whether
-a revocation was withheld. The first implementation uses explicit hash-linked
-batches and accepts linear catch-up work. Proof compression can be added after
-the authority and agreement rules are fixed.
+The agreement section fixes the intended lock boundary but still requires a
+reviewed implementation with complete round progression and reconfiguration
+rules. Safety and liveness must be exercised under split votes, delayed proofs,
+partial precommit delivery, policy changes, witness rollback, and partitions. No
+deployment claim follows from the illustrative rules alone.
 
-### Certify only privileged operations
-
-The narrower scope in MSC00C3 may be sufficient for governance. This draft's
-stronger claim about every old-key action requires ordering every final action
-relative to revocation, either through the proposed admission batches or an
-equivalent admission mechanism. A room choosing the narrower scope must also
-state the weaker guarantee for ordinary messages.
-
-## Room-version integration and open questions
-
-This draft requires a new room version: it changes event authorship checks,
-key-management authorization, redaction retention, and final admission. Legacy
-rooms cannot acquire these properties by treating the extension as advisory.
-
-Before implementation, the adopting specification must settle:
-
-1. Exact signing projections, typed delegation and recovery objects, signature
-   encodings, key identifiers, and content hashes.
-2. Mapping between MXIDs, stable cryptographic identity, membership state keys,
-   and migration from existing cross-signing roots. Existing roots require
-   explicit consent for their new room-signing role.
-3. In-band server co-signature key bootstrap, rotation, and revocation, without
-   requiring a notary for historical event verification.
-4. A complete agreement protocol and durable witness-state requirements,
-   including policy transitions and recovery after witness loss.
-5. The enrollment and revocation submission APIs, proof replication, join and
-   backfill formats, and practical resource bounds.
-6. How certified authorization and causal state resolution compose for each
-   state event type; neither can silently override a failed check in the other.
-7. A client-visible distinction between pending and final events, and the
-   synchronization protocol required to claim a key is currently active.
-
-The initial implementation should exercise a small room with independently
-controlled member witnesses, plain individual signatures, explicit admission
-lists, and no tree commitments. Its core scenarios are a revoked device creating
-a stale branch, delayed delivery of already admitted history, conflicting key
-successors, witness restarts, and loss of quorum during a partition. These
-scenarios must preserve final authorization while exposing the expected loss of
-admission availability.
+The initial experiment should use direct root-to-device certificates, plain
+individual witness signatures, flat snapshots, and no authenticated trees. It
+should demonstrate stale-branch rejection after revocation, historical backfill
+without rollback, snapshot joins across witness handoffs, offline pairing, peer
+transport, and rolling encryption-key updates with honest E2EE limits.
 
 ## Unstable prefix
 
-The development prefix is `tk.nutra.msc00fb`. Event names and fields in this
-draft use that prefix. An experimental room version can use
-`tk.nutra.sovereign-member-keys.1` once its wire format and agreement protocol
-are specified. Deployment is premature while the integration items above remain
-unresolved.
+The development prefix is `tk.nutra.msc00fb`. An experimental room version can
+use `tk.nutra.sovereign-member-keys.1` after its wire format, execution rules,
+and agreement implementation are specified and reviewed.
