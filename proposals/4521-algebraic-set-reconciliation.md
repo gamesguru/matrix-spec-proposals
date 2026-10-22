@@ -102,14 +102,14 @@ The following summary consolidates the shared bounds used throughout this MSC.
 
 <!-- markdownlint-disable MD013 -->
 
-| Bound                                |  Value | Normative meaning                                              |
-| ------------------------------------ | -----: | -------------------------------------------------------------- |
-| Request depth cap                    |   `32` | A node MUST NOT split past depth 32.                           |
-| Per-entry capacity cap               |   `32` | A single entry's `capacity` MUST NOT exceed 32.                |
-| Aggregate exchange capacity          | `4096` | The sum of `capacity` across an exchange MUST NOT exceed 4096. |
-| Strata count (trailing-zero buckets) |   `32` | Implementations SHOULD maintain 32 strata entries.             |
-| Requester round limit (default)      |   `20` | A requester MUST enforce a round limit; the default is 20.     |
-| Fallback population threshold        |   `64` | A requester SHOULD stop splitting a failed node at 2k = 64.    |
+| Bound                                |  Value | Normative meaning                                                                           |
+| ------------------------------------ | -----: | ------------------------------------------------------------------------------------------- |
+| Request depth cap                    |   `32` | A node MUST NOT split past depth 32.                                                        |
+| Per-entry capacity cap               |   `32` | A single entry's `capacity` MUST NOT exceed 32.                                             |
+| Aggregate exchange capacity          | `4096` | The sum of `capacity` across an exchange MUST NOT exceed 4096.                              |
+| Strata count (trailing-zero buckets) |   `32` | Implementations SHOULD maintain 32 strata entries.                                          |
+| Requester round limit (default)      |   `20` | A requester MUST enforce a round limit; the default is 20.                                  |
+| Fallback population threshold        |   `64` | A requester SHOULD stop splitting a failed node whose larger side count is at most 2k = 64. |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -730,27 +730,33 @@ The escalation sequence is:
 ### Round limits
 
 A requester MUST enforce a round limit on every exchange. The default is 20
-rounds, and an implementation MAY make it configurable. The round limit is a
-latency and peer-load bound, not a work bound: the depth cap (32) and the
-aggregate capacity cap (4096) already bound the decoding work, so raising the
-limit costs extra round trips and peer load but does not make any single round
-more expensive. A one-sided chain, where every ground event falls on one side of
-each split, splits one bit per round and is bounded by this limit (about depth
-20, or about depth 26 when the initial request is at depth 7). Raising the limit
-makes an attacker grind more prefix bits for the same fallback and shrinks the
-fallback region; lowering it does the reverse.
+rounds, and an implementation MAY make it configurable. Lowering it enlarges the
+fallback region (an attacker needs to grind fewer prefix bits), so an
+implementation that lowers it for latency reasons accepts that trade-off. The
+round limit is a latency and peer-load bound, not a work bound: the depth cap
+(32) and the aggregate capacity cap (4096) already bound the decoding work, so
+raising the limit costs extra round trips and peer load but does not make any
+single round more expensive. A one-sided chain, where every ground event falls
+on one side of each split, applies only after the node's overflow retry has
+failed (a small one-sided delta decodes at overflow capacity and never enters
+it). The overflow retry itself costs a round, so the limit is not exactly that
+many one-bit advances. Once in the chain, it splits one bit per round and is
+bounded by this limit (about depth 20, or about depth 26 when the initial
+request is at depth 7). Raising the limit makes an attacker grind more prefix
+bits for the same fallback and shrinks the fallback region; lowering it does the
+reverse.
 
 A requester SHOULD NOT use a consecutive-failure or no-progress counter to end
 an exchange early. Stopping at a shallow depth makes the fallback region larger
 (roughly $N/2^{d}$ for a room of $N$ events), while the attacker's cost falls as
 $2^{d}$, so an early bail trades a cheaper attack for a bigger fallback.
 Instead, a requester SHOULD stop splitting a failed node, and mark it
-ladder-failed, when the node's population is at most $2k$ (64 at the per-entry
-capacity cap) after the overflow retry; otherwise it keeps splitting. This
-bounds the fallback to a small node while the attacker must still grind enough
-prefix bits to shrink it. An implementation MAY additionally adapt its fan-out
-after a stalled round, but that is a performance choice and MUST NOT by itself
-end the exchange.
+ladder-failed, when the larger of the local and remote counts for the node is at
+most $2k$ (64 at the per-entry capacity cap) after the overflow retry; otherwise
+it keeps splitting. This bounds the fallback to a small node while the attacker
+must still grind enough prefix bits to shrink it. An implementation MAY
+additionally adapt its fan-out after a round in which a split made no progress,
+but that is a performance choice and MUST NOT by itself end the exchange.
 
 When the round limit, the depth cap or the population threshold is reached, the
 requester keeps every root already decoded and verified, and marks only the
