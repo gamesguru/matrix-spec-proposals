@@ -108,14 +108,14 @@ The following summary consolidates the shared bounds used throughout this MSC.
 | Per-entry capacity cap               |   `32` | A single entry's `capacity` MUST NOT exceed 32.                |
 | Aggregate exchange capacity          | `4096` | The sum of `capacity` across an exchange MUST NOT exceed 4096. |
 | Strata count (trailing-zero buckets) |   `32` | Implementations SHOULD maintain 32 strata entries.             |
-| Requester round cap                  |   `20` | A requester MUST stop an exchange after 20 rounds.             |
-| Requester no-progress cap            |    `3` | A requester MUST stop after 3 consecutive no-progress rounds.  |
+| Requester round limit (default)      |   `20` | A requester MUST enforce a round limit; the default is 20.     |
+| Fallback population threshold        |   `64` | A requester SHOULD stop splitting a failed node at 2k = 64.    |
 
 <!-- markdownlint-enable MD013 -->
 
 The first three rows are hard protocol bounds. The strata entry count is
 advisory sizing guidance for implementations that expose the pre-decode
-estimator. The last two rows are requester-side limits with no wire encoding;
+estimator. The last two rows are requester-side policy with no wire encoding;
 see [Round limits](#round-limits).
 
 ### Terminology
@@ -729,20 +729,37 @@ The escalation sequence is:
 
 ### Round limits
 
-A requester MUST end an exchange after 20 rounds. It MUST also end it after 3
-consecutive no-progress rounds, so a poisoned prefix is not recursed to
-depth 32. A round is no-progress when at least one split's children both fail to
-decode, no split sibling in that round decodes, and no decoded node yields a
-root. Any sibling that decodes (even empty) or any newly decoded root resets the
-counter. The counter is global, not per split chain: it is coarser than
-per-lineage tracking but is enough to cap an adversary who keeps a crafted
-difference on both sides of every split.
+A requester MUST enforce a round limit on every exchange. The default is 20
+rounds, and an implementation MAY make it configurable. The round limit is a
+latency and peer-load bound, not a work bound: the depth cap (32) and the
+aggregate capacity cap (4096) already bound the decoding work, so raising the
+limit costs extra round trips and peer load but does not make any single round
+more expensive. A one-sided chain, where every ground event falls on one side of
+each split, splits one bit per round and is bounded by this limit (about depth
+20, or about depth 26 when the initial request is at depth 7). Raising the limit
+makes an attacker grind more prefix bits for the same fallback and shrinks the
+fallback region; lowering it does the reverse.
 
-On reaching either limit, the requester keeps every root already decoded and
-verified, and marks only the unresolved prefixes ladder-failed under the TTL
-rule in [Potential issues](#potential-issues). Sibling nodes that verified MUST
-still be admitted; the fallback applies per failed prefix, not to the whole
-room.
+A requester SHOULD NOT use a consecutive-failure or no-progress counter to end
+an exchange early. Stopping at a shallow depth makes the fallback region larger
+(roughly $N/2^{d}$ for a room of $N$ events), while the attacker's cost falls as
+$2^{d}$, so an early bail trades a cheaper attack for a bigger fallback.
+Instead, a requester SHOULD stop splitting a failed node, and mark it
+ladder-failed, when the node's population is at most $2k$ (64 at the per-entry
+capacity cap) after the overflow retry; otherwise it keeps splitting. This
+bounds the fallback to a small node while the attacker must still grind enough
+prefix bits to shrink it. An implementation MAY additionally adapt its fan-out
+after a stalled round, but that is a performance choice and MUST NOT by itself
+end the exchange.
+
+When the round limit, the depth cap or the population threshold is reached, the
+requester keeps every root already decoded and verified, and marks only the
+unresolved prefixes ladder-failed under the TTL rule in
+[Potential issues](#potential-issues). Sibling nodes that verified MUST still be
+admitted; the fallback applies per failed prefix, not to the whole room. The TTL
+only stops a prefix from being disabled permanently. It does not remove the
+attacker's events, so the recurring cost is bounded by the population threshold,
+not by the TTL.
 
 ### Scalability
 
@@ -822,13 +839,13 @@ conforms, provided it can answer requests under the bounds below.
 
 <!-- markdownlint-disable MD013 -->
 
-| Item                                                          | Status                    |
-| ------------------------------------------------------------- | ------------------------- |
-| Depth cap, capacity caps, field, hashes, verification         | Normative; wire-visible   |
-| Round cap and no-progress cap                                 | Normative; requester-side |
-| Whether to attempt active, outbound reconciliation            | Local policy              |
-| Default initial depth or capacity (within the caps)           | Local policy              |
-| Log or warning thresholds (saturation, ladder failures, etc.) | Local policy              |
+| Item                                                          | Status                  |
+| ------------------------------------------------------------- | ----------------------- |
+| Depth cap, capacity caps, field, hashes, verification         | Normative; wire-visible |
+| Round limit (default 20) and fallback population threshold    | Requester-side policy   |
+| Whether to attempt active, outbound reconciliation            | Local policy            |
+| Default initial depth or capacity (within the caps)           | Local policy            |
+| Log or warning thresholds (saturation, ladder failures, etc.) | Local policy            |
 
 <!-- markdownlint-enable MD013 -->
 
