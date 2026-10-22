@@ -79,11 +79,11 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   otherwise server-local value at the root would not be comparable to another
   server's accumulator, which would defeat the point of building this structure
   on top of MSC4500. Implementations SHOULD also cache a 32-byte
-  `BLAKE3-256(lattice)` alongside it — the same collapse MSC4500 already defines
-  for the wire-facing digest, so this introduces no new primitive — so the
-  common-case root comparison is a cheap fixed-width equality check rather than
-  a 2048-byte one, while the full lattice is retained for homomorphic
-  incremental updates.
+  `BLAKE3-256(lattice)` alongside it — the collapse of the
+  `msc4500:lthash16:blake3:v1` profile (see Dependencies), so this introduces no
+  new primitive beyond that profile — so the common-case root comparison is a
+  cheap fixed-width equality check rather than a 2048-byte one, while the full
+  lattice is retained for homomorphic incremental updates.
 
 **Canonicality invariant.** Non-canonical shape does not affect the soundness of
 the root's lattice-based equality: the lattice is a shape- and order-independent
@@ -125,7 +125,7 @@ server to instantly deduplicate the state group without $O(S)$ comparisons.
 The 2048-byte lattice itself is a poor primary key — 256× the width of an int64
 in every index entry, B-tree page, and foreign-key reference that points at a
 state group. Implementations SHOULD key the state-group table on
-`BLAKE3-256(lattice)` (32 bytes — the same collapse MSC4500 already defines) and
+`BLAKE3-256(lattice)` (32 bytes — the `msc4500:lthash16:blake3:v1` collapse) and
 store the lattice as the row value, updating it homomorphically in place;
 foreign references then carry the 32-byte key, not the full lattice.
 
@@ -439,6 +439,20 @@ content-derived, homomorphic state identifier — which is what MSC4500's
 
 ## Dependencies
 
+**Accumulator profile.** The lattice and its 32-byte collapse in this proposal
+are those of the `msc4500:lthash16:blake3:v1` profile: element expansion to the
+2048-byte `LtHash16` lanes uses BLAKE3's extendable output, and the collapse is
+`BLAKE3-256(lattice)`. This profile is **not byte-compatible with MSC4500** as
+published, which specifies SHAKE256 expansion and a BLAKE2b-256 collapse. A
+server using the published MSC4500 primitives computes a different lattice and a
+different State Group ID for the same state, so State Group IDs are only
+comparable between servers that use the same profile. Domain-separation tags are
+versioned (`...:blake3:v1`) so digests from different profiles cannot be
+confused. The HAMT structure itself does not depend on the profile, and the
+shared-primitive reasoning in this proposal applies to either; a deployment that
+needs interop with published MSC4500 values MUST use the published primitives
+and the corresponding State Group IDs.
+
 This proposal has a hard dependency on [MSC4500](4500-state-accumulators.md):
 the state-group root's mandatory lattice, the `BLAKE3-256` collapse used for the
 cached root digest and state-group table key, and the deterministic State Group
@@ -502,7 +516,7 @@ lattice, not a substitute for it:
   accordingly (see Trade-offs).
 
 Either way, implementations SHOULD cache a 32-byte `BLAKE3-256` of the root
-lattice alongside the lattice itself — the same collapse MSC4500 already defines
+lattice alongside the lattice itself — the `msc4500:lthash16:blake3:v1` collapse
 — so the common-case convergence check (step 2 of delta isolation, applied at
 the root) is a cheap fixed-width comparison rather than a 2048-byte one, while
 the full lattice is retained for homomorphic updates.
