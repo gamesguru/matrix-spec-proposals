@@ -11,12 +11,12 @@ quickly synchronizing small to medium divergences (1 to 1000 events).
 This MSC also enhances passive message, timeline, and state recovery by
 including a
 
-This MSC defines `algebraic_v1`, a protocol profile for reconciling divergent
-sets between federation peers. It specifies the element-to-digest bindings,
-PinSketch syndrome encoding, a 128-bit XOR accumulator for verification,
-cardinality estimation, bounded dynamic-tree extraction, and recovery behavior.
-MSC0501 uses this profile for room event sets; other consumers may define
-additional bindings under this profile.
+This MSC defines `algebraic_v1.0.0`, a protocol profile for reconciling
+divergent sets between federation peers. It specifies the element-to-digest
+bindings, PinSketch syndrome encoding, a 128-bit XOR accumulator for
+verification, cardinality estimation, bounded dynamic-tree extraction, and
+recovery behavior. MSC0501 uses this profile for room event sets; other
+consumers may define additional bindings under this profile.
 
 The decoder returns 64-bit element roots, not full identifiers. A decoded
 difference MUST NOT be accepted until it passes the phase-one checks and the
@@ -427,7 +427,7 @@ requests, each a `(depth, prefix, capacity)` triple. These bounds apply:
 - **Depth cap**: A node MUST NOT split past depth 32. This bounds worst-case
   tree depth given the 64-bit key space.
 
-A future profile MAY raise either cap; `algebraic_v1` MUST NOT.
+A future profile MAY raise either cap; `algebraic_v1.0.0` MUST NOT.
 
 **Materializing a node.** Producing the syndrome sketch for `(depth, prefix)`
 requires the subset of the population whose $h_{64}(e)$ shares that `depth`-bit
@@ -639,8 +639,8 @@ nodes each driving the maximum trial count.
 
 ## Security considerations
 
-Every adversarial or failure path in `algebraic_v1` MUST degrade to the behavior
-without this profile (extremity comparison, `/get_missing_events`,
+Every adversarial or failure path in `algebraic_v1.0.0` MUST degrade to the
+behavior without this profile (extremity comparison, `/get_missing_events`,
 `/state_ids`), never below it. A successful reconciliation is not a proof of set
 equality, and consumers MUST verify transferred objects by their own rules and
 MUST NOT treat accumulator agreement as evidence of authenticity.
@@ -652,17 +652,18 @@ disjoint from $h_{64}$ makes a lone $h_{64}$ collision survive the accumulator
 with probability about $2^{-128}$, but a deliberate forgery of roughly 129
 colliding pairs costs on the order of $2^{36}$ to $2^{37}$ hash evaluations and
 is out of scope: it hides only identifiers the adversary authored and withholds,
-which the baseline recovery path handles as before. `algebraic_v1` defines no
-stronger accumulator. A future `digest_type` MAY define a binding accumulator.
+which the baseline recovery path handles as before. `algebraic_v1.0.0` defines
+no stronger accumulator. A future `digest_type` MAY define a binding
+accumulator.
 
 Deployments needing adversarial robustness MAY define a future profile with
 negotiated per-link salting for transmitted extraction sketches. Such a profile
 MUST specify salt negotiation, salt derivation, the salted identifier mapping,
-and how both sides identify the profile before subtraction. `algebraic_v1`
+and how both sides identify the profile before subtraction. `algebraic_v1.0.0`
 defines no salting and its fixed $h_{64}$ mapping MUST remain byte-compatible
 across implementations. Deployments needing transferable accumulator evidence
 should look to an LtHash-style profile under a future `digest_type` rather than
-to `algebraic_v1`.
+to `algebraic_v1.0.0`.
 
 **Stratum saturation attacks.** An adversary grinding event identifiers into
 stratum 0 or 31 can force `DecodeFailure` or a saturated delta estimate, denying
@@ -713,7 +714,7 @@ MUST abort the exchange and retry with a fresh frame.
 The escalation sequence is:
 
 1. Validate the frame and abort if the frame anchor does not match.
-2. Execute the compact `algebraic_v1` exchange at depth 0.
+2. Execute the compact `algebraic_v1.0.0` exchange at depth 0.
 3. Resolve small over-capacity differences by additive syndrome extension.
 4. Isolate failures independently through dynamic tree extraction: split the
    overflowing node and retry each child.
@@ -808,20 +809,28 @@ canonical feature flag for this profile is:
 ```json
 {
   "unstable_features": {
-    "tk.nutra.msc4521.digest.algebraic_v1": true
+    "tk.nutra.msc4521.digest.algebraic_v1.0.0": true
   }
 }
 ```
 
-Dynamic tree extraction is part of `algebraic_v1` itself, not a separate
-`digest_type`: a server that supports `algebraic_v1` supports depth-0 sketches
-and their recursive refinement under the same flag, since both use the same
-field, hash derivation, and decoder.
+Dynamic tree extraction is part of `algebraic_v1.0.0` itself, not a separate
+`digest_type`: a server that supports `algebraic_v1.0.0` supports depth-0
+sketches and their recursive refinement under the same flag, since both use the
+same field, hash derivation, and decoder.
 
-A future profile that changes the field, hash derivation, coordinate ordering,
-or capacity caps MUST use a new `digest_type` name. Profiles are not versioned
-in place because a comparison between two different profiles has no defined
-meaning and must fail at negotiation rather than at decode.
+A profile identifier uses the form `algebraic_vMAJOR.MINOR.PATCH`. The numeric
+components follow Semantic Versioning: a patch release makes only compatible
+clarifications or corrections; a minor release may add backward-compatible
+optional behavior; and a major release may change wire behavior or semantics in
+a way that is incompatible with earlier releases. In particular, changing the
+field, hash derivation, coordinate ordering, required behavior, or capacity caps
+incompatibly requires a new major version. An implementation MUST advertise each
+exact profile version it supports, and peers MUST select the highest mutually
+supported version before exchanging sketches. They MUST NOT compare or subtract
+sketches from different profile versions. A profile version is immutable once
+specified; fixes and additions are published under a new version identifier
+rather than changing the meaning of an existing identifier.
 
 ## Potential issues
 
@@ -866,8 +875,8 @@ linear-time decoding. They are rejected for the baseline because
 BCH/PinSketch-style syndromes are significantly more compact. An IBLT requires
 three fields per cell (`count`, `id_sum`, `hash_sum`) and typically requires
 1.35x to 1.5x the cells as the expected difference size to decode successfully.
-`algebraic_v1` requires exactly one field element per unit of capacity, making
-it both cheaper per exchange and cheaper to provision when dynamic tree
+`algebraic_v1.0.0` requires exactly one field element per unit of capacity,
+making it both cheaper per exchange and cheaper to provision when dynamic tree
 extraction requests a node's sketch.
 
 **Rateless IBLT (RIBLT).** Rejected. Rateless variants remove the need to choose
@@ -884,15 +893,15 @@ are independently verifiable by signature and hash. Left to a future
 **Cuckoo filter reconciliation.** Fingerprint-based reconciliation via cuckoo
 filters[^17] shares the same drawback as fixed-capacity IBLT: fingerprint
 collisions require probabilistic tolerance or a secondary verification pass.
-`algebraic_v1`'s BCH-style decode is exact, and its 128-bit accumulator exists
-only for fault detection, not for element recovery.
+`algebraic_v1.0.0`'s BCH-style decode is exact, and its 128-bit accumulator
+exists only for fault detection, not for element recovery.
 
-Note that while rejected for the `algebraic_v1` baseline due to size constraints
-or secondary decoding passes, IBLTs, Rateless IBLTs, and Bloom/Cuckoo-family
-filters remain entirely valid candidates for future `digest_type` profiles. The
-profile boundary defined in this MSC (frame, hash mapping, field, and decoder
-contract) is specifically designed to allow swapping in these structures should
-the ecosystem's performance requirements shift.
+Note that while rejected for the `algebraic_v1.0.0` baseline due to size
+constraints or secondary decoding passes, IBLTs, Rateless IBLTs, and
+Bloom/Cuckoo-family filters remain entirely valid candidates for future
+`digest_type` profiles. The profile boundary defined in this MSC (frame, hash
+mapping, field, and decoder contract) is specifically designed to allow swapping
+in these structures should the ecosystem's performance requirements shift.
 
 ## Theoretical models
 
@@ -901,7 +910,7 @@ combinatorial ideas. Implementations need only follow the wire format and decode
 contracts, but these analogies may help understand the protocol.
 
 - **Near-optimal syndrome capacity.** By employing BCH-style syndrome
-  decoding[^3] over $GF(2^{64})$, the `algebraic_v1` profile recovers any
+  decoding[^3] over $GF(2^{64})$, the `algebraic_v1.0.0` profile recovers any
   symmetric difference of size up to $k$ from $k \times 64$ bits of sketch,
   meeting the counting lower bound for syndrome decoding[^8], modulo the
   capacity provisioned per node ($\lceil 1.5d \rceil + 4$, to absorb estimation
@@ -920,8 +929,8 @@ contracts, but these analogies may help understand the protocol.
   PSR[^18] reports nearly halving the communication cost of plain PSR at the
   same time complexity, by carrying information from failed splits forward
   instead of discarding it, borrowing techniques from tree algorithms for
-  random-access protocols. `algebraic_v1` does not adopt this refinement; it is
-  a candidate for a future profile revision, not a change to this one.
+  random-access protocols. `algebraic_v1.0.0` does not adopt this refinement; it
+  is a candidate for a future profile revision, not a change to this one.
 
 - **Field, syndrome, accumulator, and strata.** The odd-power syndrome map and
   its BCH-style recovery, the non-binding 128-bit accumulator, the decode-cost
@@ -1066,10 +1075,10 @@ implemented three incompatible ways:
 
 <!-- markdownlint-disable MD013 -->
 
-| Proposed final identifier | Purpose     | Development identifier                 |
-| ------------------------- | ----------- | -------------------------------------- |
-| `algebraic_v1`            | digest type | `algebraic_v1`                         |
-| feature flag              | capability  | `tk.nutra.msc4521.digest.algebraic_v1` |
+| Proposed final identifier | Purpose     | Development identifier                     |
+| ------------------------- | ----------- | ------------------------------------------ |
+| `algebraic_v1.0.0`        | digest type | `algebraic_v1.0.0`                         |
+| feature flag              | capability  | `tk.nutra.msc4521.digest.algebraic_v1.0.0` |
 
 <!-- markdownlint-enable MD013 -->
 

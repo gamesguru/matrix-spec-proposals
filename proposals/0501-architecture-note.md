@@ -1,8 +1,8 @@
 # MSC0501 architecture note: why federation reconciliation is shaped this way
 
 This note accompanies MSC0501 (federation missed-PDU reconciliation) and MSC4521
-(the `algebraic_v1` digest profile). It carries the material that explains the
-design rather than specifying it: the algebraic argument for a group-valued
+(the `algebraic_v1.0.0` digest profile). It carries the material that explains
+the design rather than specifying it: the algebraic argument for a group-valued
 digest, the causal-closure constraint, the rejected alternatives, the security
 reasoning behind specific constants, and the integration story with adjacent
 MSCs.
@@ -393,10 +393,10 @@ actual security guarantee lives.
 
 Deployments needing stronger transferable evidence can use MSC4511's Ed25519-
 signed overlay attestations. A future digest profile may define negotiated
-per-link salting for transmitted extraction sketches, but `algebraic_v1` leaves
-that out because its fixed `h_64` mapping is intentionally interoperable. An
-LtHash-style binding accumulator remains available as a future `digest_type` for
-deployments willing to pay its per-update cost.
+per-link salting for transmitted extraction sketches, but `algebraic_v1.0.0`
+leaves that out because its fixed `h_64` mapping is intentionally interoperable.
+An LtHash-style binding accumulator remains available as a future `digest_type`
+for deployments willing to pay its per-update cost.
 
 The same reasoning applies to the ETag. A `304` means the responder's view has
 not changed since the requester last observed it. It does not mean the two
@@ -405,7 +405,7 @@ state.
 
 ## 6. Integration map
 
-**MSC4521 (`algebraic_v1` profile).** The digest kernel, extracted so that
+**MSC4521 (`algebraic_v1.0.0` profile).** The digest kernel, extracted so that
 MSC0501 has one specification of the field, hash derivation, and decoder
 contract. MSC0502 may adapt the same machinery for EDU entries, but its current
 version/content-hash protocol is not a direct consumer of this event-ID profile.
@@ -486,5 +486,5 @@ outcome rather than an error condition.
   Reconciliation without Prior Context" — strata estimator and IBLT
 - Dodis et al., PinSketch — BCH syndrome set reconciliation
 - Pieter Wuille, libminisketch — the byte-compatibility reference for
-  `algebraic_v1`
+  `algebraic_v1.0.0`
 - Git `upload-pack` negotiation — the model for `extremity` mode

@@ -15,7 +15,7 @@ requiring full state map comparisons or new room versions.
 
 **Companion documents.** The digest algebra — field, hash derivation, sketch
 encoding, decoder contract, and capacity budgets — is specified separately in
-MSC4521 (`algebraic_v1` digest profile). The design rationale, rejected
+MSC4521 (`algebraic_v1.0.0` digest profile). The design rationale, rejected
 alternatives, and operational tuning guidance are in the MSC0501 architecture
 note. This document specifies the protocol and its wire contract.
 
@@ -88,7 +88,7 @@ endpoint revisions can be added without changing the stable version document.
 {
   "unstable_features": {
     "tk.nutra.msc0501.reconciliation": true,
-    "tk.nutra.msc4521.digest.algebraic_v1": true
+    "tk.nutra.msc4521.digest.algebraic_v1.0.0": true
   }
 }
 ```
@@ -117,7 +117,7 @@ GET /_matrix/federation/v1/room_digest/{roomId}/strata
 ```json
 {
   "digest": "<base64url_16_byte_accumulator>",
-  "digest_type": "algebraic_v1",
+  "digest_type": "algebraic_v1.0.0",
   "known_event_count": 81247,
   "frame_id": "<base64url_32_byte_frame_id>",
   "strata": ["<base64url_64_byte_stratum_sketch>", "..."],
@@ -139,7 +139,7 @@ rather than a strata-less `200`.
 | Field                    | Type               | Required | Description                                                                                                                                        |
 | ------------------------ | ------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `digest`                 | string             | Yes      | Base64url-encoded 16-byte accumulator over the server's known event identifier set for this room and frame, per MSC4521.                           |
-| `digest_type`            | string             | Yes      | The digest profile used. Servers MUST support `algebraic_v1`.                                                                                      |
+| `digest_type`            | string             | Yes      | The digest profile used. Servers MUST support `algebraic_v1.0.0`.                                                                                  |
 | `known_event_count`      | integer            | Yes      | The total number of event identifiers the server knows for this room and frame: accepted events plus rejected-event tombstones.                    |
 | `frame_id`               | string             | Yes      | Unpadded base64url identifier of the canonical frame anchor antichain. Requests MUST echo this value when using the digest.                        |
 | `strata`                 | [string]           | Yes      | The 32-entry strata estimator, required on `/_matrix/federation/v1/room_digest/{roomId}/strata`. Each entry is a base64url-encoded 64-byte sketch. |
@@ -413,7 +413,7 @@ POST /_matrix/federation/v1/room_diff/{roomId}
   "mode": "sketch",
   "frame_id": "<base64url_32_byte_frame_id>",
   "local_digest": "<base64url_16_byte_accumulator>",
-  "digest_type": "algebraic_v1",
+  "digest_type": "algebraic_v1.0.0",
   "local_known_event_count": 81000,
   "estimated_delta": 50000,
   "frame_event_ids": ["$join_anchor"],
@@ -498,7 +498,7 @@ avoids heap allocation in the common case.
 | `frame_event_ids`           | [string] | If frame negotiation | The requester's current canonical frame anchor antichain. Required when `frame_negotiation` is true; also required in `sketch` mode.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `frame_id`                  | string   | If mode=sketch       | Exact identifier of the frame used to construct the digest, sketch, and counts. The responder MUST reject an unknown or expired ID.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `local_digest`              | string   | If mode=sketch       | The requesting server's 16-byte accumulator for the negotiated frame.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `digest_type`               | string   | If mode=sketch       | The digest profile used. MUST be `algebraic_v1` for this MSC.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `digest_type`               | string   | If mode=sketch       | The digest profile used. MUST be `algebraic_v1.0.0` for this MSC.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `local_known_event_count`   | integer  | If mode=sketch       | The requesting server's known-event count for the negotiated frame.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `estimated_delta`           | integer  | No                   | Sketch mode only. The requester’s local strata-based estimate of the frame delta. Responders MAY use it to sanity-check that the requested capacity is plausible before performing extraction.                                                                                                                                                                                                                                                                                                                           |
 | `requests`                  | [object] | If mode=sketch       | A list of dynamic-tree extraction requests. Each entry has `depth` (integer, `0..32`), `prefix` (integer, `0..2^depth-1`, the leading `depth` bits of `h_64`), and positive `capacity` (MUST NOT exceed 32). Entries MUST be transmitted in canonical key-space range order; duplicates MUST be rejected before subtraction. Entries MUST form an antichain — no entry's range may contain another's — and MUST be rejected before subtraction otherwise. The sum of `capacity` across all entries MUST NOT exceed 4096. |
@@ -654,8 +654,8 @@ merge-base within the first few hundred events of its backward walk.
 
 The responding server:
 
-1. Validates that `digest_type` is `algebraic_v1`, `local_digest` is exactly 16
-   decoded bytes, `requests` is a well-formed array of
+1. Validates that `digest_type` is `algebraic_v1.0.0`, `local_digest` is exactly
+   16 decoded bytes, `requests` is a well-formed array of
    `(depth, prefix, capacity)` entries in canonical key-space range order with
    no duplicates and no entry's range containing another's (an antichain), each
    entry's `capacity` does not exceed 32, the sum of `capacity` across
@@ -1076,9 +1076,10 @@ NOT block event processing during reconciliation.
 Servers in the process of a partial state join (MSC3706) SHOULD NOT initiate
 reconciliation for that room until the full state resync is complete. They MAY
 respond to incoming requests with the events they have, but MUST NOT use a
-normal `algebraic_v1` digest for the fully joined frame. They SHOULD return HTTP
-409 with `M_PARTIAL_STATE`, or advertise a distinct partial-state frame and set
-`X-Matrix-Partial-State: true` to indicate that their digest/diff is incomplete.
+normal `algebraic_v1.0.0` digest for the fully joined frame. They SHOULD return
+HTTP 409 with `M_PARTIAL_STATE`, or advertise a distinct partial-state frame and
+set `X-Matrix-Partial-State: true` to indicate that their digest/diff is
+incomplete.
 
 ## Alternatives
 
@@ -1197,14 +1198,14 @@ endpoints.
 | `/_matrix/federation/v1/room_digest/{roomId}/strata` | endpoint        | `/_matrix/federation/unstable/tk.nutra.msc0501/room_digest/{roomId}/strata` |
 | `/_matrix/federation/v1/room_diff/{roomId}`          | endpoint        | `/_matrix/federation/unstable/tk.nutra.msc0501/room_diff/{roomId}`          |
 | `/_matrix/federation/v1/room_events/{roomId}`        | endpoint        | `/_matrix/federation/unstable/tk.nutra.msc0501/room_events/{roomId}`        |
-| `algebraic_v1`                                       | digest type     | `algebraic_v1`                                                              |
+| `algebraic_v1.0.0`                                   | digest type     | `algebraic_v1.0.0`                                                          |
 | `X-Matrix-Partial-State`                             | response header | `X-Matrix-Unstable-Partial-State`                                           |
 
 <!-- markdownlint-enable MD013 -->
 
 ## Dependencies
 
-This MSC depends on MSC4521 (`algebraic_v1` digest profile) for its digest
+This MSC depends on MSC4521 (`algebraic_v1.0.0` digest profile) for its digest
 construction. It has no hard dependencies on other unaccepted MSCs.
 
 It is designed to complement:
