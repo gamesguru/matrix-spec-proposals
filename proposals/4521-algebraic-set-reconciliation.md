@@ -8,8 +8,12 @@ Other times we may wish to compare sets, for example over `/state_ids`, without
 sending the full set or list over federation. The protocol in this MSC allows
 quickly synchronizing small to medium divergences (1 to 1000 events).
 
-This MSC also enhances passive message, timeline, and state recovery by
-including a
+This MSC also enhances passive message, timeline, and state recovery: the
+integrity accumulator and strata estimator are local summaries, updated as
+elements enter or leave a population (see
+[Passive operation and local policy](#passive-operation-and-local-policy)), so a
+peer can answer a comparison, or notice a mismatch from data it already holds,
+without any scheduled or outbound exchange.
 
 This MSC defines `algebraic_v1.0.0`, a protocol profile for reconciling
 divergent sets between federation peers. It specifies the element-to-digest
@@ -800,6 +804,38 @@ sizing.
 The strata estimator is an optimization; the consuming protocol can require all
 32 entries on its sketch-sizing preflight, while other consumers MAY treat it as
 a local recommendation if they expose it at all.
+
+## Passive operation and local policy
+
+The accumulator and strata estimator are local, passively maintained summaries.
+They are updated only by [element insertion and removal](#resident-structure),
+never by a reconciliation exchange, and they are meaningful whether or not any
+peer ever initiates one. This profile does not define when, how often, or with
+whom to reconcile; scheduling and initiation belong to the consuming protocol.
+
+A consumer MAY carry the 128-bit accumulator and count on traffic it already
+exchanges (for example, per-transaction), so a receiver compares it against its
+own summary at no extra cost and reconciles only on mismatch. The 2 KiB strata
+estimator SHOULD NOT ride on such traffic; it is fetched only when a requester
+needs to size an exchange. A consumer that never initiates reconciliation still
+conforms, provided it can answer requests under the bounds below.
+
+<!-- markdownlint-disable MD013 -->
+
+| Item                                                          | Status                    |
+| ------------------------------------------------------------- | ------------------------- |
+| Depth cap, capacity caps, field, hashes, verification         | Normative; wire-visible   |
+| Round cap and no-progress cap                                 | Normative; requester-side |
+| Whether to attempt active, outbound reconciliation            | Local policy              |
+| Default initial depth or capacity (within the caps)           | Local policy              |
+| Log or warning thresholds (saturation, ladder failures, etc.) | Local policy              |
+
+<!-- markdownlint-enable MD013 -->
+
+The depth cap of 32 is a protocol limit, not a recommended default. An
+implementation MAY expose the local-policy rows as operator settings, but MUST
+NOT let them exceed the normative bounds, and peers MUST NOT assume any
+particular local setting.
 
 ## Advertisement
 

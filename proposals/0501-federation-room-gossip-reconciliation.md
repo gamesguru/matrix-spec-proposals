@@ -975,6 +975,16 @@ Normative requirements:
   SHOULD exponentially back off that peer/room pair, to a maximum of 24 hours.
   Any new event in the room resets the back-off.
 
+Whether a server initiates this outbound gossip at all is local policy.
+Implementations SHOULD make it configurable per deployment (and MAY make it per
+room). A server with outbound gossip disabled still MUST answer `room_digest`,
+`room_diff`, and `room_events`, and MAY initiate reconciliation only when
+passive signals, such as an inbound `prev_events` gap or a digest mismatch,
+indicate divergence. Initial sketch capacity and warning thresholds are likewise
+local; only the bounds in MSC4521 are normative. The `/strata` form of
+`room_digest` is called only as the sketch-mode preflight above, never for
+polling.
+
 Recommended polling intervals, peer weighting inputs, and the
 eclipse-probability analysis behind `f` and `epsilon` are in the architecture
 note.
