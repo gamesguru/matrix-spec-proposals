@@ -737,14 +737,15 @@ round limit is a latency and peer-load bound, not a work bound: the depth cap
 (32) and the aggregate capacity cap (4096) already bound the decoding work, so
 raising the limit costs extra round trips and peer load but does not make any
 single round more expensive. A one-sided chain, where every ground event falls
-on one side of each split, applies only after the node's overflow retry has
-failed (a small one-sided delta decodes at overflow capacity and never enters
-it). The overflow retry itself costs a round, so the limit is not exactly that
-many one-bit advances. Once in the chain, it splits one bit per round and is
-bounded by this limit (about depth 20, or about depth 26 when the initial
-request is at depth 7). Raising the limit makes an attacker grind more prefix
-bits for the same fallback and shrinks the fallback region; lowering it does the
-reverse.
+on one side of each split, applies only to a node that has already failed at
+overflow capacity (a small one-sided delta decodes there and never enters it) or
+whose population is too large for one overflow sketch, which an implementation
+MAY split directly with a wider fan-out. The overflow retry costs a round, so
+the limit is not exactly that many one-bit advances. Once in the chain, it
+splits one bit per round and is bounded by this limit (about depth 20, or about
+depth 26 when the initial request is at depth 7). Raising the limit makes an
+attacker grind more prefix bits for the same fallback and shrinks the fallback
+region; lowering it does the reverse.
 
 A requester SHOULD NOT use a consecutive-failure or no-progress counter to end
 an exchange early. Stopping at a shallow depth makes the fallback region larger
