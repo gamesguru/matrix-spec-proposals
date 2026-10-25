@@ -18,6 +18,7 @@ are canonical.
 import base64
 import hashlib
 import json
+import random
 import re
 import struct
 import sys
@@ -902,6 +903,45 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     C.accepts("T6 burn anchored on the frozen genesis passes auth", auth_burn, burn)
     C.expect(
         "T6 Pass 0 then selects the burn", resolve_pass0([ga, gb, a1, b1, burn]) is burn
+    )
+
+    # --- T7: randomized permutation and fork-height sweep ------------------
+    sweep_ok = True
+    sweep_links, sweep_keys = user_chain(custodian, 15, 0x30, mx)
+    sweep_key = sweep_links[0].digest
+    base_evs = [EpochEvent("$sw_e0", sweep_key, "active", None, sweep_links[:1])]
+    for i in range(1, len(sweep_links)):
+        base_evs.append(
+            EpochEvent(f"$sw_e{i}", sweep_key, "active", base_evs[-1], [sweep_links[i]])
+        )
+
+    rnd = random.Random(42)
+    for h in range(1, 11):
+        parent_ev = base_evs[h - 1]
+        y1 = EpochEvent(f"$y1_{h}", sweep_key, "active", parent_ev, [sweep_links[h]])
+        y2 = EpochEvent(f"$y2_{h}", sweep_key, "active", y1, [sweep_links[h + 1]])
+
+        f1, k1 = attacker_link(
+            sweep_links[h - 1], sweep_keys[h - 1], custodian, mx, h * 10
+        )
+        f2, _ = attacker_link(f1, k1, custodian, mx, h * 10 + 1)
+        x1 = EpochEvent(f"$x1_{h}", sweep_key, "active", parent_ev, [f1])
+        x2 = EpochEvent(f"$x2_{h}", sweep_key, "active", x1, [f2])
+
+        cands = [y1, y2, x1, x2]
+        for _ in range(10):
+            shuffled = list(cands)
+            rnd.shuffle(shuffled)
+            res = resolve_pass0(shuffled)
+            if res is not parent_ev:
+                sweep_ok = False
+                break
+        if not sweep_ok:
+            break
+
+    C.expect(
+        "T7 freeze across sweep heights 1..10 is order-independent and finds common ancestor",
+        sweep_ok,
     )
     return C
 

@@ -618,6 +618,50 @@ nothing. Peers that reach the domain and find a different principal stop routing
 to the old one there. The old principal keeps its identity and can be routed
 again if its holder signs a link with a new `server_name`.
 
+**Upgrading from room version 12.**
+
+1. _User accounts and sessions:_ Existing local users do not need to log out,
+   re-authenticate, or rotate device keys. When a homeserver updates to support
+   room version N, it automatically generates a custodial genesis link for each
+   local user (§3), binding `custodian` to the server's own principal,
+   `display_user_id` to `@user:server`, and embedding the user's cross-signing
+   Master Key (`content.master_key`). The homeserver holds $K_{\text{rot},1}$.
+   Existing Olm/Megolm ratchet sessions and cross-signing trust remain valid.
+2. _Client-Server translation:_ A client that does not yet support principals
+   continues sending standard PDUs addressed to `@user:server`. When posting to
+   a room version N room, the homeserver translates `sender` to the user's
+   principal `@…`, attaches the sender's user epoch and custodian server epoch
+   to `auth_events`, and signs with the custodian's online key. On `/sync`, the
+   homeserver returns `display_user_id` and
+   `unsigned["tk.nutra.name_verified"]`. "Seamless" operation applies to client
+   session continuity and this CS-API translation layer; it does not eliminate
+   the federation cost of room migration.
+3. _The upgrade handshake:_ Room upgrades build on the MSC1501 predecessor
+   model. An admin creates the new room version N room, with `creator_links` in
+   `m.room.create` and `content.predecessor` pointing to the version 12 room.
+   The version 12 room is closed with an `m.room.tombstone`.
+
+   Participating homeservers that observe the tombstone execute an automated
+   re-join for their local members:
+   - For a room with $M$ members across $S$ servers (e.g. 10,000 members across
+     200 servers), server epoch introductions and advancements are shared per
+     server ($2S \approx 400$ events). Each member requires a user epoch
+     introduction and a member join ($2M \approx 20,000$ events). The total
+     baseline cost is approximately $2M + 2S \approx 20,400$ state events, not
+     50,000.
+   - While below the naive 5-event-per-user estimate, 20,000 events remains a
+     heavy burst that can cause federation backlogs and state resolution spikes
+     during mass re-joins. Members on un-upgraded or offline homeservers cannot
+     be migrated by third parties, as only their home custodian can sign their
+     custodial genesis link.
+
+4. _Proposed optimization (server batch attestation):_ A companion extension can
+   allow each participating server to emit a single signed batch attestation
+   certifying the genesis links and joins of all its local transitioning members
+   at once. This compresses the upgrade to $O(S)$ state events (~200 events for
+   200 servers), completely avoiding the event storm while retaining
+   self-certifying verifiability (see Open Problem 5).
+
 ### 8. Federation
 
 **Principal lookup.**
@@ -649,9 +693,21 @@ verifies for the same name, the earlier binding becomes _formerly verified_
 rather than being dropped, and clients show it that way. This is the one place
 DNS still matters, and it sits entirely outside event auth and state resolution.
 
+Because TOFU is evaluated locally per-server, server X and server Y can observe
+diverging first-seen bindings if an attacker races domain lookup during a split
+or takeover. To prevent local caches from cementing split views indefinitely, a
+server MUST re-verify active name bindings against current DNS/TLS periodically
+(with a cache TTL not to exceed 24 hours). TOFU strictly governs the transition
+to _formerly verified_: when fresh DNS/TLS resolution yields a different
+principal than the initial verification, the historical principal transitions to
+_formerly verified_, while the new principal is marked unverified until
+explicitly confirmed.
+
 **Server ACLs at ingress.** `m.room.server_acl` is checked against both the
-origin's principal and its verified `server_name`. An unverified `server_name`
-can match `deny` but never satisfies `allow`.
+origin's principal and its verified `server_name`. An unverified or _formerly
+verified_ `server_name` can match `deny` but never satisfies `allow`. When a
+server name's binding flips to _formerly verified_, any ACL `allow` matching
+that name no longer admits traffic from that server.
 
 **Chain freshness.** When an epoch event introduces a principal, or advances one
 by more than one link, the receiving server SHOULD fetch that principal's links:
@@ -811,12 +867,23 @@ junk join today. Relays require a joined sender.
 
 ## Open problems
 
-1. **Rooms that are behind.** Two windows remain until a room receives a
-   principal's honest chain: impersonation by a holder of a consumed rotation
-   key, and prefix replay of a user by a former custodian. Relays close them
-   wherever any member knows the current chain. Closing them otherwise needs a
-   way to find a user's current chain from their principal alone, such as a
-   first-seen witness network.
+1. **Rooms that are behind and the burn-DoS griefing lever.**
+   - _Trust boundary:_ A custodial user trusts their homeserver completely,
+     exactly as in Matrix today; the custodian holds $K_{\text{rot}}$ and can
+     fork or advance that user's chain at will. Only sovereign users
+     (client-held keys) enjoy cryptographic pre-rotation guarantees.
+   - _Scope of the DAG:_ The room DAG acts as a ledger/witness only within rooms
+     that have already received the honest chain. Two servers or rooms that
+     share no common room can be presented with divergent chains without
+     detecting equivocation until a common room or relay bridges them.
+   - _Burn DoS griefing cost:_ While an attacker holding a consumed rotation key
+     cannot permanently take over an identity, they can present a forged branch
+     to lagging rooms or force an equivocation. When the honest chain arrives,
+     Pass 0 freezes and accepts a tip-anchored burn. This hands any holder of a
+     consumed rotation key (or rogue ex-custodian) an irreversible
+     denial-of-service lever to burn the victim's identity in every room they
+     can reach. Closing this requires a first-seen witness network or a
+     breach-recovery mechanism.
 2. **Retired-key branches.** A thief or former custodian holding an old online
    key can sign events on branches forked from before a rotation; those events
    are valid where they sit. Telling them apart from honest pre-rotation events
@@ -827,7 +894,13 @@ junk join today. Relays require a joined sender.
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
    That is a separate proposal.
-5. **Room upgrades** from room version 12.
+5. **Room upgrades from room version 12.** Upgrading an existing room requires
+   all members to hold principals and server epochs. The baseline Automated
+   Re-join Handshake (§7) costs $\approx 20,400$ state events for a room of
+   10,000 members across 200 servers, creating federation burst bottlenecks and
+   leaving members on offline or un-upgraded servers unmigrated. A fully
+   seamless migration requires standardizing the server-signed batch attestation
+   format outlined in §7.
 
 ## Unstable prefix
 
@@ -1067,36 +1140,37 @@ design, followed by the check that ends it.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Scenario                                                                       | Outcome                                                                       |
-| --- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| 1   | server genesis verifies                                                        | accepted                                                                      |
-| 2   | server rotation verifies                                                       | accepted                                                                      |
-| 3   | user genesis (unsigned, client commitment) verifies                            | accepted                                                                      |
-| 4   | user migration link verifies                                                   | accepted                                                                      |
-| 5   | online key cannot sign a rotation                                              | rejected: revealed rotation key does not match commitment                     |
-| 6   | tampered body fails rotation signature                                         | rejected: bad rotation signature                                              |
-| 7   | T1 ex-custodian burn below an up-to-date tip is stale                          | rejected: stale: fork below the room's established tip                        |
-| 8   | T1 residual: same burn in a room still at the handover tip                     | accepted                                                                      |
-| 9   | T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge               | resolved `$e2`                                                                |
-| 10  | T2 honest burn anchored on the common tip passes auth                          | accepted                                                                      |
-| 11  | T2 _draft_ rule: attacker wins (burn ignored as 'stale', grind wins tie-break) | draft resolved `$x`; grind took 15 tries                                      |
-| 12  | T2 this MSC: burn is live, principal burned                                    | resolved `$hb`                                                                |
-| 13  | T2 this MSC, before any burn: freeze at common epoch                           | resolved `$c0`                                                                |
-| 14  | T2 freeze with only branch tips in conflicted set resolves to common ancestor  | resolved `$c0`                                                                |
-| 15  | T2 _draft_, before any burn: attacker branch selected                          | draft resolved `$x`                                                           |
-| 16  | T2 burn anchored on the frozen common epoch passes auth                        | accepted                                                                      |
-| 17  | T3 _draft_ auth accepts an off-chain burn (kill with a consumed key)           | accepted                                                                      |
-| 18  | T3 this MSC rejects it (branch_a must be the room tip)                         | rejected: parent is not the tip's parent                                      |
-| 19  | T4 two children of the tip (unused key used twice) burn                        | accepted                                                                      |
-| 20  | T4 Pass 0 selects the burn                                                     | as expected                                                                   |
-| 21  | T4 sibling of the tip burns (consumed tip key; room cannot tell)               | accepted                                                                      |
-| 22  | T4 burn-only conflict with empty actives selects earliest fork height          | as expected                                                                   |
-| 23  | T5 linear: highest tip wins, identical tips broken by event_id                 | as expected                                                                   |
-| 24  | T5 re-posting the same height fails auth                                       | rejected: height must increment                                               |
-| 25  | T6 first introduction carrying more than genesis fails auth                    | rejected: first introduction must carry exactly this principal's genesis link |
-| 26  | T6 concurrent introductions that fork freeze at a genesis event                | resolved `$ga`                                                                |
-| 27  | T6 burn anchored on the frozen genesis passes auth                             | accepted                                                                      |
-| 28  | T6 Pass 0 then selects the burn                                                | as expected                                                                   |
+| #   | Scenario                                                                            | Outcome                                                                       |
+| --- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 1   | server genesis verifies                                                             | accepted                                                                      |
+| 2   | server rotation verifies                                                            | accepted                                                                      |
+| 3   | user genesis (unsigned, client commitment) verifies                                 | accepted                                                                      |
+| 4   | user migration link verifies                                                        | accepted                                                                      |
+| 5   | online key cannot sign a rotation                                                   | rejected: revealed rotation key does not match commitment                     |
+| 6   | tampered body fails rotation signature                                              | rejected: bad rotation signature                                              |
+| 7   | T1 ex-custodian burn below an up-to-date tip is stale                               | rejected: stale: fork below the room's established tip                        |
+| 8   | T1 residual: same burn in a room still at the handover tip                          | accepted                                                                      |
+| 9   | T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge                    | resolved `$e2`                                                                |
+| 10  | T2 honest burn anchored on the common tip passes auth                               | accepted                                                                      |
+| 11  | T2 _draft_ rule: attacker wins (burn ignored as 'stale', grind wins tie-break)      | draft resolved `$x`; grind took 15 tries                                      |
+| 12  | T2 this MSC: burn is live, principal burned                                         | resolved `$hb`                                                                |
+| 13  | T2 this MSC, before any burn: freeze at common epoch                                | resolved `$c0`                                                                |
+| 14  | T2 freeze with only branch tips in conflicted set resolves to common ancestor       | resolved `$c0`                                                                |
+| 15  | T2 _draft_, before any burn: attacker branch selected                               | draft resolved `$x`                                                           |
+| 16  | T2 burn anchored on the frozen common epoch passes auth                             | accepted                                                                      |
+| 17  | T3 _draft_ auth accepts an off-chain burn (kill with a consumed key)                | accepted                                                                      |
+| 18  | T3 this MSC rejects it (branch_a must be the room tip)                              | rejected: parent is not the tip's parent                                      |
+| 19  | T4 two children of the tip (unused key used twice) burn                             | accepted                                                                      |
+| 20  | T4 Pass 0 selects the burn                                                          | as expected                                                                   |
+| 21  | T4 sibling of the tip burns (consumed tip key; room cannot tell)                    | accepted                                                                      |
+| 22  | T4 burn-only conflict with empty actives selects earliest fork height               | as expected                                                                   |
+| 23  | T5 linear: highest tip wins, identical tips broken by event_id                      | as expected                                                                   |
+| 24  | T5 re-posting the same height fails auth                                            | rejected: height must increment                                               |
+| 25  | T6 first introduction carrying more than genesis fails auth                         | rejected: first introduction must carry exactly this principal's genesis link |
+| 26  | T6 concurrent introductions that fork freeze at a genesis event                     | resolved `$ga`                                                                |
+| 27  | T6 burn anchored on the frozen genesis passes auth                                  | accepted                                                                      |
+| 28  | T6 Pass 0 then selects the burn                                                     | as expected                                                                   |
+| 29  | T7 freeze across sweep heights 1..10 is order-independent and finds common ancestor | as expected                                                                   |
 
 <!-- markdownlint-enable MD013 -->
 

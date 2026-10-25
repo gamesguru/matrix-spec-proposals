@@ -228,6 +228,11 @@
       "name": "T6 Pass 0 then selects the burn",
       "pass": true,
       "detail": ""
+    },
+    {
+      "name": "T7 freeze across sweep heights 1..10 is order-independent and finds common ancestor",
+      "pass": true,
+      "detail": ""
     }
   ]
 }
