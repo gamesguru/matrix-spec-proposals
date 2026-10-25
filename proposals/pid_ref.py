@@ -23,7 +23,7 @@ import re
 import struct
 import sys
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -235,6 +235,7 @@ def verify_link(link: Link, parent: Optional[Link]) -> None:
         if parent is not None:
             raise Invalid("genesis cannot have a parent")
         if link.kind == KIND_SERVER:
+            assert link.online_key is not None
             if not verify_sig(link.online_key, TAG_LINK + link.body, link.trailer):
                 raise Invalid("bad server genesis signature")
         return
@@ -249,6 +250,7 @@ def verify_link(link: Link, parent: Optional[Link]) -> None:
     if link.prev != parent.digest:
         raise Invalid("prev mismatch")
     rp = link.rot_pub
+    assert rp is not None
     if commitment(rp) != parent.next_commit:
         raise Invalid("revealed rotation key does not match commitment")
     if not verify_sig(rp, TAG_LINK + link.body + rp, link.trailer[32:]):
@@ -320,6 +322,7 @@ class EpochEvent:
     def chain(self) -> List[Link]:
         """Full chain from genesis that this event establishes (burns: their anchor's chain)."""
         if self.status == "burned":
+            assert self.prev is not None
             return self.prev.chain
         return (self.prev.chain if self.prev else []) + self.slice
 
@@ -333,6 +336,7 @@ class EpochEvent:
 
     def claimed_digests(self) -> List[bytes]:
         """Burn only: digests of the chain the proof stands on, heights 0..f-1."""
+        assert self.prev is not None
         base = [lnk.digest for lnk in self.prev.chain]
         f, g = self.fork_height, self.prev.height
         if f == g:
@@ -362,6 +366,7 @@ def auth_burn(e: EpochEvent) -> None:
     """Tip-anchored duplicity proof (MSC section 5.4)."""
     if e.prev is None or e.prev.status != "active":
         raise Invalid("burn needs an active anchor in auth_events")
+    assert e.prev is not None and e.branch_a is not None and e.branch_b is not None
     T, g, f = e.prev.tip, e.prev.height, e.fork_height
     if f < 1:
         raise Invalid("cannot fork genesis")
@@ -430,6 +435,7 @@ def resolve_pass0(V: List[EpochEvent]) -> Optional[EpochEvent]:
         f = b.fork_height
         if f < threshold:
             return False
+        assert b.branch_a is not None and b.branch_b is not None
         claim = b.claimed_digests()
         overlap = min(f, len(J))  # heights 0..min(f-1, |J|-1)
         if claim[:overlap] != J[:overlap]:
@@ -454,9 +460,9 @@ def resolve_pass0(V: List[EpochEvent]) -> Optional[EpochEvent]:
     maximal = [
         c for c in chains if not any(c != o and _is_prefix(c, o) for o in chains)
     ]
-    candidates = {}
+    candidates: Dict[str, EpochEvent] = {}
     for e in actives:
-        curr = e
+        curr: Optional[EpochEvent] = e
         while curr is not None:
             if curr.status == "active":
                 candidates[curr.event_id] = curr
@@ -481,6 +487,7 @@ def auth_burn_draft(e: EpochEvent) -> None:
         raise Invalid("no anchor")
     if e.fork_height < e.prev.height:
         raise Invalid("stale")
+    assert e.branch_a is not None and e.branch_b is not None
     parent = parse_body_only(e.parent_body)
     if parent.height != e.fork_height - 1 or parent.principal != e.key:
         raise Invalid("bad parent")
@@ -617,7 +624,7 @@ def user_chain(
 
 def attacker_link(
     parent: Link, rot_sk, custodian: bytes, mxid: str, nonce: int
-) -> Link:
+) -> Tuple[Link, Ed25519PrivateKey]:
     """A forged successor; the attacker commits to a key of its own choosing (varied by nonce)."""
     nxt = sk_from_seed(sha256(b"attacker" + nonce.to_bytes(8, "big")))
     return (
@@ -746,19 +753,19 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     C.expect(
         "T2 draft rule: attacker wins (burn ignored as 'stale', grind wins tie-break)",
         rd is x,
-        f"draft resolved {rd.event_id}; grind took {nonce + 1} tries",
+        f"draft resolved {rd.event_id if rd else None}; grind took {nonce + 1} tries",
     )
     rn = resolve_pass0(V)
     C.expect(
         "T2 this MSC: burn is live, principal burned",
         rn is honest_burn,
-        f"resolved {rn.event_id}",
+        f"resolved {rn.event_id if rn else None}",
     )
     rn2 = resolve_pass0([*c0_evs, y, x])
     C.expect(
         "T2 this MSC, before any burn: freeze at common epoch",
         rn2 is c0,
-        f"resolved {rn2.event_id}",
+        f"resolved {rn2.event_id if rn2 else None}",
     )
     rn3 = resolve_pass0([y, x])
     C.expect(
@@ -770,7 +777,7 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     C.expect(
         "T2 draft, before any burn: attacker branch selected",
         rd2 is x,
-        f"draft resolved {rd2.event_id}",
+        f"draft resolved {rd2.event_id if rd2 else None}",
     )
     # After the freeze, the honest burn anchored on the frozen state is accepted.
     C.accepts(

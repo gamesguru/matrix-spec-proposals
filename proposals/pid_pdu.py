@@ -18,7 +18,7 @@ import copy
 import json
 import re
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, TypeVar
 
 import pid_ref as p
 from pid_ref import Invalid
@@ -99,7 +99,7 @@ def redact(ev: dict) -> dict:
     content = out.get("content", {})
     if t in FULL_CONTENT:
         return out
-    kept = {k: v for k, v in content.items() if k in KEEP_CONTENT.get(t, set())}
+    kept = {k: v for k, v in content.items() if k in KEEP_CONTENT.get(t or "", set())}
     if t == "m.room.member" and "third_party_invite" in kept:
         tpi = kept["third_party_invite"]
         if isinstance(tpi, dict) and "signed" in tpi:
@@ -137,6 +137,16 @@ def sign(ev: dict, server: str, height: int, sk) -> dict:
     e["hashes"] = {"sha256": content_hash(e)}
     e["signatures"] = {server: {f"ed25519:{height}": p.b64u(sk.sign(signing_input(e)))}}
     return e
+
+
+T = TypeVar("T")
+
+
+def req(x: Optional[T], what: str) -> T:
+    """Unwrap a link field that the link's kind guarantees is present."""
+    if x is None:
+        raise Invalid(f"missing {what}")
+    return x
 
 
 def unb64(s: str) -> bytes:
@@ -247,16 +257,17 @@ class Room:
             prev = A[(SERVER_EPOCH, server)]
             links = [p.parse_link(unb64(r)) for r in c["links"]]
             p.verify_slice(links, self.tip(prev))
-            return links[-1].online_key  # (a) the server advancing itself
+            return req(links[-1].online_key, "online_key")  # (a) the server advancing itself
         se = A.get((SERVER_EPOCH, server))
         if se is not None:
             if se["content"]["status"] != "active":
                 raise Invalid("signer is burned")
-            return self.tip(se).online_key  # (b) the room's view of the signer
+            return req(self.tip(se).online_key, "online_key")  # (b) the room's view of the signer
         if "signer_links" in c:
-            return self.chain_from_genesis(c["signer_links"], server)[
-                -1
-            ].online_key  # (c)
+            return req(
+                self.chain_from_genesis(c["signer_links"], server)[-1].online_key,
+                "online_key",
+            )  # (c)
         raise Invalid("no key available for signer")
 
     def signed_by(self, ev: dict, A: dict, server: str) -> bool:
@@ -281,12 +292,12 @@ class Room:
             raise Invalid("user chain is not the sender's")
         if usr[-1].custodian != srv[0].digest:
             raise Invalid("creator's custodian is not the creating server")
-        if usr[-1].mxid.split(":", 1)[1] != srv[-1].server_name:
+        if req(usr[-1].mxid, "mxid").split(":", 1)[1] != srv[-1].server_name:
             raise Invalid("display_user_id does not match server_name")
         server = srv_id(srv[0])
         sigs = ev.get("signatures", {}).get(server, {})
         if not any(
-            p.verify_sig(srv[-1].online_key, signing_input(ev), unb64(s))
+            p.verify_sig(req(srv[-1].online_key, "online_key"), signing_input(ev), unb64(s))
             for s in sigs.values()
         ):
             raise Invalid("create not signed by creating server's current key")
@@ -314,11 +325,13 @@ class Room:
         expect = {"height": tip.height, "tip": p.b64u(tip.digest)}
         if kind == p.KIND_SERVER:
             expect.update(
-                online_key=p.b64u(tip.online_key), server_name=tip.server_name
+                online_key=p.b64u(req(tip.online_key, "online_key")),
+                server_name=tip.server_name
             )
         else:
             expect.update(
-                custodian="~" + p.b64u(tip.custodian), display_user_id=tip.mxid
+                custodian="~" + p.b64u(req(tip.custodian, "custodian")),
+                display_user_id=tip.mxid
             )
             if tip.msk is not None:
                 expect["master_key"] = p.b64u(tip.msk)
@@ -438,10 +451,11 @@ class Room:
         if C:
             keys.append((SERVER_EPOCH, C))
         if t in EPOCHS:
-            keys.append((t, sk))
+            keys.append((t, req(sk, "state_key")))
             if t == USER_EPOCH and content.get("custodian"):
                 keys.append((SERVER_EPOCH, content["custodian"]))
         if t == "m.room.member":
+            sk = req(sk, "state_key")
             keys += [("m.room.member", sk), ("m.room.server_acl", "")]
             m = st.get(("m.room.member", sk))
             if m is not None and m["content"].get("custodian"):
@@ -499,7 +513,9 @@ class Room:
                 a = self.events.get(aid)
                 if a is None:
                     raise Invalid("unknown auth event")
-                key = (a["type"], a.get("state_key"))
+                if "state_key" not in a:
+                    raise Invalid("auth event is not a state event")
+                key = (a["type"], a["state_key"])
                 if self.state.get(key) != aid:
                     raise Invalid(
                         "auth event is not current state (state-before check)"
@@ -535,7 +551,7 @@ def user_epoch_content(
         "links": [p.b64u(lnk.raw) for lnk in links],
         "height": tip.height,
         "tip": p.b64u(tip.digest),
-        "custodian": "~" + p.b64u(tip.custodian),
+        "custodian": "~" + p.b64u(req(tip.custodian, "custodian")),
         "display_user_id": tip.mxid,
     }
     if tip.msk is not None:
@@ -554,7 +570,7 @@ def server_epoch_content(
         "links": [p.b64u(lnk.raw) for lnk in links],
         "height": tip.height,
         "tip": p.b64u(tip.digest),
-        "online_key": p.b64u(tip.online_key),
+        "online_key": p.b64u(req(tip.online_key, "online_key")),
         "server_name": tip.server_name,
     }
     if signer_links:
