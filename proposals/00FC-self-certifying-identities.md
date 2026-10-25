@@ -1,0 +1,1233 @@
+# MSC00FC: Portable user accounts and server identities as Merkle roots
+
+Room version 12 made room IDs independent of server names
+([MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291)). This
+proposal does the same for the principals inside a room. In a new room version,
+every server and every user is identified by the hash of the first link of an
+append-only, pre-rotated key chain, and the current tip of each chain is held as
+room state. Server names and user IDs stay exactly as they are everywhere
+outside the room's internal representation.
+
+Four problems motivate it:
+
+1. **Domain reuse.** Whoever controls a domain controls every identity under it,
+   including identities created by a previous owner. A new owner of a lapsed
+   domain is indistinguishable, in every room, from the deployment that used to
+   live there.
+2. **Event signatures depend on notaries.** Checking an event's signature means
+   fetching the origin's key from the origin or a notary, outside the DAG, with
+   validity tied to wall-clock windows. Rooms keep needing keys of servers that
+   no longer exist.
+3. **Accounts cannot move.** A user cannot change homeserver and keep their
+   memberships, power levels, or cross-signing identity. When a server shuts
+   down, its users start over.
+4. **Rotation has no in-DAG meaning.** A server can publish a new key, but a
+   room records nothing about which key was authoritative where, and a thief
+   holding the current key is exactly as authoritative as the operator.
+
+The design in one paragraph: each principal is a chain of links, and only a
+rotation key committed to in advance can add a link. Online keys sign events and
+never links. Each room holds the current link of every principal in it as an
+epoch state event, and every event cites the epoch events it relies on in
+`auth_events`, so signatures verify against the DAG alone. A user's homeserver
+(their _custodian_) signs everything for the user, as today, so bridges,
+deactivation and profile fan-out keep working; only the user's rotation key can
+change custodian. Epoch events resolve in a new pass that runs before power
+events and depends only on each event's own auth events.
+
+Every rule below is exercised by two reference models: `pid_ref.py` covers
+links, burns and Pass 0, and `pid_pdu.py` covers PDUs and event authorization.
+Appendices A and C are generated from them, and Appendix B lists the scenarios
+they check.
+
+## Proposal
+
+### 1. Terms
+
+<!-- markdownlint-disable MD013 -->
+
+| Term                            | Meaning                                                                                                  |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Principal                       | A server or user, identified by $D_0$, the SHA-256 digest of its genesis link body.                      |
+| Link $L_h = B_h \parallel T_h$  | Body $B_h$ (what the digest covers) plus trailer $T_h$ (signature material).                             |
+| Tip                             | The highest link of a principal's chain that a given state holds.                                        |
+| Online key                      | Ed25519 key a server uses to sign events. Named in server links. Never signs a link after genesis.       |
+| Rotation key $K_{\text{rot},h}$ | Ed25519 key that may sign link $h$, and only link $h$. Committed to by link $h-1$, revealed by link $h$. |
+| Consumed key                    | A rotation key whose link has been published. It can still sign; the protocol must not let that matter.  |
+| Custodian                       | The server that signs a user's events. Exactly one per user link.                                        |
+| Epoch event                     | `m.room.server_epoch` or `m.room.user_epoch`. Holds a principal's tip, or a proof that its chain forked. |
+| Burn                            | An epoch event proving that a rotation key signed two different links at the same height.                |
+
+<!-- markdownlint-enable MD013 -->
+
+### 2. Links
+
+#### 2.1 Body
+
+All integers are big-endian. The digest of a link is
+$D_h = \text{SHA-256}(B_h)$; it never covers the trailer, so signature encoding
+cannot change an identity.
+
+<!-- markdownlint-disable MD013 -->
+
+| Offset | Field         | Size | Rule                                                                                              |
+| ------ | ------------- | ---- | ------------------------------------------------------------------------------------------------- |
+| 0      | `version`     | 1    | `0x01`                                                                                            |
+| 1      | `kind`        | 1    | `0x01` server, `0x02` user                                                                        |
+| 2      | `root`        | 32   | Zero at $h = 0$; $D_0$ otherwise                                                                  |
+| 34     | `height`      | 8    | `0` at genesis; parent height + 1                                                                 |
+| 42     | `prev`        | 32   | Zero at $h = 0$; $D_{h-1}$ otherwise                                                              |
+| 74     | `next_commit` | 32   | $C_h = \text{SHA-256}(\texttt{"matrix-pid-rot-v1\textbackslash 0"} \parallel K_{\text{rot},h+1})$ |
+| 106    | payload       | var  | §2.2 or §2.3                                                                                      |
+
+<!-- markdownlint-enable MD013 -->
+
+#### 2.2 Server payload
+
+<!-- markdownlint-disable MD013 -->
+
+| Offset | Field         | Size       | Rule                                                                                                                                                                                     |
+| ------ | ------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 106    | `online_key`  | 32         | Ed25519 public key for signing events at this height                                                                                                                                     |
+| 138    | `name_len`    | 2          | 1–255                                                                                                                                                                                    |
+| 140    | `server_name` | `name_len` | The server name as used in user IDs today: lowercase ASCII, IDNs as A-labels, optional port. This is the name, not the delegated federation endpoint; server discovery applies as usual. |
+
+<!-- markdownlint-enable MD013 -->
+
+#### 2.3 User payload
+
+<!-- markdownlint-disable MD013 -->
+
+| Offset     | Field             | Size      | Rule                                                                             |
+| ---------- | ----------------- | --------- | -------------------------------------------------------------------------------- |
+| 106        | `custodian`       | 32        | $D_0$ of the custodian server principal                                          |
+| 138        | `msk_flag`        | 1         | `0x00` or `0x01`                                                                 |
+| 139        | `master_key`      | 0 or 32   | Present iff `msk_flag` is `0x01`: the user's cross-signing master key            |
+| 139 or 171 | `uid_len`         | 2         | 4–255                                                                            |
+| next       | `display_user_id` | `uid_len` | ASCII `@localpart:server_name`. Its server part must match the custodian (§5.3). |
+
+<!-- markdownlint-enable MD013 -->
+
+#### 2.4 Trailers
+
+<!-- markdownlint-disable MD013 -->
+
+| Link           | Trailer  | Contents                                                                                                                                                          |
+| -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server genesis | 64 bytes | Signature by the body's `online_key` over $\texttt{"matrix-pid-link-v1\textbackslash 0"} \parallel B_0$ (proof of possession)                                     |
+| User genesis   | none     | A user genesis is authenticated by its hash. Who may extend it is fixed by `next_commit`.                                                                         |
+| Any $h > 0$    | 96 bytes | $K_{\text{rot},h}$ (32) $\parallel$ signature by $K_{\text{rot},h}$ over $\texttt{"matrix-pid-link-v1\textbackslash 0"} \parallel B_h \parallel K_{\text{rot},h}$ |
+
+<!-- markdownlint-enable MD013 -->
+
+A user genesis carries no signature because no key exists that both belongs to
+the user and outlives every custodian. A custodian signature would make the
+chain unverifiable once that server's key is gone. The custodian's consent to
+hold a user is expressed where it matters: nothing the user does in a room
+counts until the custodian signs it (§5.5).
+
+Link signatures MUST be verified under the
+[ZIP-215](https://zips.z.cash/zip-0215) rules. Link validity decides room state,
+so every implementation must accept exactly the same signatures.
+
+#### 2.5 `verify_link(L, P)`
+
+$L$ is valid as genesis ($P$ absent) iff its body parses, `root` and `prev` are
+zero, and its trailer matches §2.4 (for a server, the proof-of-possession
+signature verifies).
+
+$L$ is valid as the successor of $P$ iff its body parses, its trailer is 96
+bytes, and:
+
+- `kind` equals $P$'s;
+- `height` is $P$'s plus one;
+- `root` equals $P$'s `root`, or $D(P)$ if $P$ is genesis;
+- `prev` equals $D(P)$;
+- the revealed key hashes to $P$'s `next_commit`;
+- the rotation signature verifies.
+
+A sequence of links is a valid slice from $P$ if each link is valid as the
+successor of the one before it, starting from $P$.
+
+#### 2.6 Principal identifiers
+
+A server principal is `~` followed by unpadded URL-safe Base64 of $D_0$; a user
+principal is `@` followed by the same encoding. Both are 44 characters and
+contain no `:`, so they cannot collide with legacy user IDs or server names.
+
+In room version N, user principals replace user IDs wherever the room's internal
+representation names a user. That covers `sender`, the `state_key` of
+`m.room.member`, the keys of `users` in `m.room.power_levels`,
+`additional_creators`, and `m.mentions.user_ids`. Server principals key the
+`signatures` object.
+
+### 3. Custody and portability
+
+A custodian signs every event its users send, with its current online key,
+exactly as homeservers do today. Account deactivation, auto-joins, profile
+fan-out and bridge puppets need no client involvement. Custody changes only
+through a user link, which only the user's next rotation key can sign. Who holds
+that key decides how portable the account is:
+
+<!-- markdownlint-disable MD013 -->
+
+| Rotation key held by       | Move with the old server's cooperation | Move without it | Typical use                                    |
+| -------------------------- | -------------------------------------- | --------------- | ---------------------------------------------- |
+| The user, from genesis     | Yes                                    | Yes             | Any client that supports this MSC              |
+| The user, after an upgrade | Yes                                    | Yes             | Accounts created custodially and claimed later |
+| The custodian              | Yes                                    | No              | Bridge puppets, bots, legacy clients           |
+
+<!-- markdownlint-enable MD013 -->
+
+**Client-supplied genesis commitment.** A client generates $K_{\text{rot},1}$,
+stores it in secret storage beside the cross-signing keys, and gives its server
+only $C_0$. The server builds the user's genesis link around $C_0$ and never
+sees a rotation key. Setting up a recovery key is what makes an account
+portable.
+
+**Upgrading a custodial account.** The custodian signs a handover link whose
+`next_commit` is the client's commitment. The client then immediately signs the
+next link with its own key. Both links are pushed to every room together, so the
+custodian's consumed key sits below the tip everywhere (see Security
+considerations).
+
+**Key destruction.** A rotation private key MUST be destroyed once its link is
+signed. A client keeps exactly one rotation private key at any time: the next
+one.
+
+**Cross-signing continuity.** When a user link carries `master_key`,
+verification anchored to that key carries over to a new custodian unchanged.
+
+### 4. Epoch events
+
+Two state event types:
+
+- `m.room.server_epoch`, with `state_key` set to the server principal.
+- `m.room.user_epoch`, with `state_key` set to the user principal.
+
+Each takes one of two forms, chosen by `content.status`.
+
+#### 4.1 Active form
+
+A principal's first epoch event in a room (its _introduction_) carries exactly
+one link, its genesis. Every later active event carries a slice that extends the
+tip cited in `auth_events`. Introductions are genesis-only so that two
+concurrent introductions always share an event; without that, a fork between
+them would leave nothing for a burn to anchor on (§6.1, Appendix B T6).
+
+The remaining fields restate the last link, for clients; they MUST match it
+exactly. Principals in content (`custodian`) use the identifier form of §2.6,
+`~` plus base64url, never raw base64url.
+
+`signer_links` is optional. It carries a chain from genesis for the server that
+signs the event, and is used only when that server has no `m.room.server_epoch`
+in the event's `auth_events` (§5.2). It never establishes state.
+
+Alice moving to server B, which is new to the room (values from Appendices A and
+C):
+
+```json
+{
+  "type": "m.room.user_epoch",
+  "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "content": {
+    "status": "active",
+    "links": [
+      "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN"
+    ],
+    "height": 1,
+    "tip": "4NmoQEsSOYxuDH6Q-0spl_imKkwFjbByyLmSvPmiQQU",
+    "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
+    "display_user_id": "@alice:second.example.net",
+    "master_key": "bjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs",
+    "signer_links": [
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
+    ]
+  }
+}
+```
+
+Server A introducing itself. Its own genesis link goes in `links`, and its
+current chain goes in `signer_links`, so that the event can be signed with A's
+current key rather than the key it had at genesis:
+
+```json
+{
+  "type": "m.room.server_epoch",
+  "state_key": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "content": {
+    "status": "active",
+    "links": [
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA"
+    ],
+    "height": 0,
+    "tip": "LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+    "online_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+    "server_name": "chat.example.org",
+    "signer_links": [
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
+      "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+    ]
+  }
+}
+```
+
+A principal whose chain does not fit in one event advances it across several
+consecutive events. Every PDU stays within the 65536-byte limit.
+
+#### 4.2 Burn form
+
+A burn proves that one rotation key signed two different links at height
+`fork_height`. `parent` is the body both links extend. `bridge` connects the
+room's tip to `parent` when the fork is above the tip.
+
+```json
+{
+  "type": "m.room.user_epoch",
+  "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "sender": "@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0",
+  "content": {
+    "status": "burned",
+    "fork_height": 1,
+    "parent": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
+    "bridge": [],
+    "branch_a": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN",
+    "branch_b": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw"
+  }
+}
+```
+
+#### 4.3 Redaction
+
+The whole `content` of `m.room.server_epoch` and `m.room.user_epoch` survives
+redaction. `custodian` in `m.room.member` content survives redaction. `allow`,
+`deny` and `allow_ip_literals` in `m.room.server_acl` survive redaction, because
+§5.5 now reads them during authorization. The content of `m.room.create` already
+survives in full.
+
+### 5. Authorization rules
+
+These rules add to those of room version 12.
+
+#### 5.1 Auth event selection
+
+Every event except `m.room.create` also includes:
+
+- the `m.room.user_epoch` for its sender;
+- the `m.room.server_epoch` for the sender's custodian.
+
+A self-targeted `m.room.member` event that changes custodian (§5.5) also
+includes `m.room.server_acl` and the `m.room.server_epoch` of the previous
+custodian.
+
+Epoch events additionally include, where present:
+
+- `m.room.join_rules`;
+- the epoch event for their own `state_key`;
+- for a user epoch, the `m.room.server_epoch` of the custodian named in its tip.
+
+#### 5.2 Signing
+
+**Who may sign.** An event is valid only with a valid signature from one of its
+_permitted signers_. Signatures from other servers are ignored.
+
+<!-- markdownlint-disable MD013 -->
+
+| Event                          | Permitted signers                                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `m.room.create`                | The server whose chain is `content.creator_links.server`                                                            |
+| `m.room.server_epoch`, active  | The subject server, when the principal itself sends it (§5.3 rule 2). The sender's custodian, when it is a relay.   |
+| `m.room.user_epoch`, active    | The custodian named in its own tip, when the principal itself sends it. The sender's custodian, when it is a relay. |
+| Anything else, including burns | The custodian in the sender's `m.room.user_epoch` in `auth_events`                                                  |
+
+<!-- markdownlint-enable MD013 -->
+
+**Which key.** For a permitted signer $S$ other than the creator, the online key
+is the first of these that applies:
+
+1. If the event is an active `m.room.server_epoch` advancing $S$'s own chain,
+   the key at the tip of its `links`.
+2. Otherwise, if `auth_events` contains $S$'s `m.room.server_epoch`, the key at
+   its tip. If it is burned, $S$ cannot sign.
+3. Otherwise, the key at the tip of `content.signer_links`, which MUST be a
+   valid chain from $S$'s genesis.
+
+For `m.room.create`, the key is the one at the tip of `creator_links.server`.
+
+The key ID is `ed25519:<height>` with the signer's chain height. It is
+informative only.
+
+Rule 2 comes before rule 3 on purpose. Where a room already knows a server's
+tip, `signer_links` cannot substitute an older one; that is what stops a retired
+online key from being used in a room that has seen the rotation (Appendix B,
+P5).
+
+#### 5.3 Active epoch events
+
+1. **Chain.**
+   - With no epoch event for this key in `auth_events`, `links` MUST be exactly
+     one genesis link whose digest is the `state_key`.
+   - Otherwise that event MUST be active, and `links` MUST be a valid slice from
+     its tip.
+   - In both cases, `kind` MUST match the event type, and the restated fields
+     MUST match the last link.
+2. **Sender.** At least one of the following MUST hold:
+   - _The principal sends it._ For a user epoch, `sender` equals `state_key`.
+     For a server epoch, the sender's `m.room.user_epoch` in `auth_events` names
+     the `state_key` as custodian.
+   - _It is a relay._ An epoch event for this key exists in `auth_events`, and
+     the sender has membership `join` in `auth_events`.
+3. **Admission.** The sender MUST meet at least one of:
+   - is a creator;
+   - has membership `join`, `invite` or `knock` in `auth_events`;
+   - the join rule in `auth_events` is `public`, `knock`, `restricted` or
+     `knock_restricted`.
+4. **Signature**, per §5.2.
+
+No power level is required: epoch events say who a principal is, not what it may
+do. Rule 3 caps the cost of junk epoch events at what a junk join costs today.
+All four rules read only the event and its own `auth_events`; §6 depends on
+that.
+
+**Why relays are safe.** Links after genesis authenticate themselves with
+rotation keys, so a relay cannot add anything the principal did not sign.
+Relaying a user's move to a new custodian does not let that custodian act for
+the user until it signs the rebinding join itself (§5.5), and it immediately
+ends the old custodian's ability to act. Relays exist so that any joined member
+can bring a stale room up to date; that is the defence against prefix replay
+(Security considerations).
+
+Introductions cannot be relayed. Only the principal, or a user custodied by the
+server being introduced, may introduce it.
+
+#### 5.4 Burn events
+
+Let $A$ be the active epoch event for this key in `auth_events` (it MUST exist),
+with tip $T$ at height $g$. Let $f$ be `fork_height`.
+
+1. $f \ge \max(1, g)$. A fork below the tip the room already holds is stale and
+   MUST be rejected.
+2. If $f = g$:
+   - `bridge` MUST be empty;
+   - $\text{SHA-256}(\texttt{parent})$ MUST equal $T$'s `prev`;
+   - `branch_a` MUST be $T$.
+3. If $f > g$:
+   - `bridge` MUST be a valid slice of $f - 1 - g$ links from $T$;
+   - `parent` MUST be the body of the last bridge link, or of $T$ if `bridge` is
+     empty.
+4. `branch_a` and `branch_b` MUST each pass `verify_link` against `parent`, and
+   their digests MUST differ.
+5. The sender MUST have membership `join` in `auth_events`. The signature
+   follows §5.2.
+
+Any joined member may send a burn; the proof checks itself. A burned key cannot
+become active again (§5.3 rule 1), and cannot be burned twice ($A$ must be
+active).
+
+Rules 1–3 make every burn tip-anchored. A fork below the room's tip can only
+come from a consumed key, so it is ignored. A fork must also connect to the
+room's own chain, so a holder of an old key cannot build a private chain and
+fork that instead (Appendix B, T3).
+
+#### 5.5 All other events
+
+Let $U$ be the sender and $C$ the custodian in $U$'s `m.room.user_epoch` in
+`auth_events`.
+
+1. $U$'s `m.room.user_epoch` and $C$'s `m.room.server_epoch` MUST be present and
+   active.
+2. If `auth_events` holds an `m.room.member` for $U$, its `content.custodian`
+   MUST equal $C$. Self-targeted `m.room.member` events are exempt; they set the
+   binding.
+3. A self-targeted `m.room.member` event MUST carry `content.custodian` equal to
+   $C$.
+4. **Rebinding.** Consider a self-targeted `m.room.member` with membership
+   `join`, where $U$'s current membership is `join` under a different custodian
+   $C_{\text{old}}$.
+   - Reject it if `m.room.server_acl` in `auth_events` denies $C_{\text{old}}$,
+     unless the join rule is `public`.
+   - Denial is evaluated against $C_{\text{old}}$'s principal ID and the
+     `server_name` in $C_{\text{old}}$'s `m.room.server_epoch` in `auth_events`.
+   - A user refused here can still leave and rejoin under the room's normal join
+     rules.
+
+Rule 2 is what ends an old custodian's authority. Once $U$'s epoch names a new
+custodian, the old one's events fail. Rule 4 is where room policy gets a say. A
+user who moved can send nothing (rule 2) until a rebind passes, and the rebind
+is checked against the ACL using only room state.
+
+#### 5.6 `m.room.create`
+
+`content.creator_links` holds `server` and `user` chains, each from genesis. The
+event is valid only if:
+
+- the user chain's genesis digest is `sender`;
+- the user chain's tip names the server chain's genesis as custodian;
+- the tip's `display_user_id` matches the server tip's `server_name`;
+- the signature verifies under the server tip's online key (§5.2).
+
+`additional_creators` holds user principals. The room ID is derived exactly as
+in room version 12: `!` followed by the create event's reference hash. That
+binds both chains into the room ID.
+
+The creator then sends, in order:
+
+1. its `m.room.user_epoch` introduction, with `signer_links`;
+2. its server's `m.room.server_epoch` introduction, with `signer_links`;
+3. advancement events for either chain that is past genesis;
+4. its join.
+
+Appendix C has this sequence as signed PDUs.
+
+### 6. State resolution
+
+Room version N uses state resolution v2.1
+([MSC4297](https://github.com/matrix-org/matrix-spec-proposals/pull/4297)) with
+four changes:
+
+1. Epoch events are taken out of the full conflicted set and resolved by Pass 0,
+   below, before anything else.
+2. The partial state used for iterative auth checks starts as
+   $R_{\text{epoch}}$, the output of Pass 0, instead of empty. Keys Pass 0
+   resolves to nothing are left out.
+3. `m.room.server_acl` is a power event, because §5.5 rule 4 now reads it.
+4. The resolved state is the unconflicted state, plus $R_{\text{epoch}}$, plus
+   the v2.1 result for everything else.
+
+The §5.5 rules apply during iterative auth checks against the partial state,
+falling back to the event's own auth events as usual. As a result, when a
+custodian change resolves, conflicted events sent through the old custodian
+fail. This works the same way as conflicted events from a user who was banned
+concurrently. Unconflicted state is never re-checked.
+
+#### 6.1 Pass 0
+
+For each epoch key, let $V$ be its events in the full conflicted set. Every
+member of $V$ already passed §5.3 or §5.4 against its own auth events. Pass 0
+does not re-run auth against partial state. That is what keeps it independent of
+membership, power levels and ACLs, so it cannot form a cycle with Passes 1
+and 2.
+
+For an active event $a$, $\text{chain}(a)$ is the full chain from genesis,
+assembled through the same-key epoch events in its auth chain. For a burn $b$
+with anchor tip height $g$, $\text{claim}(b)$ is its anchor's chain up to height
+$\min(f - 1, g)$, followed by its `bridge`. That covers heights $0 \dots f - 1$.
+
+1. Split $V$ into actives $A$ and burns $B$. If $A$ is empty, select the burn
+   with the smallest (`fork_height`, `event_id`), or nothing if $B$ is empty
+   too.
+2. Classify $A$:
+   - **Linear:** every $\text{chain}(a)$ is a prefix of the longest one. Let $J$
+     be that chain and $\tau = |J| - 1$, the tip height $H$.
+   - **Forked:** otherwise. Let $d$ be the first height at which two maximal
+     chains differ. Let $J$ be their common prefix (heights $0 \dots d-1$) and
+     $\tau = d$.
+3. A burn $b$ is _live_ iff all of the following hold:
+   - $f \ge \tau$;
+   - $\text{claim}(b)$ agrees with $J$ at every height below $\min(f, |J|)$;
+   - in the linear case with $f = H$, one of its branches is $J$'s link at $H$.
+4. If any burn is live, select the one with the smallest (`fork_height`,
+   `event_id`).
+5. Otherwise, if linear, select the active event whose chain is $J$, with the
+   smallest `event_id`.
+6. Otherwise (forked, no live burn), **freeze**: select the active event in $A$
+   with the longest chain that is a prefix of every maximal chain in $A$ (one
+   that is not a proper prefix of another), smallest `event_id` on ties. Because
+   first introductions carry only the genesis link (§5.3), such an event always
+   exists.
+
+Why it is built this way:
+
+- **The threshold is the divergence point, not the highest height.** Height is
+  free to inflate on a forged branch: whoever holds the duplicated key commits
+  to keys of their own and keeps extending. A stale test against the highest
+  height lets the forger discard the honest burn (Appendix B, T2).
+- **A fork with no burn freezes instead of picking a branch.** Both branches are
+  validly signed, so any deterministic pick between them can be steered by the
+  holder of the duplicated key. Grinding a digest tie-break takes about two
+  attempts. Freezing gives nobody a win. It leaves the room at a tip below the
+  fork, where the burn is tip-anchored and therefore accepted.
+- **Burns are mandatory.** A server that resolves a forked key MUST send a burn
+  for it. Any server with a joined member can.
+
+### 7. Flows
+
+**Creating a user principal.** A supporting client sends its commitment once:
+
+```http
+POST /_matrix/client/unstable/tk.nutra.pid/principal
+{ "next_commit": "<base64url C_0>" }
+→ { "principal": "@…", "links": ["<base64url L_0>"] }
+```
+
+If a client never does, the server creates a custodial principal the first time
+the user needs one.
+
+**Joining.** The joining server sends up to five events, each citing the
+previous:
+
+1. the user's `m.room.user_epoch` introduction (genesis only), with
+   `signer_links` if the server is new to the room;
+2. an advancement of the user's chain, if it is past genesis;
+3. the server's own `m.room.server_epoch` introduction, with `signer_links`, if
+   the server is new to the room;
+4. an advancement of the server's chain, if it is past genesis;
+5. the join.
+
+`make_join` and `send_join` carry them as additional state events.
+
+**Server key rotation.** The operator signs the next link with the rotation key
+and destroys that key. The server then sends `m.room.server_epoch` to every room
+version N room where it has joined users. That is $O(\text{rooms})$ events per
+rotation, and rotations are rare.
+
+**Moving to another server.**
+
+1. The client signs a user link naming the new custodian, with a
+   `display_user_id` on the new server.
+2. The client hands the link to the new server:
+
+   ```http
+   POST /_matrix/client/unstable/tk.nutra.pid/principal/import
+   { "links": ["<base64url L_h>"] }
+   ```
+
+3. For each room the user is in, the new server sends:
+   - the `m.room.user_epoch` advancement, with `signer_links` if it is new to
+     the room;
+   - its own `m.room.server_epoch` introduction (and advancement), if it is new
+     to the room, with the user as sender;
+   - a rebinding join.
+
+The old server takes no part. For custodial accounts, the old server signs the
+link instead.
+
+**Relaying.** Any server with a joined user MAY relay a principal's newer links
+into a room, as an epoch event sent by that user and signed by that user's
+custodian (§5.3 rule 2). Servers SHOULD relay what they learn from chain
+freshness checks (§8).
+
+**Domain reuse.** A new owner of a domain mints a new genesis and inherits
+nothing. Peers that reach the domain and find a different principal stop routing
+to the old one there. The old principal keeps its identity and can be routed
+again if its holder signs a link with a new `server_name`.
+
+### 8. Federation
+
+**Principal lookup.**
+
+```http
+GET /_matrix/federation/unstable/tk.nutra.pid/principal[?user_id=@alice:example.org]
+→ { "principal": "~…" or "@…", "links": [ … ] }
+```
+
+Without `user_id`, it returns the responding server's own chain. With one, it
+returns that local user's chain. The links verify themselves. What the request
+proves is the binding between the name that was asked and the principal that
+answered.
+
+**Name verification.** A server MUST NOT present a principal's `server_name`, or
+a user's `display_user_id`, to its clients as verified until both of these hold:
+
+- it has resolved that `server_name` through normal server discovery, over TLS,
+  and called the lookup endpoint;
+- the endpoint answered with the same principal.
+
+A user's `display_user_id` is verified only if its server part equals the
+custodian's verified `server_name`. This check used to sit in event auth; it
+moved here because a relayed user epoch need not carry its custodian's chain,
+and because display is the only place it matters.
+
+The first successful verification is kept. If a different principal later
+verifies for the same name, the earlier binding becomes _formerly verified_
+rather than being dropped, and clients show it that way. This is the one place
+DNS still matters, and it sits entirely outside event auth and state resolution.
+
+**Server ACLs at ingress.** `m.room.server_acl` is checked against both the
+origin's principal and its verified `server_name`. An unverified `server_name`
+can match `deny` but never satisfies `allow`.
+
+**Chain freshness.** When an epoch event introduces a principal, or advances one
+by more than one link, the receiving server SHOULD fetch that principal's links:
+for a server, from its verified `server_name`; for a user, from the custodian
+named in the room's state and, if the user's current custodian is known to it
+from elsewhere, from that one too. Then:
+
+- if it receives links that extend the room's tip, it SHOULD relay them (§7);
+- if it receives links that conflict with the room's chain at or above the tip,
+  it SHOULD send a burn.
+
+**Transport.** Request authentication (`X-Matrix`) is unchanged. A receiving
+server maps the request origin to a principal through the verified name binding.
+This MSC removes notaries from event verification, not from transport.
+
+### 9. Client-server
+
+- In room version N rooms, events and state carry principals. Clients render a
+  user from the room's `m.room.user_epoch` for them: `display_user_id`, with
+  `unsigned["tk.nutra.name_verified"]` set by the server per §8.
+- When two principals in a room display the same user ID, clients MUST
+  distinguish them, for example: _"not the same account as the earlier
+  @alice:example.org"_.
+- To invite, kick or ban by user ID, clients first resolve the principal:
+
+  ```http
+  GET /_matrix/client/unstable/tk.nutra.pid/principal?user_id=…
+  ```
+
+- `m.mentions.user_ids` contains principals.
+- The next rotation private key is stored in secret storage under the name
+  `tk.nutra.pid.rotation_key`.
+
+## Potential issues
+
+- **Clients must support the room version.** Rooms of version N show principals
+  where user IDs used to be, so clients need the rendering changes in §9. Any
+  proposal that changes `sender` has this cost.
+- **Rotation fan-out.** One state event per room per rotation. Cheap for users,
+  noticeable for very large servers. Rotations should be rare by design.
+- **Custodial accounts.** They can move only with their server's cooperation. A
+  user who loses the rotation key keeps a working account but cannot move it
+  unilaterally.
+- **Per-room outcomes.** Freezes and burns apply room by room. An equivocating
+  principal stays usable in rooms where nobody has seen both branches.
+- **Display names still lean on DNS.** Verification through DNS (§8) remains. It
+  is outside the auth path, but it is required before display.
+- **Moderation shifts.**
+  - Bans follow a user across servers, which is stronger than today.
+  - A fresh principal costs what a fresh account costs today.
+  - In public rooms, a user who rebinds away from an ACL-denied server keeps
+    their membership and power level. This is deliberate: the room banned the
+    infrastructure, not the person. Moderators who disagree demote or ban the
+    principal.
+- **Larger auth chains and joins.** Every event cites two more auth events. A
+  server's first join to a room takes up to five events (§7), and the server's
+  chain appears twice in it: once as `signer_links` and once as state.
+- **Upgrades.** Upgrading an existing room to version N requires every member to
+  have a principal. The upgrade path is not specified here.
+
+## Alternatives
+
+<!-- markdownlint-disable MD013 -->
+
+| Alternative                                                                                                                                                                                   | Why it is not used                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock                                                                                                 | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                |
+| Merkle Mountain Range over links, with taint flags                                                                                                                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.  |
+| Online keys may sign routine rotations                                                                                                                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                       |
+| Client-signed membership events (as in [MSC4014](https://github.com/matrix-org/matrix-spec-proposals/pull/4014) and [MSC4080](https://github.com/matrix-org/matrix-spec-proposals/pull/4080)) | Breaks server-side deactivation, profile fan-out, auto-joins and bridge puppets. Custodian signing plus user-held rotation keys delivers portability without that cost. |
+| Hash principals everywhere, including the client-server API and server names                                                                                                                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                  |
+| Proof-of-work on links                                                                                                                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                      |
+| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest                                                                                                         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                  |
+| Burns that need only a parent at the right height                                                                                                                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                   |
+| Witnesses that receipt each link, as in KERI                                                                                                                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                     |
+| Multi-link first introductions                                                                                                                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                         |
+| Epoch events signed only by the principal or its custodian                                                                                                                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                      |
+
+<!-- markdownlint-enable MD013 -->
+
+[MSC2787](https://github.com/matrix-org/matrix-spec-proposals/pull/2787) and
+[MSC1228](https://github.com/matrix-org/matrix-spec-proposals/pull/1228) pursue
+related goals. This proposal differs in keeping server-signed events and
+human-readable IDs outside the room's internal representation.
+
+## Security considerations
+
+**Determinism.** Nothing in event auth or state resolution reads a clock, DNS,
+or anything a server learned locally. Name verification, ACLs at ingress and
+chain freshness checks affect only what a server displays, accepts from the
+network, or chooses to send. Two servers holding the same DAG reach the same
+state.
+
+**Stolen online key.** The thief can sign events until the operator rotates, as
+with any stolen signing key today. The thief cannot rotate, move custody, or
+cause a burn. Events signed before the rotation stay valid where they sit in the
+DAG (open problem 2). After the rotation, the stolen key still works in rooms
+that have never seen the server, through prefix replay (below).
+
+**Prefix replay.** Every prefix of a valid chain is itself a valid chain, so an
+introduction can carry a principal's state as it was at some earlier height.
+That needs no rotation key at all:
+
+- a former custodian can introduce a user who has since moved, under the
+  custodian it still is at that height, and post as them;
+- a thief holding a server's retired online key can introduce the server at the
+  height where that key was current, and sign with it.
+
+This only works in rooms that have no epoch event for the principal; where the
+room knows a newer tip, §5.2 rule 2 refuses the old key (Appendix B, P5). The
+defence is relaying. Any joined member can post the principal's newer links, and
+from then on the replayed state no longer authorizes anything (Appendix B, P4,
+P5). Events sent before the relay stay valid where they sit.
+
+For servers, the newer links can always be found, through the verified
+`server_name` (§8). For users, a room that only knows the replaying custodian
+has no way to find the user's current one. That case stays open (open problem
+1).
+
+**Stolen unused rotation key.** The thief can extend the chain. If the operator
+also extends it, the room sees a fork: it freezes, then burns. The identity is
+lost in every room that sees both branches. Rotation keys belong offline; a
+threshold key (for example FROST, which yields a standard Ed25519 signature)
+fits without format changes.
+
+**Consumed rotation keys.** Revealing $K_{\text{rot},h}$ does not destroy it.
+Anyone who ever held it, such as an ex-custodian or a leaked backup, can sign a
+different link at height $h$ forever. Defences:
+
+- such keys MUST be destroyed;
+- client-supplied commitments mean custodians never hold user rotation keys to
+  begin with;
+- burns below a room's tip are stale (§5.4);
+- staleness is measured from the divergence point, which cannot be inflated
+  (§6.1);
+- rotations are pushed to every room (§7).
+
+What remains is a room that is still behind: one that has not yet received the
+link after $h$. There, the holder of $K_{\text{rot},h+1}$ can extend the chain
+first and impersonate the principal until the honest chain arrives. The room
+then sees a fork, freezes and burns. The attacker can kill the identity in that
+room but cannot keep it. Closing this window needs witnesses (open problem 1).
+
+**Custodians.** A custodian can do anything its users can, as homeservers can
+today. After a user moves, the old custodian's conflicted events fail (§6);
+events already accepted stay. While a key is frozen, authority sits with the
+custodian of the frozen epoch, which may be the party that caused the fork. That
+window lasts until a burn lands; sending one is mandatory.
+
+**Display spoofing.** A principal can claim any `server_name` in its own chain.
+Clients see a name as verified only after §8 verification, and colliding display
+IDs must be told apart.
+
+**Spam.** Epoch events with no membership are limited to senders who could join
+or knock anyway (§5.3 rule 3). The cost of a junk epoch event is the cost of a
+junk join today. Relays require a joined sender.
+
+## Open problems
+
+1. **Rooms that are behind.** Two windows remain until a room receives a
+   principal's honest chain: impersonation by a holder of a consumed rotation
+   key, and prefix replay of a user by a former custodian. Relays close them
+   wherever any member knows the current chain. Closing them otherwise needs a
+   way to find a user's current chain from their principal alone, such as a
+   first-seen witness network.
+2. **Retired-key branches.** A thief or former custodian holding an old online
+   key can sign events on branches forked from before a rotation; those events
+   are valid where they sit. Telling them apart from honest pre-rotation events
+   needs a breach boundary in state resolution. That belongs with the companion
+   work on state resolution, not here.
+3. **Pre-emptive leaves.** A hostile custodian that expects a user to leave can
+   remove them from invite-only rooms first. Re-entry needs a new invite.
+4. **Admission cost for new principals.** Sponsor attestations ("this server is
+   vouched for by X") would give ACLs something better than names to match on.
+   That is a separate proposal.
+5. **Room upgrades** from room version 12.
+
+## Unstable prefix
+
+<!-- markdownlint-disable MD013 -->
+
+| Stable                                       | Unstable                                                        |
+| -------------------------------------------- | --------------------------------------------------------------- |
+| Room version `N`                             | `tk.nutra.pid.1` (based on room version 12)                     |
+| `m.room.server_epoch`                        | `tk.nutra.server_epoch`                                         |
+| `m.room.user_epoch`                          | `tk.nutra.user_epoch`                                           |
+| `creator_links` (in `m.room.create`)         | `tk.nutra.creator_links`                                        |
+| `custodian` (in `m.room.member`)             | `tk.nutra.custodian`                                            |
+| `/_matrix/{client,federation}/v1/principal…` | `/_matrix/{client,federation}/unstable/tk.nutra.pid/principal…` |
+| `unsigned.name_verified`                     | `unsigned["tk.nutra.name_verified"]`                            |
+| Secret `m.pid.rotation_key`                  | `tk.nutra.pid.rotation_key`                                     |
+
+<!-- markdownlint-enable MD013 -->
+
+Servers advertise support with `"tk.nutra.pid": true` in `unstable_features` of
+`GET /_matrix/federation/v1/version`.
+
+## Dependencies
+
+Builds on room version 12:
+[MSC4289](https://github.com/matrix-org/matrix-spec-proposals/pull/4289)
+(privileged creators),
+[MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291) (room
+IDs as create-event hashes) and
+[MSC4297](https://github.com/matrix-org/matrix-spec-proposals/pull/4297) (state
+resolution v2.1).
+
+## Appendix A: Test vectors
+
+Generated by `pid_ref.py`. Keys come from 32-byte seeds of one repeated byte, so
+any Ed25519 library can reproduce them. Domain tags include their trailing NUL
+byte. Signed PDUs built from these links are in Appendix C.
+
+### A.1 Keys
+
+<!-- markdownlint-disable MD013 -->
+
+| Role                                    | Seed byte | Ed25519 public key                                                 |
+| --------------------------------------- | --------- | ------------------------------------------------------------------ |
+| Server A online key, height 0           | `01`      | `8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c` |
+| Server A rotation key 1                 | `02`      | `8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394` |
+| Server A online key, height 1           | `03`      | `ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1` |
+| Server A rotation key 2                 | `04`      | `ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c` |
+| Server B online key, height 0           | `11`      | `d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737` |
+| Server B rotation key 1                 | `12`      | `204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21` |
+| Alice rotation key 1 (client-generated) | `21`      | `884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b` |
+| Alice rotation key 2                    | `22`      | `a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0` |
+| Alice cross-signing master key          | `2f`      | `6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b` |
+
+<!-- markdownlint-enable MD013 -->
+
+### A.2 Commitments
+
+$C = \text{SHA-256}(\texttt{"matrix-pid-rot-v1\textbackslash 0"} \parallel K)$
+
+<!-- markdownlint-disable MD013 -->
+
+| Key                                     | $C$                                                                |
+| --------------------------------------- | ------------------------------------------------------------------ |
+| Server A rotation key 1                 | `99677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b` |
+| Server A rotation key 2                 | `10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6fa` |
+| Server B rotation key 1                 | `58dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452` |
+| Alice rotation key 1 (client-generated) | `70d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f` |
+| Alice rotation key 2                    | `8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0` |
+
+<!-- markdownlint-enable MD013 -->
+
+### A.3 Links
+
+#### Server A genesis ($h = 0$)
+
+```text
+off   len  field            value
+0000    1  version          01
+0001    1  kind             01  (server)
+0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
+0022    8  height           0000000000000000  (0)
+002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
+004a   32  next_commit      99677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b
+006a   32  online_key       8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c
+008a    2  name_len         0010  (16)
+008c   16  server_name      "chat.example.org"
+body length 156; trailer length 64
+```
+
+- Digest $D$: `2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef`
+- Principal: `~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8`
+- Trailer (signature):
+  `7efc42cbf67afbeb12bd0c48b518fd9682eb42b088ca0da0537f44ce6c8d7b241528c6207970b914af723a0cf0311fd4c9c4324ea2073e0797d54faa230f5e0c`
+- Full link, base64url:
+  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA`
+
+#### Server A rotation ($h = 1$, new online key)
+
+```text
+off   len  field            value
+0000    1  version          01
+0001    1  kind             01  (server)
+0002   32  root             2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+0022    8  height           0000000000000001  (1)
+002a   32  prev             2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+004a   32  next_commit      10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6fa
+006a   32  online_key       ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1
+008a    2  name_len         0010  (16)
+008c   16  server_name      "chat.example.org"
+body length 156; trailer length 96
+```
+
+- Digest $D$: `1e3dd962ed798fd42a00a413cbbb01a0297aa6e70936b4af2d0b407300ba63a8`
+- Trailer, revealed key:
+  `8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394`
+- Trailer, signature:
+  `01a38f9e6f8a14f7514defaa9fbab0272e896331d884990c12452dec558893f5d5957e0360792939ee04670b33c6a8a4f417422b75302e7ff32ce26fa321b307`
+- Full link, base64url:
+  `AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH`
+
+#### Server B genesis ($h = 0$)
+
+```text
+off   len  field            value
+0000    1  version          01
+0001    1  kind             01  (server)
+0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
+0022    8  height           0000000000000000  (0)
+002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
+004a   32  next_commit      58dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452
+006a   32  online_key       d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737
+008a    2  name_len         0012  (18)
+008c   18  server_name      "second.example.net"
+body length 158; trailer length 64
+```
+
+- Digest $D$: `fe27b973e651ddc96762e8f53e75ad6ee8a40056ec8fab28f18190cb60177c7a`
+- Principal: `~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo`
+- Trailer (signature):
+  `68ada45e366bb9f20441a336d6227b410dea3ca8aa5836c91e5f97ad297718cb629381805a5b47bc704c321d2b00df1388e6d9c11c077a98e00c7641277e8203`
+- Full link, base64url:
+  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID`
+
+#### Alice genesis ($h = 0$, client-supplied commitment, custodian A)
+
+```text
+off   len  field            value
+0000    1  version          01
+0001    1  kind             02  (user)
+0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
+0022    8  height           0000000000000000  (0)
+002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
+004a   32  next_commit      70d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f
+006a   32  custodian        2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+008a    1  msk_flag         01
+008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
+00ab    2  uid_len          0017  (23)
+00ad   23  display_user_id  "@alice:chat.example.org"
+body length 196; trailer length 0
+```
+
+- Digest $D$: `77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e`
+- Principal: `@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4`
+- Trailer: none
+- Full link, base64url:
+  `AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw`
+
+#### Alice moves to server B ($h = 1$)
+
+```text
+off   len  field            value
+0000    1  version          01
+0001    1  kind             02  (user)
+0002   32  root             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+0022    8  height           0000000000000001  (1)
+002a   32  prev             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+004a   32  next_commit      8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0
+006a   32  custodian        fe27b973e651ddc96762e8f53e75ad6ee8a40056ec8fab28f18190cb60177c7a
+008a    1  msk_flag         01
+008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
+00ab    2  uid_len          0019  (25)
+00ad   25  display_user_id  "@alice:second.example.net"
+body length 198; trailer length 96
+```
+
+- Digest $D$: `e0d9a8404b12398c6e0c7e90fb4b2997f8a62a4c058db072c8b992bcf9a24105`
+- Trailer, revealed key:
+  `884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b`
+- Trailer, signature:
+  `ed2c20ce415979d59f0e28b86680853119616d33d932b78dbaa3cac74258f0001551e6e655177547f00a9dd675faa68efffd33378ff51df674af560f6791220d`
+- Full link, base64url:
+  `AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN`
+
+### A.4 Burn branch
+
+The second height-1 link in the §4.2 example, signed with Alice's rotation key 1
+a second time. It commits to the key with seed byte `23`.
+
+#### Alice, conflicting $h = 1$
+
+```text
+off   len  field            value
+0000    1  version          01
+0001    1  kind             02  (user)
+0002   32  root             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+0022    8  height           0000000000000001  (1)
+002a   32  prev             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+004a   32  next_commit      9b804e937f0995f2b495e56be300735d64760d6c023965d4bd4a55294ed5d55d
+006a   32  custodian        2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+008a    1  msk_flag         01
+008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
+00ab    2  uid_len          0017  (23)
+00ad   23  display_user_id  "@alice:chat.example.org"
+body length 196; trailer length 96
+```
+
+- Digest $D$: `560a3ff46d598fc4396384a4dcad30d28ed84004a03675e8498e8a0881e9a69c`
+- Trailer, revealed key:
+  `884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b`
+- Trailer, signature:
+  `10759f1cc81c5477ea35a1086c6493d8944b187c849011307f8b31f3c8cca5a50b330ab5b9816e30058d95da4476aa89c1268bdcf762d90648831335f9756c07`
+- Full link, base64url:
+  `AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw`
+
+The second user in the examples, `@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0`,
+is a genesis on server B: `@bob:second.example.net`, no master key, rotation key
+seed byte `31`.
+
+## Appendix B: Scenarios checked by the reference models
+
+`python3 pid_ref.py` and `python3 pid_pdu.py` run these checks and exit non-zero
+if any fails. Rows marked _draft_ reproduce attacks against the rules this
+proposal replaces. Rows marked _residual_ show an attack that succeeds by
+design, followed by the check that ends it.
+
+### B.1 Links, burns and Pass 0 (`pid_ref.py`)
+
+<!-- markdownlint-disable MD013 -->
+
+| #   | Scenario                                                                       | Outcome                                                                       |
+| --- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| 1   | server genesis verifies                                                        | accepted                                                                      |
+| 2   | server rotation verifies                                                       | accepted                                                                      |
+| 3   | user genesis (unsigned, client commitment) verifies                            | accepted                                                                      |
+| 4   | user migration link verifies                                                   | accepted                                                                      |
+| 5   | online key cannot sign a rotation                                              | rejected: revealed rotation key does not match commitment                     |
+| 6   | tampered body fails rotation signature                                         | rejected: bad rotation signature                                              |
+| 7   | T1 ex-custodian burn below an up-to-date tip is stale                          | rejected: stale: fork below the room's established tip                        |
+| 8   | T1 residual: same burn in a room still at the handover tip                     | accepted                                                                      |
+| 9   | T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge               | resolved `$e2`                                                                |
+| 10  | T2 honest burn anchored on the common tip passes auth                          | accepted                                                                      |
+| 11  | T2 _draft_ rule: attacker wins (burn ignored as 'stale', grind wins tie-break) | draft resolved `$x`; grind took 15 tries                                      |
+| 12  | T2 this MSC: burn is live, principal burned                                    | resolved `$hb`                                                                |
+| 13  | T2 this MSC, before any burn: freeze at common epoch                           | resolved `$c0`                                                                |
+| 14  | T2 _draft_, before any burn: attacker branch selected                          | draft resolved `$x`                                                           |
+| 15  | T2 burn anchored on the frozen common epoch passes auth                        | accepted                                                                      |
+| 16  | T3 _draft_ auth accepts an off-chain burn (kill with a consumed key)           | accepted                                                                      |
+| 17  | T3 this MSC rejects it (branch_a must be the room tip)                         | rejected: parent is not the tip's parent                                      |
+| 18  | T4 two children of the tip (unused key used twice) burn                        | accepted                                                                      |
+| 19  | T4 Pass 0 selects the burn                                                     | as expected                                                                   |
+| 20  | T4 sibling of the tip burns (consumed tip key; room cannot tell)               | accepted                                                                      |
+| 21  | T5 linear: highest tip wins, identical tips broken by event_id                 | as expected                                                                   |
+| 22  | T5 re-posting the same height fails auth                                       | rejected: height must increment                                               |
+| 23  | T6 first introduction carrying more than genesis fails auth                    | rejected: first introduction must carry exactly this principal's genesis link |
+| 24  | T6 concurrent introductions that fork freeze at a genesis event                | resolved `$ga`                                                                |
+| 25  | T6 burn anchored on the frozen genesis passes auth                             | accepted                                                                      |
+| 26  | T6 Pass 0 then selects the burn                                                | as expected                                                                   |
+
+<!-- markdownlint-enable MD013 -->
+
+### B.2 PDUs and event authorization (`pid_pdu.py`)
+
+The PDU harness assumes room version 12's own auth rules (power levels, ordinary
+join rules) and checks only what this proposal adds. It holds one linear room at
+a time; an event's `auth_events` must be the current state for their keys, which
+stands in for the state-before check.
+
+<!-- markdownlint-disable MD013 -->
+
+| #   | Scenario                                                                       | Outcome                                                              |
+| --- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o                    |
+| 2   | P1 create signed with the server's retired key is rejected                     | rejected: create not signed by creating server's current key         |
+| 3   | P1 a second genesis introduction for server A is rejected (already introduced) | rejected: genesis cannot have a parent                               |
+| 4   | P2 alice's migration link, signed by new custodian B                           | accepted                                                             |
+| 5   | P2 old custodian A can no longer send as alice                                 | rejected: custodian has no active server epoch                       |
+| 6   | P2 B cannot send for alice before B is introduced                              | rejected: custodian has no active server epoch                       |
+| 7   | P2 server B introduced (sender alice, now custodied by B)                      | accepted                                                             |
+| 8   | P2 once B is present, A's signature is refused for alice                       | rejected: not signed by the sender's custodian                       |
+| 9   | P2 B cannot send for alice before she rebinds                                  | rejected: membership is bound to a different custodian               |
+| 10  | P2 rebinding join via B (invite-only room, ACL open)                           | accepted                                                             |
+| 11  | P2 alice sends via B                                                           | accepted                                                             |
+| 12  | P3 rebinding when the ACL denies the old server, join rule invite              | rejected: rebinding refused: previous custodian denied by server ACL |
+| 13  | P3 rebinding when the ACL denies the old server, join rule public              | accepted                                                             |
+| 14  | P4 ex-custodian A introduces alice's h=0 prefix (no key needed)                | accepted                                                             |
+| 15  | P4 _residual_: A posts as alice in a room that never saw her move              | accepted                                                             |
+| 16  | P4 a non-member cannot relay (relay requires join)                             | rejected: sender may not send this epoch event                       |
+| 17  | P4 bob's server relays alice's newer link (signed by B as bob's custodian)     | accepted                                                             |
+| 18  | P4 after the relay, A can no longer send as alice                              | rejected: not signed by the sender's custodian                       |
+| 19  | P4 citing the pre-relay state is rejected as stale                             | rejected: auth event is not current state (state-before check)       |
+| 20  | P5 retired key 0 of server A is useless where the room knows A's current tip   | rejected: not signed by a permitted signer                           |
+| 21  | P5 thief with A's retired key 0 introduces a user under A's h=0 prefix         | accepted                                                             |
+| 22  | P5 _residual_: thief signs as server A with the retired key                    | accepted                                                             |
+| 23  | P5 bob's server relays A's newer link                                          | accepted                                                             |
+| 24  | P5 after the relay, the retired key no longer verifies                         | rejected: not signed by the sender's custodian                       |
+| 25  | P6 redacted server ACL keeps allow, deny                                       | as expected                                                          |
+| 26  | P6 redacted rebinding member keeps membership, custodian                       | as expected                                                          |
+| 27  | P6 redacted user epoch keeps all content                                       | as expected                                                          |
+
+<!-- markdownlint-enable MD013 -->
+
+## Appendix C: PDU test vectors
+
+Generated by `pid_pdu.py` from the Appendix A keys and links. Canonical JSON,
+content hashes, redaction and reference hashes follow room version 12, with the
+redaction additions of §4.3. `origin_server_ts` values are fixed so the vectors
+are reproducible. The full PDUs are in `pid_pdu_vectors.json`.
+
+Room ID: `!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o`
+
+<!-- markdownlint-disable MD013 -->
+
+| #   | Step                                                | Type                  | Event ID                                       |
+| --- | --------------------------------------------------- | --------------------- | ---------------------------------------------- |
+| 1   | create                                              | `m.room.create`       | `$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o` |
+| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg` |
+| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI` |
+| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU` |
+| 5   | alice joins                                         | `m.room.member`       | `$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA` |
+| 6   | join rules                                          | `m.room.join_rules`   | `$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM` |
+| 7   | server ACL                                          | `m.room.server_acl`   | `$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84` |
+| 8   | message via A                                       | `m.room.message`      | `$j1o5O0aGH_DXtsreeF3p61APDQH3g7Aw0sJdcyyxX1U` |
+| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo` |
+| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4` |
+| 11  | alice rebinds to B                                  | `m.room.member`       | `$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI` |
+| 12  | message via B                                       | `m.room.message`      | `$FyjcRvHXu1FUYqYIoqv3CmNalekQtkllLrslSRVBY-0` |
+
+<!-- markdownlint-enable MD013 -->
+
+### C.1 `m.room.create`
+
+```json
+{
+  "type": "m.room.create",
+  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "content": {
+    "room_version": "tk.nutra.pid.1",
+    "creator_links": {
+      "server": [
+        "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
+        "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+      ],
+      "user": [
+        "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw"
+      ]
+    }
+  },
+  "origin_server_ts": 1792860000001,
+  "depth": 1,
+  "prev_events": [],
+  "auth_events": [],
+  "state_key": "",
+  "hashes": {
+    "sha256": "-ns2jpyKRxvgilc8gCoTsSUDKyKpMkYB2JN_tGCZgNg"
+  },
+  "signatures": {
+    "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+      "ed25519:1": "sb6fzsyWkxaitoIC__SAE_b8c_l0hj4dMM-psTZF9FDTFgx2MmxMnMLW9XYuUWMmoCU7ZnHKemAYdVZz8qCgDw"
+    }
+  }
+}
+```
+
+### C.2 Alice's rebinding join through server B
+
+```json
+{
+  "type": "m.room.member",
+  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "content": {
+    "membership": "join",
+    "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo"
+  },
+  "origin_server_ts": 1792860000016,
+  "depth": 11,
+  "prev_events": ["$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4"],
+  "auth_events": [
+    "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+    "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+    "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+    "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo",
+    "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4",
+    "$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84",
+    "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+  ],
+  "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+  "hashes": {
+    "sha256": "DyzClpPpX5YjGGCq46VoFws4qn2YUqEXV28PBDeC0Kk"
+  },
+  "signatures": {
+    "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
+      "ed25519:0": "6R23qxN9AtSPQ39xd1z3Drnt4JO1rROHPgQGuZalHjjMh2KVuVoMUZIcCEuhIMq1QtezDAwf3r9BU-SKbXDYBw"
+    }
+  }
+}
+```
