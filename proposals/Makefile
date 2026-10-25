@@ -18,15 +18,19 @@ FILES_Q := $(foreach file,$(FILES),"$(file)")
 format:
 	$(require_f)
 	prettier --prose-wrap always --print-width 80 --write -- $(FILES_Q)
-	isort $(git ls-files '*.py')
-	black $(git ls-files '*.py')
-	ruff format $(git ls-files '*.py')
 
 .PHONY: lint
 lint:
 	$(require_f)
 	markdownlint -- $(FILES_Q)
-	ruff check --fix $(git ls-files '*.py')
+
+.PHONY: python
+python:
+	isort --profile black $$(git ls-files '*.py')
+	black $$(git ls-files '*.py')
+	ruff format $$(git ls-files '*.py')
+	ruff check --fix $$(git ls-files '*.py')
+	mypy $$(git ls-files '*.py')
 
 
 GIT_COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")

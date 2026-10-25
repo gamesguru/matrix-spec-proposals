@@ -257,12 +257,16 @@ class Room:
             prev = A[(SERVER_EPOCH, server)]
             links = [p.parse_link(unb64(r)) for r in c["links"]]
             p.verify_slice(links, self.tip(prev))
-            return req(links[-1].online_key, "online_key")  # (a) the server advancing itself
+            return req(
+                links[-1].online_key, "online_key"
+            )  # (a) the server advancing itself
         se = A.get((SERVER_EPOCH, server))
         if se is not None:
             if se["content"]["status"] != "active":
                 raise Invalid("signer is burned")
-            return req(self.tip(se).online_key, "online_key")  # (b) the room's view of the signer
+            return req(
+                self.tip(se).online_key, "online_key"
+            )  # (b) the room's view of the signer
         if "signer_links" in c:
             return req(
                 self.chain_from_genesis(c["signer_links"], server)[-1].online_key,
@@ -297,7 +301,9 @@ class Room:
         server = srv_id(srv[0])
         sigs = ev.get("signatures", {}).get(server, {})
         if not any(
-            p.verify_sig(req(srv[-1].online_key, "online_key"), signing_input(ev), unb64(s))
+            p.verify_sig(
+                req(srv[-1].online_key, "online_key"), signing_input(ev), unb64(s)
+            )
             for s in sigs.values()
         ):
             raise Invalid("create not signed by creating server's current key")
@@ -326,12 +332,12 @@ class Room:
         if kind == p.KIND_SERVER:
             expect.update(
                 online_key=p.b64u(req(tip.online_key, "online_key")),
-                server_name=tip.server_name
+                server_name=tip.server_name,
             )
         else:
             expect.update(
                 custodian="~" + p.b64u(req(tip.custodian, "custodian")),
-                display_user_id=tip.mxid
+                display_user_id=tip.mxid,
             )
             if tip.msk is not None:
                 expect["master_key"] = p.b64u(tip.msk)
