@@ -14,6 +14,7 @@ Signature verification uses OpenSSL via `cryptography`. The MSC mandates ZIP-215
 verification; the two agree on every canonical signature, and all vectors here
 are canonical.
 """
+
 import base64
 import hashlib
 import json
@@ -51,6 +52,7 @@ class Invalid(Exception):
 
 # --------------------------------------------------------------------------- helpers
 
+
 def sha256(b: bytes) -> bytes:
     return hashlib.sha256(b).digest()
 
@@ -80,6 +82,7 @@ def verify_sig(pk: bytes, msg: bytes, sig: bytes) -> bool:
 
 
 # --------------------------------------------------------------------------- links
+
 
 @dataclass(frozen=True)
 class Link:
@@ -122,13 +125,24 @@ def _common(kind, root, height, prev, nc) -> bytes:
 
 def server_body(root, height, prev, nc, online_key, server_name) -> bytes:
     n = server_name.encode("ascii")
-    return _common(KIND_SERVER, root, height, prev, nc) + online_key + struct.pack(">H", len(n)) + n
+    return (
+        _common(KIND_SERVER, root, height, prev, nc)
+        + online_key
+        + struct.pack(">H", len(n))
+        + n
+    )
 
 
 def user_body(root, height, prev, nc, custodian, msk, mxid) -> bytes:
     m = mxid.encode("ascii")
     flag = b"\x01" + msk if msk is not None else b"\x00"
-    return _common(KIND_USER, root, height, prev, nc) + custodian + flag + struct.pack(">H", len(m)) + m
+    return (
+        _common(KIND_USER, root, height, prev, nc)
+        + custodian
+        + flag
+        + struct.pack(">H", len(m))
+        + m
+    )
 
 
 def parse_body(raw: bytes):
@@ -143,10 +157,10 @@ def parse_body(raw: bytes):
     if kind == KIND_SERVER:
         if len(raw) < off + 34:
             raise Invalid("short server payload")
-        f["online_key"] = raw[off:off + 32]
+        f["online_key"] = raw[off : off + 32]
         (n,) = struct.unpack_from(">H", raw, off + 32)
         off += 34
-        name = raw[off:off + n]
+        name = raw[off : off + n]
         if len(name) != n or not 1 <= n <= 255:
             raise Invalid("bad server_name length")
         try:
@@ -160,11 +174,11 @@ def parse_body(raw: bytes):
     elif kind == KIND_USER:
         if len(raw) < off + 33:
             raise Invalid("short user payload")
-        f["custodian"] = raw[off:off + 32]
+        f["custodian"] = raw[off : off + 32]
         flag = raw[off + 32]
         off += 33
         if flag == 1:
-            f["msk"] = raw[off:off + 32]
+            f["msk"] = raw[off : off + 32]
             if len(f["msk"]) != 32:
                 raise Invalid("short msk")
             off += 32
@@ -172,7 +186,7 @@ def parse_body(raw: bytes):
             raise Invalid("bad msk flag")
         (m,) = struct.unpack_from(">H", raw, off)
         off += 2
-        mx = raw[off:off + m]
+        mx = raw[off : off + m]
         if len(mx) != m or not 4 <= m <= 255:
             raise Invalid("bad mxid length")
         try:
@@ -242,19 +256,24 @@ def verify_link(link: Link, parent: Optional[Link]) -> None:
 
 def verify_slice(links: List[Link], parent: Optional[Link]) -> None:
     p = parent
-    for l in links:
-        verify_link(l, p)
-        p = l
+    for lnk in links:
+        verify_link(lnk, p)
+        p = lnk
 
 
 # --------------------------------------------------------------------------- link builders
 
+
 def make_server_genesis(online_sk, next_rot_pub, server_name) -> Link:
-    body = server_body(ZERO32, 0, ZERO32, commitment(next_rot_pub), pub(online_sk), server_name)
+    body = server_body(
+        ZERO32, 0, ZERO32, commitment(next_rot_pub), pub(online_sk), server_name
+    )
     return parse_link(body + online_sk.sign(TAG_LINK + body))
 
 
-def make_user_genesis(custodian: bytes, next_commit: bytes, mxid: str, msk: Optional[bytes]) -> Link:
+def make_user_genesis(
+    custodian: bytes, next_commit: bytes, mxid: str, msk: Optional[bytes]
+) -> Link:
     # The client supplies only next_commit; the custodian never sees the rotation key.
     return parse_link(user_body(ZERO32, 0, ZERO32, next_commit, custodian, msk, mxid))
 
@@ -262,22 +281,33 @@ def make_user_genesis(custodian: bytes, next_commit: bytes, mxid: str, msk: Opti
 def make_rotation(parent: Link, rot_sk, next_commit: bytes, **payload) -> Link:
     root, h, prev = parent.principal, parent.height + 1, parent.digest
     if parent.kind == KIND_SERVER:
-        body = server_body(root, h, prev, next_commit, payload["online_key"], payload["server_name"])
+        body = server_body(
+            root, h, prev, next_commit, payload["online_key"], payload["server_name"]
+        )
     else:
-        body = user_body(root, h, prev, next_commit, payload["custodian"], payload.get("msk"), payload["mxid"])
+        body = user_body(
+            root,
+            h,
+            prev,
+            next_commit,
+            payload["custodian"],
+            payload.get("msk"),
+            payload["mxid"],
+        )
     rp = pub(rot_sk)
     return parse_link(body + rp + rot_sk.sign(TAG_LINK + body + rp))
 
 
 # --------------------------------------------------------------------------- epoch events
 
+
 @dataclass
 class EpochEvent:
     event_id: str
-    key: bytes                      # principal digest (state_key, decoded)
-    status: str                     # "active" | "burned"
-    prev: Optional["EpochEvent"]    # same-key epoch event cited in auth_events
-    slice: List[Link] = field(default_factory=list)       # active only
+    key: bytes  # principal digest (state_key, decoded)
+    status: str  # "active" | "burned"
+    prev: Optional["EpochEvent"]  # same-key epoch event cited in auth_events
+    slice: List[Link] = field(default_factory=list)  # active only
     # burn only
     fork_height: int = 0
     parent_body: bytes = b""
@@ -302,11 +332,11 @@ class EpochEvent:
 
     def claimed_digests(self) -> List[bytes]:
         """Burn only: digests of the chain the proof stands on, heights 0..f-1."""
-        base = [l.digest for l in self.prev.chain]
+        base = [lnk.digest for lnk in self.prev.chain]
         f, g = self.fork_height, self.prev.height
         if f == g:
             return base[:f]
-        return base + [l.digest for l in self.bridge]
+        return base + [lnk.digest for lnk in self.bridge]
 
 
 def auth_active(e: EpochEvent) -> None:
@@ -315,12 +345,16 @@ def auth_active(e: EpochEvent) -> None:
     if e.prev is None:
         # Genesis-only first introduction: guarantees every fork has a common epoch event.
         if len(e.slice) != 1 or e.slice[0].height != 0 or e.slice[0].digest != e.key:
-            raise Invalid("first introduction must carry exactly this principal's genesis link")
+            raise Invalid(
+                "first introduction must carry exactly this principal's genesis link"
+            )
         verify_slice(e.slice, None)
     else:
         if e.prev.status != "active":
             raise Invalid("principal is burned")
-        verify_slice(e.slice, e.prev.tip)  # strictly extends the cited tip, so height increases
+        verify_slice(
+            e.slice, e.prev.tip
+        )  # strictly extends the cited tip, so height increases
 
 
 def auth_burn(e: EpochEvent) -> None:
@@ -361,13 +395,16 @@ def auth_epoch(e: EpochEvent) -> None:
 
 # --------------------------------------------------------------------------- Pass 0
 
+
 def _is_prefix(a: List[bytes], b: List[bytes]) -> bool:
     return len(a) <= len(b) and b[: len(a)] == a
 
 
 def _divergence(chains: List[List[bytes]]):
     """First height at which two maximal chains differ, and the common prefix below it."""
-    maximal = [c for c in chains if not any(c != o and _is_prefix(c, o) for o in chains)]
+    maximal = [
+        c for c in chains if not any(c != o and _is_prefix(c, o) for o in chains)
+    ]
     d = 0
     while all(len(c) > d for c in maximal) and len({c[d] for c in maximal}) == 1:
         d += 1
@@ -378,25 +415,30 @@ def resolve_pass0(V: List[EpochEvent]) -> Optional[EpochEvent]:
     """MSC section 6.2. V: all valid epoch events for one key in the full conflicted set."""
     actives = [e for e in V if e.status == "active"]
     burns = [e for e in V if e.status == "burned"]
-    chains = [[l.digest for l in e.chain] for e in actives]
+    chains = [[lnk.digest for lnk in e.chain] for e in actives]
     if not actives:
         return min(burns, key=lambda b: (b.fork_height, b.event_id)) if burns else None
     longest = max(chains, key=len)
     linear = all(_is_prefix(c, longest) for c in chains)
     if linear:
-        J, threshold = longest, len(longest) - 1          # tip height H
+        J, threshold = longest, len(longest) - 1  # tip height H
     else:
-        J, threshold = _divergence(chains)                # common prefix 0..d-1; divergence at d
+        J, threshold = _divergence(chains)  # common prefix 0..d-1; divergence at d
 
     def non_stale(b: EpochEvent) -> bool:
         f = b.fork_height
         if f < threshold:
             return False
         claim = b.claimed_digests()
-        overlap = min(f, len(J))                          # heights 0..min(f-1, |J|-1)
+        overlap = min(f, len(J))  # heights 0..min(f-1, |J|-1)
         if claim[:overlap] != J[:overlap]:
             return False
-        if linear and f == threshold and b.branch_a.digest != J[f] and b.branch_b.digest != J[f]:
+        if (
+            linear
+            and f == threshold
+            and b.branch_a.digest != J[f]
+            and b.branch_b.digest != J[f]
+        ):
             return False
         return True
 
@@ -408,7 +450,9 @@ def resolve_pass0(V: List[EpochEvent]) -> Optional[EpochEvent]:
         return min((e for e in actives if len(e.chain) == H), key=lambda e: e.event_id)
     # Forked with no live burn: freeze at the greatest common epoch event.
     # Candidates include active events in V and in their auth chains (ancestors).
-    maximal = [c for c in chains if not any(c != o and _is_prefix(c, o) for o in chains)]
+    maximal = [
+        c for c in chains if not any(c != o and _is_prefix(c, o) for o in chains)
+    ]
     candidates = {}
     for e in actives:
         curr = e
@@ -416,7 +460,11 @@ def resolve_pass0(V: List[EpochEvent]) -> Optional[EpochEvent]:
             if curr.status == "active":
                 candidates[curr.event_id] = curr
             curr = curr.prev
-    common = [e for e in candidates.values() if all(_is_prefix([l.digest for l in e.chain], c) for c in maximal)]
+    common = [
+        e
+        for e in candidates.values()
+        if all(_is_prefix([lnk.digest for lnk in e.chain], c) for c in maximal)
+    ]
     if not common:
         return None
     top = max(len(e.chain) for e in common)
@@ -424,6 +472,7 @@ def resolve_pass0(V: List[EpochEvent]) -> Optional[EpochEvent]:
 
 
 # --------------------------------------------------------------------------- previous draft's rules (for the regression checks)
+
 
 def auth_burn_draft(e: EpochEvent) -> None:
     """Gemini draft (doc 10) section 4.3.3: fork_height >= prev.height, parent only needs root == key."""
@@ -448,7 +497,7 @@ def resolve_pass0_draft(V: List[EpochEvent]) -> Optional[EpochEvent]:
     live = [b for b in burns if b.fork_height >= h_max]
     if live:
         return min(live, key=lambda b: (b.fork_height, b.event_id))
-    chains = [[l.digest for l in e.chain] for e in actives]
+    chains = [[lnk.digest for lnk in e.chain] for e in actives]
     longest = max(chains, key=len)
     if all(_is_prefix(c, longest) for c in chains):
         return min((e for e in actives if e.height == h_max), key=lambda e: e.event_id)
@@ -460,43 +509,60 @@ def resolve_pass0_draft(V: List[EpochEvent]) -> Optional[EpochEvent]:
 
 # --------------------------------------------------------------------------- fixtures
 
+
 def seed(n: int) -> bytes:
     return bytes([n]) * 32
 
 
-SRV_A_ONLINE0, SRV_A_ROT1, SRV_A_ONLINE1, SRV_A_ROT2 = (sk_from_seed(seed(n)) for n in (0x01, 0x02, 0x03, 0x04))
+SRV_A_ONLINE0, SRV_A_ROT1, SRV_A_ONLINE1, SRV_A_ROT2 = (
+    sk_from_seed(seed(n)) for n in (0x01, 0x02, 0x03, 0x04)
+)
 SRV_B_ONLINE0, SRV_B_ROT1 = (sk_from_seed(seed(n)) for n in (0x11, 0x12))
 USR_ROT1, USR_ROT2, USR_MSK = (sk_from_seed(seed(n)) for n in (0x21, 0x22, 0x2F))
 
 
 def build_fixtures():
     A0 = make_server_genesis(SRV_A_ONLINE0, pub(SRV_A_ROT1), "chat.example.org")
-    A1 = make_rotation(A0, SRV_A_ROT1, commitment(pub(SRV_A_ROT2)),
-                       online_key=pub(SRV_A_ONLINE1), server_name="chat.example.org")
+    A1 = make_rotation(
+        A0,
+        SRV_A_ROT1,
+        commitment(pub(SRV_A_ROT2)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="chat.example.org",
+    )
     B0 = make_server_genesis(SRV_B_ONLINE0, pub(SRV_B_ROT1), "second.example.net")
-    U0 = make_user_genesis(A0.digest, commitment(pub(USR_ROT1)), "@alice:chat.example.org", pub(USR_MSK))
-    U1 = make_rotation(U0, USR_ROT1, commitment(pub(USR_ROT2)),
-                       custodian=B0.digest, msk=pub(USR_MSK), mxid="@alice:second.example.net")
+    U0 = make_user_genesis(
+        A0.digest, commitment(pub(USR_ROT1)), "@alice:chat.example.org", pub(USR_MSK)
+    )
+    U1 = make_rotation(
+        U0,
+        USR_ROT1,
+        commitment(pub(USR_ROT2)),
+        custodian=B0.digest,
+        msk=pub(USR_MSK),
+        mxid="@alice:second.example.net",
+    )
     return A0, A1, B0, U0, U1
 
 
-def link_json(l: Link) -> dict:
+def link_json(lnk: Link) -> dict:
     d = {
-        "height": l.height,
-        "body_len": len(l.body),
-        "trailer_len": len(l.trailer),
-        "body_hex": l.body.hex(),
-        "trailer_hex": l.trailer.hex(),
-        "link_b64u": b64u(l.raw),
-        "digest_hex": l.digest.hex(),
-        "next_commit_hex": l.next_commit.hex(),
+        "height": lnk.height,
+        "body_len": len(lnk.body),
+        "trailer_len": len(lnk.trailer),
+        "body_hex": lnk.body.hex(),
+        "trailer_hex": lnk.trailer.hex(),
+        "link_b64u": b64u(lnk.raw),
+        "digest_hex": lnk.digest.hex(),
+        "next_commit_hex": lnk.next_commit.hex(),
     }
-    if l.height == 0:
-        d["principal"] = b64u(l.digest)
+    if lnk.height == 0:
+        d["principal"] = b64u(lnk.digest)
     return d
 
 
 # --------------------------------------------------------------------------- scenarios
+
 
 class Checks:
     def __init__(self):
@@ -529,20 +595,36 @@ def introduce(prefix: str, key: bytes, links: List[Link]):
     return a, [g, a]
 
 
-def user_chain(custodian: bytes, n: int, base_seed: int, mxid="@carol:chat.example.org"):
+def user_chain(
+    custodian: bytes, n: int, base_seed: int, mxid="@carol:chat.example.org"
+):
     """Honest user chain of length n+1 with rotation keys seed(base_seed+i)."""
     keys = [sk_from_seed(seed(base_seed + i)) for i in range(n + 1)]
     links = [make_user_genesis(custodian, commitment(pub(keys[0])), mxid, None)]
     for i in range(1, n + 1):
-        links.append(make_rotation(links[-1], keys[i - 1], commitment(pub(keys[i])),
-                                   custodian=custodian, mxid=mxid))
+        links.append(
+            make_rotation(
+                links[-1],
+                keys[i - 1],
+                commitment(pub(keys[i])),
+                custodian=custodian,
+                mxid=mxid,
+            )
+        )
     return links, keys
 
 
-def attacker_link(parent: Link, rot_sk, custodian: bytes, mxid: str, nonce: int) -> Link:
+def attacker_link(
+    parent: Link, rot_sk, custodian: bytes, mxid: str, nonce: int
+) -> Link:
     """A forged successor; the attacker commits to a key of its own choosing (varied by nonce)."""
     nxt = sk_from_seed(sha256(b"attacker" + nonce.to_bytes(8, "big")))
-    return make_rotation(parent, rot_sk, commitment(pub(nxt)), custodian=custodian, mxid=mxid), nxt
+    return (
+        make_rotation(
+            parent, rot_sk, commitment(pub(nxt)), custodian=custodian, mxid=mxid
+        ),
+        nxt,
+    )
 
 
 def run_checks(A0, A1, B0, U0, U1) -> Checks:
@@ -551,10 +633,17 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     # --- link layer --------------------------------------------------------
     C.accepts("server genesis verifies", verify_link, A0, None)
     C.accepts("server rotation verifies", verify_link, A1, A0)
-    C.accepts("user genesis (unsigned, client commitment) verifies", verify_link, U0, None)
+    C.accepts(
+        "user genesis (unsigned, client commitment) verifies", verify_link, U0, None
+    )
     C.accepts("user migration link verifies", verify_link, U1, U0)
-    stolen_online = make_rotation(A0, SRV_A_ONLINE0, commitment(pub(SRV_A_ROT2)),
-                                  online_key=pub(SRV_A_ONLINE1), server_name="evil.example")
+    stolen_online = make_rotation(
+        A0,
+        SRV_A_ONLINE0,
+        commitment(pub(SRV_A_ROT2)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="evil.example",
+    )
     C.rejects("online key cannot sign a rotation", verify_link, stolen_online, A0)
     tampered = parse_link(A1.body[:-1] + b"x" + A1.trailer)
     C.rejects("tampered body fails rotation signature", verify_link, tampered, A0)
@@ -576,23 +665,48 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     e2 = EpochEvent("$e2", key, "active", e1, [h2])
     for ev in (e0, e1, e2):
         auth_epoch(ev)
-    burn_vs_h2 = EpochEvent("$b_stale", key, "burned", e2, fork_height=1, parent_body=g0.body,
-                            branch_a=h1, branch_b=forged1)
-    C.rejects("T1 ex-custodian burn below an up-to-date tip is stale", auth_burn, burn_vs_h2)
-    burn_vs_h1 = EpochEvent("$b_lag", key, "burned", e1, fork_height=1, parent_body=g0.body,
-                            branch_a=h1, branch_b=forged1)
-    C.accepts("T1 residual: same burn in a room still at the handover tip", auth_burn, burn_vs_h1)
+    burn_vs_h2 = EpochEvent(
+        "$b_stale",
+        key,
+        "burned",
+        e2,
+        fork_height=1,
+        parent_body=g0.body,
+        branch_a=h1,
+        branch_b=forged1,
+    )
+    C.rejects(
+        "T1 ex-custodian burn below an up-to-date tip is stale", auth_burn, burn_vs_h2
+    )
+    burn_vs_h1 = EpochEvent(
+        "$b_lag",
+        key,
+        "burned",
+        e1,
+        fork_height=1,
+        parent_body=g0.body,
+        branch_a=h1,
+        branch_b=forged1,
+    )
+    C.accepts(
+        "T1 residual: same burn in a room still at the handover tip",
+        auth_burn,
+        burn_vs_h1,
+    )
     r = resolve_pass0([e0, e1, e2, burn_vs_h1])
-    C.expect("T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge", r is e2,
-             f"resolved {r.event_id if r else None}")
+    C.expect(
+        "T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge",
+        r is e2,
+        f"resolved {r.event_id if r else None}",
+    )
 
     # --- T2: height inflation in Pass 0 ------------------------------------
     # Room knows the user at h=1. Attacker holds K_rot,2 (stolen before use). Branch X: attacker
     # extends 2'..6'. Branch Y: honest 2..3. An honest server burns, anchored on the common h=1.
-    links, keys = user_chain(custodian, 3, 0x50, mx)          # honest 0..3
+    links, keys = user_chain(custodian, 3, 0x50, mx)  # honest 0..3
     key = links[0].digest
-    c0, c0_evs = introduce("$c0", key, links[:2])             # common: heights 0..1
-    y = EpochEvent("$y", key, "active", c0, links[2:4])       # honest 2..3
+    c0, c0_evs = introduce("$c0", key, links[:2])  # common: heights 0..1
+    y = EpochEvent("$y", key, "active", c0, links[2:4])  # honest 2..3
     # Attacker grinds its height-2 link until its digest sorts below the honest one,
     # which is what the draft's lexicographic tie-break rewards.
     nonce = 0
@@ -604,32 +718,65 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     xs = [f2]
     for i in range(4):
         n2 = sk_from_seed(sha256(b"atk-chain" + bytes([i])))
-        xs.append(make_rotation(xs[-1], nxt, commitment(pub(n2)), custodian=custodian, mxid=mx))
+        xs.append(
+            make_rotation(
+                xs[-1], nxt, commitment(pub(n2)), custodian=custodian, mxid=mx
+            )
+        )
         nxt = n2
-    x = EpochEvent("$x", key, "active", c0, xs)               # attacker 2'..6'
+    x = EpochEvent("$x", key, "active", c0, xs)  # attacker 2'..6'
     for ev in (*c0_evs, y, x):
         auth_epoch(ev)
-    honest_burn = EpochEvent("$hb", key, "burned", c0, fork_height=2, parent_body=links[1].body,
-                             branch_a=links[2], branch_b=f2)
-    C.accepts("T2 honest burn anchored on the common tip passes auth", auth_burn, honest_burn)
+    honest_burn = EpochEvent(
+        "$hb",
+        key,
+        "burned",
+        c0,
+        fork_height=2,
+        parent_body=links[1].body,
+        branch_a=links[2],
+        branch_b=f2,
+    )
+    C.accepts(
+        "T2 honest burn anchored on the common tip passes auth", auth_burn, honest_burn
+    )
     V = [*c0_evs, y, x, honest_burn]
     rd = resolve_pass0_draft(V)
-    C.expect("T2 draft rule: attacker wins (burn ignored as 'stale', grind wins tie-break)",
-             rd is x, f"draft resolved {rd.event_id}; grind took {nonce + 1} tries")
+    C.expect(
+        "T2 draft rule: attacker wins (burn ignored as 'stale', grind wins tie-break)",
+        rd is x,
+        f"draft resolved {rd.event_id}; grind took {nonce + 1} tries",
+    )
     rn = resolve_pass0(V)
-    C.expect("T2 this MSC: burn is live, principal burned", rn is honest_burn,
-             f"resolved {rn.event_id}")
+    C.expect(
+        "T2 this MSC: burn is live, principal burned",
+        rn is honest_burn,
+        f"resolved {rn.event_id}",
+    )
     rn2 = resolve_pass0([*c0_evs, y, x])
-    C.expect("T2 this MSC, before any burn: freeze at common epoch", rn2 is c0,
-             f"resolved {rn2.event_id}")
+    C.expect(
+        "T2 this MSC, before any burn: freeze at common epoch",
+        rn2 is c0,
+        f"resolved {rn2.event_id}",
+    )
     rn3 = resolve_pass0([y, x])
-    C.expect("T2 freeze with only branch tips in conflicted set resolves to common ancestor",
-             rn3 is c0, f"resolved {rn3.event_id if rn3 else None}")
+    C.expect(
+        "T2 freeze with only branch tips in conflicted set resolves to common ancestor",
+        rn3 is c0,
+        f"resolved {rn3.event_id if rn3 else None}",
+    )
     rd2 = resolve_pass0_draft([*c0_evs, y, x])
-    C.expect("T2 draft, before any burn: attacker branch selected", rd2 is x,
-             f"draft resolved {rd2.event_id}")
+    C.expect(
+        "T2 draft, before any burn: attacker branch selected",
+        rd2 is x,
+        f"draft resolved {rd2.event_id}",
+    )
     # After the freeze, the honest burn anchored on the frozen state is accepted.
-    C.accepts("T2 burn anchored on the frozen common epoch passes auth", auth_burn, honest_burn)
+    C.accepts(
+        "T2 burn anchored on the frozen common epoch passes auth",
+        auth_burn,
+        honest_burn,
+    )
 
     # --- T3: burn built on a chain the room never accepted -----------------
     # Room is linear at h=3 (honest). Attacker holds consumed K_rot,2, forges 2', then two
@@ -642,11 +789,24 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     alt2, ak = attacker_link(links[1], keys[1], custodian, mx, 99)
     sa, _ = attacker_link(alt2, ak, custodian, mx, 100)
     sb, _ = attacker_link(alt2, ak, custodian, mx, 101)
-    off_chain = EpochEvent("$oc", key, "burned", r0, fork_height=3, parent_body=alt2.body,
-                           branch_a=sa, branch_b=sb)
-    C.accepts("T3 draft auth accepts an off-chain burn (kill with a consumed key)",
-              auth_burn_draft, off_chain)
-    C.rejects("T3 this MSC rejects it (branch_a must be the room tip)", auth_burn, off_chain)
+    off_chain = EpochEvent(
+        "$oc",
+        key,
+        "burned",
+        r0,
+        fork_height=3,
+        parent_body=alt2.body,
+        branch_a=sa,
+        branch_b=sb,
+    )
+    C.accepts(
+        "T3 draft auth accepts an off-chain burn (kill with a consumed key)",
+        auth_burn_draft,
+        off_chain,
+    )
+    C.rejects(
+        "T3 this MSC rejects it (branch_a must be the room tip)", auth_burn, off_chain
+    )
 
     # --- T4: live equivocation above the tip -------------------------------
     links, keys = user_chain(custodian, 2, 0x70, mx)
@@ -654,16 +814,40 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     t0, t0_evs = introduce("$t0", key, links)
     a3, _ = attacker_link(links[2], keys[2], custodian, mx, 7)
     b3, _ = attacker_link(links[2], keys[2], custodian, mx, 8)
-    live = EpochEvent("$live", key, "burned", t0, fork_height=3, parent_body=links[2].body,
-                      branch_a=a3, branch_b=b3)
-    C.accepts("T4 two children of the tip (unused key used twice) burn", auth_burn, live)
+    live = EpochEvent(
+        "$live",
+        key,
+        "burned",
+        t0,
+        fork_height=3,
+        parent_body=links[2].body,
+        branch_a=a3,
+        branch_b=b3,
+    )
+    C.accepts(
+        "T4 two children of the tip (unused key used twice) burn", auth_burn, live
+    )
     C.expect("T4 Pass 0 selects the burn", resolve_pass0([*t0_evs, live]) is live)
     sib, _ = attacker_link(links[1], keys[1], custodian, mx, 9)
-    at_tip = EpochEvent("$tip", key, "burned", t0, fork_height=2, parent_body=links[1].body,
-                        branch_a=links[2], branch_b=sib)
-    C.accepts("T4 sibling of the tip burns (consumed tip key; room cannot tell)", auth_burn, at_tip)
-    C.expect("T4 burn-only conflict with empty actives selects earliest fork height",
-             resolve_pass0([live, at_tip]) is at_tip)
+    at_tip = EpochEvent(
+        "$tip",
+        key,
+        "burned",
+        t0,
+        fork_height=2,
+        parent_body=links[1].body,
+        branch_a=links[2],
+        branch_b=sib,
+    )
+    C.accepts(
+        "T4 sibling of the tip burns (consumed tip key; room cannot tell)",
+        auth_burn,
+        at_tip,
+    )
+    C.expect(
+        "T4 burn-only conflict with empty actives selects earliest fork height",
+        resolve_pass0([live, at_tip]) is at_tip,
+    )
 
     # --- T5: linear advancement and tie-break ------------------------------
     links, keys = user_chain(custodian, 2, 0x80, mx)
@@ -672,10 +856,15 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     p1 = EpochEvent("$p1", key, "active", p0, links[1:2])
     p2a = EpochEvent("$p2b", key, "active", p1, links[2:3])
     p2b = EpochEvent("$p2a", key, "active", p1, links[2:3])
-    C.expect("T5 linear: highest tip wins, identical tips broken by event_id",
-             resolve_pass0([p0, p1, p2a, p2b]) is p2b)
-    C.rejects("T5 re-posting the same height fails auth", auth_active,
-              EpochEvent("$dup", key, "active", p2a, links[2:3]))
+    C.expect(
+        "T5 linear: highest tip wins, identical tips broken by event_id",
+        resolve_pass0([p0, p1, p2a, p2b]) is p2b,
+    )
+    C.rejects(
+        "T5 re-posting the same height fails auth",
+        auth_active,
+        EpochEvent("$dup", key, "active", p2a, links[2:3]),
+    )
 
     # --- T6: first introductions are genesis-only --------------------------
     # Two concurrent first introductions that fork at h=1. With multi-link introductions there
@@ -683,8 +872,11 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     links, keys = user_chain(custodian, 1, 0x90, mx)
     key = links[0].digest
     f1, _ = attacker_link(links[0], keys[0], custodian, mx, 3)
-    C.rejects("T6 first introduction carrying more than genesis fails auth", auth_active,
-              EpochEvent("$multi", key, "active", None, links))
+    C.rejects(
+        "T6 first introduction carrying more than genesis fails auth",
+        auth_active,
+        EpochEvent("$multi", key, "active", None, links),
+    )
     ga = EpochEvent("$ga", key, "active", None, links[:1])
     gb = EpochEvent("$gb", key, "active", None, links[:1])
     a1 = EpochEvent("$a1", key, "active", ga, links[1:])
@@ -692,12 +884,25 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
     for ev in (ga, gb, a1, b1):
         auth_epoch(ev)
     fr = resolve_pass0([ga, gb, a1, b1])
-    C.expect("T6 concurrent introductions that fork freeze at a genesis event", fr is ga,
-             f"resolved {fr.event_id if fr else None}")
-    burn = EpochEvent("$burn6", key, "burned", fr, fork_height=1, parent_body=links[0].body,
-                      branch_a=links[1], branch_b=f1)
+    C.expect(
+        "T6 concurrent introductions that fork freeze at a genesis event",
+        fr is ga,
+        f"resolved {fr.event_id if fr else None}",
+    )
+    burn = EpochEvent(
+        "$burn6",
+        key,
+        "burned",
+        fr,
+        fork_height=1,
+        parent_body=links[0].body,
+        branch_a=links[1],
+        branch_b=f1,
+    )
     C.accepts("T6 burn anchored on the frozen genesis passes auth", auth_burn, burn)
-    C.expect("T6 Pass 0 then selects the burn", resolve_pass0([ga, gb, a1, b1, burn]) is burn)
+    C.expect(
+        "T6 Pass 0 then selects the burn", resolve_pass0([ga, gb, a1, b1, burn]) is burn
+    )
     return C
 
 
@@ -705,16 +910,30 @@ def main():
     A0, A1, B0, U0, U1 = build_fixtures()
     fixtures = {
         "seeds": {
-            "srv_a_online_0": "01" * 32, "srv_a_rot_1": "02" * 32,
-            "srv_a_online_1": "03" * 32, "srv_a_rot_2": "04" * 32,
-            "srv_b_online_0": "11" * 32, "srv_b_rot_1": "12" * 32,
-            "usr_rot_1": "21" * 32, "usr_rot_2": "22" * 32, "usr_msk": "2f" * 32,
+            "srv_a_online_0": "01" * 32,
+            "srv_a_rot_1": "02" * 32,
+            "srv_a_online_1": "03" * 32,
+            "srv_a_rot_2": "04" * 32,
+            "srv_b_online_0": "11" * 32,
+            "srv_b_rot_1": "12" * 32,
+            "usr_rot_1": "21" * 32,
+            "usr_rot_2": "22" * 32,
+            "usr_msk": "2f" * 32,
         },
-        "public_keys": {k: pub(sk).hex() for k, sk in {
-            "srv_a_online_0": SRV_A_ONLINE0, "srv_a_rot_1": SRV_A_ROT1,
-            "srv_a_online_1": SRV_A_ONLINE1, "srv_a_rot_2": SRV_A_ROT2,
-            "srv_b_online_0": SRV_B_ONLINE0, "srv_b_rot_1": SRV_B_ROT1,
-            "usr_rot_1": USR_ROT1, "usr_rot_2": USR_ROT2, "usr_msk": USR_MSK}.items()},
+        "public_keys": {
+            k: pub(sk).hex()
+            for k, sk in {
+                "srv_a_online_0": SRV_A_ONLINE0,
+                "srv_a_rot_1": SRV_A_ROT1,
+                "srv_a_online_1": SRV_A_ONLINE1,
+                "srv_a_rot_2": SRV_A_ROT2,
+                "srv_b_online_0": SRV_B_ONLINE0,
+                "srv_b_rot_1": SRV_B_ROT1,
+                "usr_rot_1": USR_ROT1,
+                "usr_rot_2": USR_ROT2,
+                "usr_msk": USR_MSK,
+            }.items()
+        },
         "commitments": {
             "C(srv_a_rot_1)": commitment(pub(SRV_A_ROT1)).hex(),
             "C(srv_a_rot_2)": commitment(pub(SRV_A_ROT2)).hex(),
@@ -736,7 +955,9 @@ def main():
         },
     }
     checks = run_checks(A0, A1, B0, U0, U1)
-    fixtures["checks"] = [{"name": n, "pass": ok, "detail": d} for n, ok, d in checks.results]
+    fixtures["checks"] = [
+        {"name": n, "pass": ok, "detail": d} for n, ok, d in checks.results
+    ]
     with open("pid_vectors.json", "w") as fh:
         json.dump(fixtures, fh, indent=2)
     width = max(len(n) for n, _, _ in checks.results)
