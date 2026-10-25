@@ -1,0 +1,233 @@
+{
+  "seeds": {
+    "srv_a_online_0": "0101010101010101010101010101010101010101010101010101010101010101",
+    "srv_a_rot_1": "0202020202020202020202020202020202020202020202020202020202020202",
+    "srv_a_online_1": "0303030303030303030303030303030303030303030303030303030303030303",
+    "srv_a_rot_2": "0404040404040404040404040404040404040404040404040404040404040404",
+    "srv_b_online_0": "1111111111111111111111111111111111111111111111111111111111111111",
+    "srv_b_rot_1": "1212121212121212121212121212121212121212121212121212121212121212",
+    "usr_rot_1": "2121212121212121212121212121212121212121212121212121212121212121",
+    "usr_rot_2": "2222222222222222222222222222222222222222222222222222222222222222",
+    "usr_msk": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f"
+  },
+  "public_keys": {
+    "srv_a_online_0": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+    "srv_a_rot_1": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+    "srv_a_online_1": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+    "srv_a_rot_2": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+    "srv_b_online_0": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "srv_b_rot_1": "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21",
+    "usr_rot_1": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+    "usr_rot_2": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "usr_msk": "6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b"
+  },
+  "commitments": {
+    "C(srv_a_rot_1)": "99677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b",
+    "C(srv_a_rot_2)": "10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6fa",
+    "C(srv_b_rot_1)": "58dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452",
+    "C(usr_rot_1)": "70d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f",
+    "C(usr_rot_2)": "8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0"
+  },
+  "links": {
+    "A0_server_genesis": {
+      "height": 0,
+      "body_len": 156,
+      "trailer_len": 64,
+      "body_hex": "010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000099677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0010636861742e6578616d706c652e6f7267",
+      "trailer_hex": "7efc42cbf67afbeb12bd0c48b518fd9682eb42b088ca0da0537f44ce6c8d7b241528c6207970b914af723a0cf0311fd4c9c4324ea2073e0797d54faa230f5e0c",
+      "link_b64u": "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
+      "digest_hex": "2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef",
+      "next_commit_hex": "99677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b",
+      "principal": "LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8"
+    },
+    "A1_server_rotation": {
+      "height": 1,
+      "body_len": 156,
+      "trailer_len": 96,
+      "body_hex": "01012c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef00000000000000012c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6faed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d10010636861742e6578616d706c652e6f7267",
+      "trailer_hex": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b39401a38f9e6f8a14f7514defaa9fbab0272e896331d884990c12452dec558893f5d5957e0360792939ee04670b33c6a8a4f417422b75302e7ff32ce26fa321b307",
+      "link_b64u": "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH",
+      "digest_hex": "1e3dd962ed798fd42a00a413cbbb01a0297aa6e70936b4af2d0b407300ba63a8",
+      "next_commit_hex": "10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6fa"
+    },
+    "B0_server_genesis": {
+      "height": 0,
+      "body_len": 158,
+      "trailer_len": 64,
+      "body_hex": "010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000058dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c977873700127365636f6e642e6578616d706c652e6e6574",
+      "trailer_hex": "68ada45e366bb9f20441a336d6227b410dea3ca8aa5836c91e5f97ad297718cb629381805a5b47bc704c321d2b00df1388e6d9c11c077a98e00c7641277e8203",
+      "link_b64u": "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID",
+      "digest_hex": "fe27b973e651ddc96762e8f53e75ad6ee8a40056ec8fab28f18190cb60177c7a",
+      "next_commit_hex": "58dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452",
+      "principal": "_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo"
+    },
+    "U0_user_genesis": {
+      "height": 0,
+      "body_len": 196,
+      "trailer_len": 0,
+      "body_hex": "010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef016e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b001740616c6963653a636861742e6578616d706c652e6f7267",
+      "trailer_hex": "",
+      "link_b64u": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
+      "digest_hex": "77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e",
+      "next_commit_hex": "70d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f",
+      "principal": "d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4"
+    },
+    "U1_user_migration": {
+      "height": 1,
+      "body_len": 198,
+      "trailer_len": 96,
+      "body_hex": "010277def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e000000000000000177def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0fe27b973e651ddc96762e8f53e75ad6ee8a40056ec8fab28f18190cb60177c7a016e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b001940616c6963653a7365636f6e642e6578616d706c652e6e6574",
+      "trailer_hex": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0bed2c20ce415979d59f0e28b86680853119616d33d932b78dbaa3cac74258f0001551e6e655177547f00a9dd675faa68efffd33378ff51df674af560f6791220d",
+      "link_b64u": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN",
+      "digest_hex": "e0d9a8404b12398c6e0c7e90fb4b2997f8a62a4c058db072c8b992bcf9a24105",
+      "next_commit_hex": "8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0"
+    }
+  },
+  "principals": {
+    "server_A": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+    "server_B": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
+    "user_U": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4"
+  },
+  "checks": [
+    {
+      "name": "server genesis verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "server rotation verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "user genesis (unsigned, client commitment) verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "user migration link verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "online key cannot sign a rotation",
+      "pass": true,
+      "detail": "rejected: revealed rotation key does not match commitment"
+    },
+    {
+      "name": "tampered body fails rotation signature",
+      "pass": true,
+      "detail": "rejected: bad rotation signature"
+    },
+    {
+      "name": "T1 ex-custodian burn below an up-to-date tip is stale",
+      "pass": true,
+      "detail": "rejected: stale: fork below the room's established tip"
+    },
+    {
+      "name": "T1 residual: same burn in a room still at the handover tip",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge",
+      "pass": true,
+      "detail": "resolved $e2"
+    },
+    {
+      "name": "T2 honest burn anchored on the common tip passes auth",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T2 draft rule: attacker wins (burn ignored as 'stale', grind wins tie-break)",
+      "pass": true,
+      "detail": "draft resolved $x; grind took 15 tries"
+    },
+    {
+      "name": "T2 this MSC: burn is live, principal burned",
+      "pass": true,
+      "detail": "resolved $hb"
+    },
+    {
+      "name": "T2 this MSC, before any burn: freeze at common epoch",
+      "pass": true,
+      "detail": "resolved $c0"
+    },
+    {
+      "name": "T2 freeze with only branch tips in conflicted set resolves to common ancestor",
+      "pass": true,
+      "detail": "resolved $c0"
+    },
+    {
+      "name": "T2 draft, before any burn: attacker branch selected",
+      "pass": true,
+      "detail": "draft resolved $x"
+    },
+    {
+      "name": "T2 burn anchored on the frozen common epoch passes auth",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T3 draft auth accepts an off-chain burn (kill with a consumed key)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T3 this MSC rejects it (branch_a must be the room tip)",
+      "pass": true,
+      "detail": "rejected: parent is not the tip's parent"
+    },
+    {
+      "name": "T4 two children of the tip (unused key used twice) burn",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T4 Pass 0 selects the burn",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T4 sibling of the tip burns (consumed tip key; room cannot tell)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T4 burn-only conflict with empty actives selects earliest fork height",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T5 linear: highest tip wins, identical tips broken by event_id",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T5 re-posting the same height fails auth",
+      "pass": true,
+      "detail": "rejected: height must increment"
+    },
+    {
+      "name": "T6 first introduction carrying more than genesis fails auth",
+      "pass": true,
+      "detail": "rejected: first introduction must carry exactly this principal's genesis link"
+    },
+    {
+      "name": "T6 concurrent introductions that fork freeze at a genesis event",
+      "pass": true,
+      "detail": "resolved $ga"
+    },
+    {
+      "name": "T6 burn anchored on the frozen genesis passes auth",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T6 Pass 0 then selects the burn",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

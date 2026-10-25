@@ -517,7 +517,9 @@ $\min(f - 1, g)$, followed by its `bridge`. That covers heights $0 \dots f - 1$.
 
 1. Split $V$ into actives $A$ and burns $B$. If $A$ is empty, select the burn
    with the smallest (`fork_height`, `event_id`), or nothing if $B$ is empty
-   too.
+   too. ($A$ is empty only when every branch being merged resolved to a burn for
+   this key; otherwise active candidates are present and burns are evaluated for
+   liveness in step 3.)
 2. Classify $A$:
    - **Linear:** every $\text{chain}(a)$ is a prefix of the longest one. Let $J$
      be that chain and $\tau = |J| - 1$, the tip height $H$.
@@ -532,11 +534,13 @@ $\min(f - 1, g)$, followed by its `bridge`. That covers heights $0 \dots f - 1$.
    `event_id`).
 5. Otherwise, if linear, select the active event whose chain is $J$, with the
    smallest `event_id`.
-6. Otherwise (forked, no live burn), **freeze**: select the active event in $A$
-   with the longest chain that is a prefix of every maximal chain in $A$ (one
-   that is not a proper prefix of another), smallest `event_id` on ties. Because
-   first introductions carry only the genesis link (§5.3), such an event always
-   exists.
+6. Otherwise (forked, no live burn), **freeze**: consider the candidate set
+   $A^+$ of all active epoch events for this key in $A$ and in the auth chains
+   of $A$. Select the event in $A^+$ with the longest chain that is a prefix of
+   every maximal chain in $A$ (one that is not a proper prefix of another),
+   smallest `event_id` on ties. Because every event's auth chain traces back to
+   genesis, and first introductions carry only the genesis link (§5.3), such an
+   event always exists.
 
 Why it is built this way:
 
@@ -1078,19 +1082,21 @@ design, followed by the check that ends it.
 | 11  | T2 _draft_ rule: attacker wins (burn ignored as 'stale', grind wins tie-break) | draft resolved `$x`; grind took 15 tries                                      |
 | 12  | T2 this MSC: burn is live, principal burned                                    | resolved `$hb`                                                                |
 | 13  | T2 this MSC, before any burn: freeze at common epoch                           | resolved `$c0`                                                                |
-| 14  | T2 _draft_, before any burn: attacker branch selected                          | draft resolved `$x`                                                           |
-| 15  | T2 burn anchored on the frozen common epoch passes auth                        | accepted                                                                      |
-| 16  | T3 _draft_ auth accepts an off-chain burn (kill with a consumed key)           | accepted                                                                      |
-| 17  | T3 this MSC rejects it (branch_a must be the room tip)                         | rejected: parent is not the tip's parent                                      |
-| 18  | T4 two children of the tip (unused key used twice) burn                        | accepted                                                                      |
-| 19  | T4 Pass 0 selects the burn                                                     | as expected                                                                   |
-| 20  | T4 sibling of the tip burns (consumed tip key; room cannot tell)               | accepted                                                                      |
-| 21  | T5 linear: highest tip wins, identical tips broken by event_id                 | as expected                                                                   |
-| 22  | T5 re-posting the same height fails auth                                       | rejected: height must increment                                               |
-| 23  | T6 first introduction carrying more than genesis fails auth                    | rejected: first introduction must carry exactly this principal's genesis link |
-| 24  | T6 concurrent introductions that fork freeze at a genesis event                | resolved `$ga`                                                                |
-| 25  | T6 burn anchored on the frozen genesis passes auth                             | accepted                                                                      |
-| 26  | T6 Pass 0 then selects the burn                                                | as expected                                                                   |
+| 14  | T2 freeze with only branch tips in conflicted set resolves to common ancestor  | resolved `$c0`                                                                |
+| 15  | T2 _draft_, before any burn: attacker branch selected                          | draft resolved `$x`                                                           |
+| 16  | T2 burn anchored on the frozen common epoch passes auth                        | accepted                                                                      |
+| 17  | T3 _draft_ auth accepts an off-chain burn (kill with a consumed key)           | accepted                                                                      |
+| 18  | T3 this MSC rejects it (branch_a must be the room tip)                         | rejected: parent is not the tip's parent                                      |
+| 19  | T4 two children of the tip (unused key used twice) burn                        | accepted                                                                      |
+| 20  | T4 Pass 0 selects the burn                                                     | as expected                                                                   |
+| 21  | T4 sibling of the tip burns (consumed tip key; room cannot tell)               | accepted                                                                      |
+| 22  | T4 burn-only conflict with empty actives selects earliest fork height          | as expected                                                                   |
+| 23  | T5 linear: highest tip wins, identical tips broken by event_id                 | as expected                                                                   |
+| 24  | T5 re-posting the same height fails auth                                       | rejected: height must increment                                               |
+| 25  | T6 first introduction carrying more than genesis fails auth                    | rejected: first introduction must carry exactly this principal's genesis link |
+| 26  | T6 concurrent introductions that fork freeze at a genesis event                | resolved `$ga`                                                                |
+| 27  | T6 burn anchored on the frozen genesis passes auth                             | accepted                                                                      |
+| 28  | T6 Pass 0 then selects the burn                                                | as expected                                                                   |
 
 <!-- markdownlint-enable MD013 -->
 

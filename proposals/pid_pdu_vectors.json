@@ -1,0 +1,609 @@
+{
+  "room_version": "tk.nutra.pid.1",
+  "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+  "events": [
+    {
+      "step": "create",
+      "event_id": "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+      "reference_hash_hex": "840520866b7216d7e0b1fe016dce6f6ec8605cc46cd446b5ad259167a0e57f6a",
+      "content_hash": "-ns2jpyKRxvgilc8gCoTsSUDKyKpMkYB2JN_tGCZgNg",
+      "pdu": {
+        "type": "m.room.create",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "room_version": "tk.nutra.pid.1",
+          "creator_links": {
+            "server": [
+              "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
+              "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+            ],
+            "user": [
+              "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw"
+            ]
+          }
+        },
+        "origin_server_ts": 1792860000001,
+        "depth": 1,
+        "prev_events": [],
+        "auth_events": [],
+        "state_key": "",
+        "hashes": {
+          "sha256": "-ns2jpyKRxvgilc8gCoTsSUDKyKpMkYB2JN_tGCZgNg"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "sb6fzsyWkxaitoIC__SAE_b8c_l0hj4dMM-psTZF9FDTFgx2MmxMnMLW9XYuUWMmoCU7ZnHKemAYdVZz8qCgDw"
+          }
+        }
+      }
+    },
+    {
+      "step": "alice user epoch (genesis, signer_links)",
+      "event_id": "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+      "reference_hash_hex": "a04ba0e9aee54070a0b3de8e657c45568c323a75b434f21323f5958462e9b948",
+      "content_hash": "pSrOrTf5KJ3AkCJ9lZFi-EJAJIMP9GGgK8OnDjrmgBU",
+      "pdu": {
+        "type": "m.room.user_epoch",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "status": "active",
+          "links": [
+            "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw"
+          ],
+          "height": 0,
+          "tip": "d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+          "custodian": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+          "display_user_id": "@alice:chat.example.org",
+          "master_key": "bjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs",
+          "signer_links": [
+            "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
+            "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+          ]
+        },
+        "origin_server_ts": 1792860000002,
+        "depth": 2,
+        "prev_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"
+        ],
+        "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "pSrOrTf5KJ3AkCJ9lZFi-EJAJIMP9GGgK8OnDjrmgBU"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "zJBsJ_1QHzwiF3Wzm9GypUtQnvi2liDIqrE-3anplR-HYUDfsA2-t-6eIlSu04aunEluoc6EUJFyLCueJ_tWDw"
+          }
+        }
+      }
+    },
+    {
+      "step": "server A epoch (genesis, signer_links)",
+      "event_id": "$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI",
+      "reference_hash_hex": "452468fad0ea1bd10d6f558ae35cb827014229f90de8e78ed3ba53f4d7aaec32",
+      "content_hash": "82TDGL48-M1jDqCB81Kl0Kuh7pdQMRR2-zwA6WTYCps",
+      "pdu": {
+        "type": "m.room.server_epoch",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "status": "active",
+          "links": [
+            "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA"
+          ],
+          "height": 0,
+          "tip": "LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+          "online_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+          "server_name": "chat.example.org",
+          "signer_links": [
+            "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
+            "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+          ]
+        },
+        "origin_server_ts": 1792860000003,
+        "depth": 3,
+        "prev_events": [
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg"
+        ],
+        "state_key": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "82TDGL48-M1jDqCB81Kl0Kuh7pdQMRR2-zwA6WTYCps"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "tdakO1iJGv_A9QQDdOJRsXjqOQt3DnCCBUf3EyFDruZKsBfugX_lI304i0znAPOxl8OMeTBAoplTHum9eMOPCQ"
+          }
+        }
+      }
+    },
+    {
+      "step": "server A epoch (advance to h=1)",
+      "event_id": "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU",
+      "reference_hash_hex": "a8b54fab4e628ee2079316407d860a9b1c821d1f99044fd48a84cf3d0b730935",
+      "content_hash": "GkWMePOE0-Qdwf8ZjSYD3P-uZSDkgwXJCGbqeFdnrxY",
+      "pdu": {
+        "type": "m.room.server_epoch",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "status": "active",
+          "links": [
+            "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+          ],
+          "height": 1,
+          "tip": "Hj3ZYu15j9QqAKQTy7sBoCl6pucJNrSvLQtAcwC6Y6g",
+          "online_key": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+          "server_name": "chat.example.org"
+        },
+        "origin_server_ts": 1792860000004,
+        "depth": 4,
+        "prev_events": [
+          "$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+          "$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI"
+        ],
+        "state_key": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "GkWMePOE0-Qdwf8ZjSYD3P-uZSDkgwXJCGbqeFdnrxY"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "tGwD0h9g6imZGOmOlXIFr_AzZZAmhTay_JYLHYt27AoG8KTeaZbuDEm9MwZYdnNyXcKIUTua4JJP8QOHPcqTDQ"
+          }
+        }
+      }
+    },
+    {
+      "step": "alice joins",
+      "event_id": "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+      "reference_hash_hex": "333a0044d12901e00c3af4ddc1ab53981380b5763192c6c9f14e92ef842ca040",
+      "content_hash": "GrTSu-JW2NRmH2RttsgqhJcgiyNKfqjCyDspzDxX73o",
+      "pdu": {
+        "type": "m.room.member",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "membership": "join",
+          "custodian": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8"
+        },
+        "origin_server_ts": 1792860000005,
+        "depth": 5,
+        "prev_events": [
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "GrTSu-JW2NRmH2RttsgqhJcgiyNKfqjCyDspzDxX73o"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "Gx0iNpqEEXo6OzKSG1dny0RShL86rFWXC3N_wxgT3gGzyXM83MSQKyZ19jamHh_39UdI-aRavg77HAqY-bwcBA"
+          }
+        }
+      }
+    },
+    {
+      "step": "join rules",
+      "event_id": "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+      "reference_hash_hex": "9625390cfefaed6e4945280dd1968e13a28ce9547186234a5110b8dabc0c1213",
+      "content_hash": "CPOMtKsI3PXLQbc8OjRBrSFn3Fu1VQH1Ud-NdV_pK-Y",
+      "pdu": {
+        "type": "m.room.join_rules",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "join_rule": "invite"
+        },
+        "origin_server_ts": 1792860000006,
+        "depth": 6,
+        "prev_events": [
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "state_key": "",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "CPOMtKsI3PXLQbc8OjRBrSFn3Fu1VQH1Ud-NdV_pK-Y"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "tPXOk313ooFYaRVEElxmI7zMZhGocQx2cTEbeGydKtEjrgOamGZ5jH1HoYvsDnu7GwGWuoPUH6xHzb3VnM-aDw"
+          }
+        }
+      }
+    },
+    {
+      "step": "server ACL",
+      "event_id": "$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84",
+      "reference_hash_hex": "060d0775ea9bd95369c60783d2cd36e9f797649df55256e68c0d1eae6f804fce",
+      "content_hash": "2MI_sN0BfV-EYyFmjUqc2TkkHe5YTiVOWUu9p4vXoP0",
+      "pdu": {
+        "type": "m.room.server_acl",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "allow": [
+            "*"
+          ],
+          "deny": [],
+          "allow_ip_literals": false
+        },
+        "origin_server_ts": 1792860000007,
+        "depth": 7,
+        "prev_events": [
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "state_key": "",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "2MI_sN0BfV-EYyFmjUqc2TkkHe5YTiVOWUu9p4vXoP0"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "dkpP6KqF1noeCAJ_d1S7rWQKgtCFZcyhehBPbCIZvkUeB4OnKCBJjDFcnM2HEWYLvqLs-580uKsSyDAZrXCOAg"
+          }
+        }
+      }
+    },
+    {
+      "step": "message via A",
+      "event_id": "$j1o5O0aGH_DXtsreeF3p61APDQH3g7Aw0sJdcyyxX1U",
+      "reference_hash_hex": "8f5a393b46861ff0d7b6cade785de9eb500f0d01f783b030d2c25d732cb15f55",
+      "content_hash": "7dwiDnLO0ODDc971zpFEeNixfAc_HRnBP29vkf5yxxw",
+      "pdu": {
+        "type": "m.room.message",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "msgtype": "m.text",
+          "body": "hello"
+        },
+        "origin_server_ts": 1792860000008,
+        "depth": 8,
+        "prev_events": [
+          "$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "7dwiDnLO0ODDc971zpFEeNixfAc_HRnBP29vkf5yxxw"
+        },
+        "signatures": {
+          "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
+            "ed25519:1": "c6rST2Q2vx7oEzghGiXOQRVAkD67a7uJjmX-J9aJLn7SLPUBHL_3ZIIzcQf9zklx1BBN61AJk84BIalN0jeTBw"
+          }
+        }
+      }
+    },
+    {
+      "step": "alice moves to B (user epoch advance, signer_links)",
+      "event_id": "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo",
+      "reference_hash_hex": "8ab43bebe2dcc7a0b8270b2e3bc62491d1cff24956488c26f6c7c1580a0e326a",
+      "content_hash": "aAtm3GOTa96euEndnoaJV8srPFn1D867c6mFdFqilM4",
+      "pdu": {
+        "type": "m.room.user_epoch",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "status": "active",
+          "links": [
+            "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN"
+          ],
+          "height": 1,
+          "tip": "4NmoQEsSOYxuDH6Q-0spl_imKkwFjbByyLmSvPmiQQU",
+          "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
+          "display_user_id": "@alice:second.example.net",
+          "master_key": "bjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs",
+          "signer_links": [
+            "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
+          ]
+        },
+        "origin_server_ts": 1792860000010,
+        "depth": 9,
+        "prev_events": [
+          "$j1o5O0aGH_DXtsreeF3p61APDQH3g7Aw0sJdcyyxX1U"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "aAtm3GOTa96euEndnoaJV8srPFn1D867c6mFdFqilM4"
+        },
+        "signatures": {
+          "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
+            "ed25519:0": "1ssgl2ehKZFDU04elpa1W21ZRDt3Rw--G6G87bF0-O5FZA2sJ7uZf9IwLsF7hmi8PSQIaUR60MRYO80yv2uXAQ"
+          }
+        }
+      }
+    },
+    {
+      "step": "server B epoch (genesis, signer_links)",
+      "event_id": "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4",
+      "reference_hash_hex": "5075e14c39a4ddd799af9a8c18f9e56f6073e528ad46213c8eef86a7504ad69e",
+      "content_hash": "SUM5oc8hM-w0t9l16N_uOjlYoQzeeVt-DpxwFrNU84E",
+      "pdu": {
+        "type": "m.room.server_epoch",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "status": "active",
+          "links": [
+            "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
+          ],
+          "height": 0,
+          "tip": "_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
+          "online_key": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+          "server_name": "second.example.net",
+          "signer_links": [
+            "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
+          ]
+        },
+        "origin_server_ts": 1792860000013,
+        "depth": 10,
+        "prev_events": [
+          "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+          "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo"
+        ],
+        "state_key": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "SUM5oc8hM-w0t9l16N_uOjlYoQzeeVt-DpxwFrNU84E"
+        },
+        "signatures": {
+          "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
+            "ed25519:0": "qRo9gmrBs2TPL98l9DMe25d1Hbzh6qFuhWnLWARcikrVGAiwkleIjrDS44sNKO2t8E42SUXg783YfehYccs_Cw"
+          }
+        }
+      }
+    },
+    {
+      "step": "alice rebinds to B",
+      "event_id": "$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI",
+      "reference_hash_hex": "79f4ce457a23f8bfce4c54b6d0ce9794b8028ceafd37f16f6d12d78c26fc5d62",
+      "content_hash": "DyzClpPpX5YjGGCq46VoFws4qn2YUqEXV28PBDeC0Kk",
+      "pdu": {
+        "type": "m.room.member",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "membership": "join",
+          "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo"
+        },
+        "origin_server_ts": 1792860000016,
+        "depth": 11,
+        "prev_events": [
+          "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
+          "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo",
+          "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4",
+          "$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84",
+          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
+        ],
+        "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "DyzClpPpX5YjGGCq46VoFws4qn2YUqEXV28PBDeC0Kk"
+        },
+        "signatures": {
+          "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
+            "ed25519:0": "6R23qxN9AtSPQ39xd1z3Drnt4JO1rROHPgQGuZalHjjMh2KVuVoMUZIcCEuhIMq1QtezDAwf3r9BU-SKbXDYBw"
+          }
+        }
+      }
+    },
+    {
+      "step": "message via B",
+      "event_id": "$FyjcRvHXu1FUYqYIoqv3CmNalekQtkllLrslSRVBY-0",
+      "reference_hash_hex": "1728dc46f1d7bb515462a608a2abf70a635a95e910b649652ebb2549154163ed",
+      "content_hash": "wHtWrvIpSjcIgT22qhnsGTcQ5sbr2DTlKLBLtwNsymU",
+      "pdu": {
+        "type": "m.room.message",
+        "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+        "content": {
+          "msgtype": "m.text",
+          "body": "hello from B"
+        },
+        "origin_server_ts": 1792860000017,
+        "depth": 12,
+        "prev_events": [
+          "$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI"
+        ],
+        "auth_events": [
+          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
+          "$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI",
+          "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo",
+          "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4"
+        ],
+        "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
+        "hashes": {
+          "sha256": "wHtWrvIpSjcIgT22qhnsGTcQ5sbr2DTlKLBLtwNsymU"
+        },
+        "signatures": {
+          "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
+            "ed25519:0": "YsN_Lf_FYg7n8PMp5DjrSExQmwEURB-8wtOZ9tBk7iDQ7GEZUWUMN2xBCWdU98TJsWVZ7dJwu7aU0FT13j0jAw"
+          }
+        }
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "P1 founding flow (create, genesis-only epochs, join, message) accepted",
+      "pass": true,
+      "detail": "room !hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"
+    },
+    {
+      "name": "P1 create signed with the server's retired key is rejected",
+      "pass": true,
+      "detail": "rejected: create not signed by creating server's current key"
+    },
+    {
+      "name": "P1 a second genesis introduction for server A is rejected (already introduced)",
+      "pass": true,
+      "detail": "rejected: genesis cannot have a parent"
+    },
+    {
+      "name": "P2 alice's migration link, signed by new custodian B",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P2 old custodian A can no longer send as alice",
+      "pass": true,
+      "detail": "rejected: custodian has no active server epoch"
+    },
+    {
+      "name": "P2 B cannot send for alice before B is introduced",
+      "pass": true,
+      "detail": "rejected: custodian has no active server epoch"
+    },
+    {
+      "name": "P2 server B introduced (sender alice, now custodied by B)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P2 once B is present, A's signature is refused for alice",
+      "pass": true,
+      "detail": "rejected: not signed by the sender's custodian"
+    },
+    {
+      "name": "P2 B cannot send for alice before she rebinds",
+      "pass": true,
+      "detail": "rejected: membership is bound to a different custodian"
+    },
+    {
+      "name": "P2 rebinding join via B (invite-only room, ACL open)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P2 alice sends via B",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P3 rebinding when the ACL denies the old server, join rule invite",
+      "pass": true,
+      "detail": "rejected: rebinding refused: previous custodian denied by server ACL"
+    },
+    {
+      "name": "P3 rebinding when the ACL denies the old server, join rule public",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P4 ex-custodian A introduces alice's h=0 prefix (no key needed)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P4 residual: A posts as alice in a room that never saw her move",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P4 a non-member cannot relay (relay requires join)",
+      "pass": true,
+      "detail": "rejected: sender may not send this epoch event"
+    },
+    {
+      "name": "P4 bob's server relays alice's newer link (signed by B as bob's custodian)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P4 after the relay, A can no longer send as alice",
+      "pass": true,
+      "detail": "rejected: not signed by the sender's custodian"
+    },
+    {
+      "name": "P4 citing the pre-relay state is rejected as stale",
+      "pass": true,
+      "detail": "rejected: auth event is not current state (state-before check)"
+    },
+    {
+      "name": "P5 retired key 0 of server A is useless where the room knows A's current tip",
+      "pass": true,
+      "detail": "rejected: not signed by a permitted signer"
+    },
+    {
+      "name": "P5 thief with A's retired key 0 introduces a user under A's h=0 prefix",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P5 residual: thief signs as server A with the retired key",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P5 bob's server relays A's newer link",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P5 after the relay, the retired key no longer verifies",
+      "pass": true,
+      "detail": "rejected: not signed by the sender's custodian"
+    },
+    {
+      "name": "P6 redacted server ACL keeps allow, deny",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "P6 redacted rebinding member keeps membership, custodian",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "P6 redacted user epoch keeps all content",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}
