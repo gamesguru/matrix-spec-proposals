@@ -483,11 +483,27 @@ cost of that repeated federation data, which weighs more on short events. The
 stable device key and identifier also let observers correlate use of that device
 across rooms, in addition to the user's already stable principal.
 
+**Client-built envelope.** The device, not the custodian, builds the envelope it
+signs. It chooses `prev_events`, `auth_events`, `depth` and `origin_server_ts`
+from its own view of the room (§9), computes `hashes`, and signs. The custodian
+then only co-signs: it MUST NOT add, remove or change any field the device
+signature covers. It may accept the event or reject it, for example because
+`auth_events` do not authorize the sender at the chosen `prev_events`, or
+because `origin_server_ts` is outside the custodian's skew bound (§9). A
+rejection carries a fresh tip bundle so the device can rebuild and sign again.
+This removes the draft round trip, and it means the custodian can no longer
+choose the tip the device signs against. `origin_server_ts` is therefore a
+device-asserted time that the custodian merely bounds, as it already is for
+appservice-timestamped events. Receivers MUST NOT treat it as a trusted clock.
+
 Device co-signing proves that a certified user device approved the event
-envelope. It does not prove that the device saw an honest or current room tip:
-the custodian supplies the proposed `prev_events` and `auth_events` before the
-device signs. A device can therefore be induced to sign a historical branch.
-Preventing that placement or replay requires a separate room-checkpoint rule.
+envelope, including its placement. It does not prove that the device's view of
+the room was honest or current: the custodian supplies that view, and can serve
+a stale one. A device can therefore still be induced to sign against a
+historical tip, and a genuine signed event can be withheld and replayed later.
+Stale extremities are tolerated; staleness is an attack only when combined with
+replay or equivocation. Closing that requires a separate room-checkpoint rule
+(Open Problem 2).
 
 #### 5.3 Active epoch events
 
@@ -768,16 +784,16 @@ again if its holder signs a link with a new `server_name`.
 
 1. _User accounts and sessions:_ A user can enter room version N only after
    their account has a non-escrowed cross-signing master key and a client that
-   supports the event-draft signing flow (§9). A client provisions the master
-   key and certifies its device keys; the homeserver MUST NOT generate or hold
-   their private parts. Existing Olm/Megolm ratchet sessions can continue, but
-   legacy clients cannot send user-authored events to room version N.
+   supports client-built event signing (§9). A client provisions the master key
+   and certifies its device keys; the homeserver MUST NOT generate or hold their
+   private parts. Existing Olm/Megolm ratchet sessions can continue, but legacy
+   clients cannot send user-authored events to room version N.
 2. _Client-Server API:_ The homeserver translates the authenticated account to
-   its user principal, constructs the event draft with `auth_events` and
-   `prev_events`, and obtains the device signature before adding its custodian
-   signature. On `/sync`, it returns `display_user_id` and
-   `unsigned["tk.nutra.name_verified"]`. This is not transparent to clients:
-   they must implement device certification and full-event signing.
+   its user principal, supplies the tip bundle (§9), verifies the client-built,
+   device-signed event, and adds its custodian signature. On `/sync`, it returns
+   `display_user_id` and `unsigned["tk.nutra.name_verified"]`. This is not
+   transparent to clients: they must implement device certification and
+   full-event signing.
 3. _The upgrade handshake:_ Room upgrades build on the MSC1501 predecessor
    model. An admin creates the new room version N room, with `creator_links` in
    `m.room.create` and `content.predecessor` pointing to the version 12 room.
@@ -892,72 +908,98 @@ This MSC removes notaries from event verification, not from transport.
 
 ### 9. Client-server
 
-**Signing user events.** The client-server API MUST provide a two-step send for
-user-authored events. A client first submits the target room (except for room
-creation), event type, content, optional state key, transaction ID and device
-certificate to:
+**Signing user events.** A client builds and signs user-authored events itself
+(§5.2.1). The homeserver supplies the material, verifies the result, adds its
+custodian signature and federates it; it does not choose any signed field.
+
+_Tip bundle._ For each room it has joined, the client keeps a bundle delivered
+by `/sync` or a persistent connection (for example a WebSocket), and fetches it
+on demand from:
 
 ```http
-POST /_matrix/client/unstable/tk.nutra.pid/event_draft
+GET /_matrix/client/unstable/tk.nutra.pid/tip_bundle/{room_id}
 ```
 
-The request body contains `room_id` when applicable, `type`, `content`, an
-optional `state_key`, `transaction_id` and `device_certificate`. The response is
-`{"event": <event signing object>}`. The returned event contains the sender,
-room fields, DAG references, content hash and certificate, but no `event_id`,
-`signatures` or `unsigned` field in the signing object.
+The bundle holds the room's current forward extremities and the events a
+sender's `auth_events` can cite: the `m.room.create` event, the sender's
+`m.room.member`, `m.room.power_levels`, `m.room.join_rules`, and the epoch
+events of §5.1. Every event is sent in full, so the client verifies signatures
+against the DAG alone (§2.4, §5.2) rather than trusting the homeserver's
+selection. A bundle MAY be sent as a delta against an event ID the client names,
+and MAY use compact encodings such as a bitmap over a previously sent event
+list. Those are transport choices; the client MUST resolve every ID it cites to
+a verified event it holds.
 
-The homeserver chooses `room_id`, `sender`, `origin_server_ts`, `depth`,
-`prev_events` and `auth_events`, computes `hashes`, and returns the complete
-event signing object with `device_certificate` included. For room creation,
-`room_id`, `prev_events` and `auth_events` are absent as specified by the room
-version. The client MUST verify that the returned room (when applicable),
-sender, event type, state key and content match the request it retained, and
-MUST verify the returned content hash. It MUST display or otherwise authorize
-that content under its normal UI policy before signing. It then signs the exact
-event signing object as in §5.2.1 and submits the unchanged object and signature
-to:
+_Building._ The client:
+
+1. chooses `prev_events` from the bundle's extremities, and MUST include its
+   device floor (below);
+2. selects `auth_events` by §5.1 and the room version 12 rules, from the state
+   at those `prev_events`;
+3. sets `depth` to one more than the greatest depth among `prev_events`, and
+   `origin_server_ts` to its own clock;
+4. computes `hashes` over the content, and attaches `device_certificate`;
+5. signs the event signing object (§5.2.1), placing the signature at
+   `signatures[sender]["ed25519:" + device_id]`.
+
+For room creation, `room_id`, `prev_events` and `auth_events` are absent as
+specified by the room version. A client that cannot resolve room state, such as
+a light client, MUST use assisted mode (below).
+
+_Sending._
 
 ```http
 PUT /_matrix/client/unstable/tk.nutra.pid/send_signed/{transaction_id}
 ```
 
-The client adds its signature at
-`event.signatures[sender]["ed25519:" + device_id]` and sends
-`{"event": <signed event signing object>}`. The homeserver validates that the
-transaction ID matches the draft and verifies the device signature over the
-room-version-N signing object after removing `signatures` and `unsigned`.
+The body is `{"event": <signed event>}`. The homeserver MUST verify the device
+certificate and signature, and MUST refuse to sign for a device ID its user has
+revoked through the client-server device management API, even when the
+certificate verifies. The client MUST retain the revoked device IDs and present
+them on import (§7). That refusal is a local control, not a room-level
+revocation (see Security considerations). The homeserver then runs ordinary
+event authorization at the chosen `prev_events`, requires `origin_server_ts`
+within its skew bound of its own clock, adds its custodian signature, and
+federates. It MUST NOT alter any signed field or replace the device signature.
+If it rejects the event for stale or unauthorized placement or for skew, it
+returns a fresh tip bundle with the error. Retrying a transaction with the same
+`transaction_id` and event MUST return the same event; reusing the transaction
+ID with different signed material MUST fail.
 
-The homeserver MUST verify the device certificate and signature, add its
-custodian signature, and then perform ordinary event authorization and
-federation. It MUST also refuse to sign for a device ID its user has revoked
-through the client-server device management API, even when the certificate
-verifies. The client MUST retain the revoked device IDs and present them on
-import (§7). That refusal is a local control, not a room-level revocation (see
-Security considerations). It MUST reject a changed signing object. Retrying a
-transaction with the same `transaction_id` and signing object MUST return the
-same event; reusing the transaction ID with different signed material MUST fail.
-The homeserver MUST NOT silently replace the device signature or alter any
-signed field. This interface requires the device to be online when it signs the
-room-specific envelope; offline clients may prepare content, but cannot pre-sign
-its eventual DAG position.
+_Assisted mode._ A client that cannot build the envelope MAY ask the homeserver
+for a proposal:
 
-**Client draft floor.** A client MUST retain, per `(user, device_id)` and room,
-the event ID of the last event the homeserver returned from `send_signed`.
-Before signing, the client MUST verify that the draft's `prev_events` list
-contains that event ID, and MUST refuse a draft that does not; the homeserver
-MUST include it when building the draft. Direct inclusion is enough: the client
-does not need the DAG, which `/sync` may not supply in full. The floor advances
-only after `send_signed` confirms the event, so an abandoned or rejected draft
-never becomes the head. If a confirmed event later proves unavailable, the
-client MUST refuse to sign from an earlier floor and report the loss; it MAY
-fall back only with the user's explicit consent. A custodian that falsely
-acknowledges an event and then drops it can still deny service; the client must
-not silently roll back. The floor is per device; one device's head says nothing
-about another's. The draft carries one redundant `prev_events` edge, using one
-of the 20 slots. The client SHOULD also refuse a draft whose `auth_events` cite
+```http
+POST /_matrix/client/unstable/tk.nutra.pid/event_draft
+```
+
+The body contains `room_id` when applicable, `type`, `content`, an optional
+`state_key`, `transaction_id` and `device_certificate`. The response is
+`{"event": <event signing object>}`, with the homeserver's choice of `sender`,
+`origin_server_ts`, `depth`, `prev_events`, `auth_events` and `hashes`, and no
+`event_id`, `signatures` or `unsigned`. The client MUST verify that the room,
+sender, type, state key and content match what it retained, MUST verify the
+content hash, MUST apply the device floor and the same stale-epoch check below,
+and MUST authorize the content under its normal UI policy before signing and
+submitting through `send_signed`. Assisted mode gives the custodian back the
+choice of tip; the device floor is then the only defence against a stale one.
+Both modes need the device online when it signs; offline clients may prepare
+content, but cannot pre-sign its eventual DAG position.
+
+**Device floor.** A client MUST retain, per `(user, device_id)` and room, the
+event ID of the last event the homeserver returned from `send_signed`. Every
+event it signs MUST list that ID in `prev_events`, and in assisted mode it MUST
+refuse a draft that does not. Direct inclusion is enough: the client does not
+need the full DAG. The floor advances only after `send_signed` confirms the
+event, so an abandoned or rejected event never becomes the head. If a confirmed
+event later proves unavailable, the client MUST refuse to sign from an earlier
+floor and report the loss; it MAY fall back only with the user's explicit
+consent. A custodian that falsely acknowledges an event and then drops it can
+still deny service; the client must not silently roll back. The floor is per
+device; one device's head says nothing about another's. It uses one of the 20
+`prev_events` slots. The client SHOULD also refuse to cite `auth_events` for
 older epochs than the newest it has observed for those principals; that check
-depends on `/sync`, which the custodian supplies, so it is a heuristic, not a
+depends on the bundle, which the custodian supplies, so it is a heuristic, not a
 protocol guarantee.
 
 - In room version N rooms, events and state carry principals. Clients render a
@@ -1011,21 +1053,22 @@ protocol guarantee.
 
 <!-- markdownlint-disable MD013 -->
 
-| Alternative                                                                                   | Why it is not used                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                                                                                                                                        |
-| Merkle Mountain Range over links, with taint flags                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.                                                                                                                          |
-| Online keys may sign routine rotations                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                                                                                                                                               |
-| Custodian-only signatures for user events                                                     | Let a rogue custodian invent arbitrary user events. This room version requires a certified, non-escrowed device co-signature; clients, bridges and automation must support it.                                                                                                                  |
-| Device signature over the custodian signature, not the shared envelope                        | The device already signs `prev_events`, `auth_events`, `content` and `origin_server_ts`, so covering the custodian signature protects no field the custodian could otherwise change. The custodian still chooses the tip before either signature exists, so placement and replay are unchanged. |
-| Reusing Matrix cross-signing signatures for the device certificate                            | The `DeviceKeys` object embeds `user_id`, and a user's `display_user_id` changes when they move. Signatures over the old ID stop matching, breaking the continuity the master key exists to provide. It is also larger, and repeated on every event.                                            |
-| Hash principals everywhere, including the client-server API and server names                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                                                                                                                                          |
-| Proof-of-work on links                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                                                                                                                                              |
-| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                                                                                                                                          |
-| Burns that need only a parent at the right height                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                                                                                                                                           |
-| Witnesses that receipt each link, as in KERI                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                                                                                                                                             |
-| Multi-link first introductions                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                                                                                                                                                 |
-| Epoch events signed only by the principal or its custodian                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                                                                                                                                              |
+| Alternative                                                                                   | Why it is not used                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                                                                                                                                           |
+| Merkle Mountain Range over links, with taint flags                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.                                                                                                                             |
+| Online keys may sign routine rotations                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                                                                                                                                                  |
+| Custodian-only signatures for user events                                                     | Let a rogue custodian invent arbitrary user events. This room version requires a certified, non-escrowed device co-signature; clients, bridges and automation must support it.                                                                                                                     |
+| Device signature over the custodian signature, not the shared envelope                        | The device already signs every envelope field, so covering the custodian signature protects no field the custodian could change. It would also force the custodian to sign first, which brings back the draft round trip that client-built events (§9) remove. Placement and replay are unchanged. |
+| Custodian-proposed drafts as the only signing flow                                            | The custodian then chooses the tip the device signs, and every send costs an extra round trip. Kept only as assisted mode for clients that cannot resolve room state.                                                                                                                              |
+| Reusing Matrix cross-signing signatures for the device certificate                            | The `DeviceKeys` object embeds `user_id`, and a user's `display_user_id` changes when they move. Signatures over the old ID stop matching, breaking the continuity the master key exists to provide. It is also larger, and repeated on every event.                                               |
+| Hash principals everywhere, including the client-server API and server names                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                                                                                                                                             |
+| Proof-of-work on links                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                                                                                                                                                 |
+| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                                                                                                                                             |
+| Burns that need only a parent at the right height                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                                                                                                                                              |
+| Witnesses that receipt each link, as in KERI                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                                                                                                                                                |
+| Multi-link first introductions                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                                                                                                                                                    |
+| Epoch events signed only by the principal or its custodian                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                                                                                                                                                 |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1188,13 +1231,14 @@ junk join today. Relays require a joined sender.
      breach-recovery mechanism.
 2. **Retired-key branches and event placement.** A retired online key alone
    cannot forge an ordinary user event: §5.2.1 also requires a certified device
-   signature. A hostile custodian can still choose an old `prev_events` and
-   `auth_events` tip before asking the device to sign, and a genuine event
-   signed before a partition can be replayed later. Both are validly signed
-   historical branches. Telling a deliberately stale placement from a
-   legitimately delayed event requires a breach boundary or room-checkpoint rule
-   in state resolution; that rule would trade away some late events. G1 records
-   this remaining placement gap.
+   signature. Since the device builds its own envelope (§5.2.1, §9), the
+   custodian no longer picks the tip the device signs, but it still supplies the
+   device's view of the room and can serve a stale one, and a genuine event
+   signed before a partition can be withheld and replayed later. Both yield
+   validly signed historical branches. Telling a deliberately stale placement
+   from a legitimately delayed event requires a breach boundary or
+   room-checkpoint rule in state resolution; that rule would trade away some
+   late events. G1 records this remaining placement gap.
 
    **Per-signer event chains (candidate).** Give each signer a linear chain of
    the events it signs in a room: a per-device chain for each

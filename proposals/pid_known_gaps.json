@@ -24,7 +24,7 @@
         "The device signs that exact envelope, unaware that the custodian selected a historical tip.",
         "The event has valid device and custodian signatures and competes in state resolution when the branch and current frontier are merged."
       ],
-      "expected_current_behavior": "A validly co-signed event is accepted on the custodian-selected old branch. The device signature prevents invention and post-signature re-anchoring, but it does not show that the device saw the room's current tip.",
+      "expected_current_behavior": "A validly co-signed event is accepted on the custodian-selected old branch. The device signature prevents invention and post-signature re-anchoring, but it does not show that the device's view, which the custodian supplies, was the room's current tip.",
       "test_scope": "The harness signs the full event as the user device after constructing it from the old branch snapshot. It does not model the user's ability to independently check that the custodian supplied the current DAG tip, nor room state resolution at merge."
     },
     {
