@@ -4,11 +4,12 @@
 This is not room-version N authorization. It models only the graph predicates
 the proposal would need with a separate m.room.server_seal state event:
 
-  - only the server may send a seal, and each seal descends from the previous;
+  - only the server may send a seal, signed under an epoch at least as high;
+  - each seal descends from the previous seal;
   - an event signed by that server below the seal's sealed_height contributes
     only if it is in the seal's causal past;
   - a relay advancement neither seals nor erases an existing seal;
-  - Pass 0 resolves seals by the highest sealed_height;
+  - Pass 0 resolves seals by the highest unambiguous sealed_height;
   - a separate device root's generation bump invalidates old certificates.
 
 Running the file checks those predicates. It does not model event auth, state
@@ -54,15 +55,26 @@ def is_ancestor(ancestor: str, event: Event, events: Dict[str, Event]) -> bool:
     return ancestor in ancestors(event.eid, events)
 
 
-def latest_seal(signer: str, events: Iterable[Event]) -> Optional[Event]:
-    seals = [
-        ev
-        for ev in events
-        if ev.signer == signer and ev.seal and ev.sealed_height is not None
-    ]
-    if not seals:
-        return None
-    return max(seals, key=lambda ev: ev.sealed_height or 0)
+def seal_auth_ok(seal: Event) -> bool:
+    """A seal must be signed under an epoch at least as high as it seals."""
+    return (
+        seal.seal
+        and seal.sealed_height is not None
+        and seal.signer_height >= seal.sealed_height
+    )
+
+
+def resolve_seal(seals: Iterable[Event]) -> Optional[Event]:
+    """Highest unambiguous seal; a tie at that height falls back one level."""
+    by_height: Dict[int, List[Event]] = {}
+    for ev in seals:
+        if ev.seal and ev.sealed_height is not None:
+            by_height.setdefault(ev.sealed_height, []).append(ev)
+    for height in sorted(by_height, reverse=True):
+        candidates = by_height[height]
+        if len(candidates) == 1:
+            return candidates[0]
+    return None
 
 
 def cutover_allows(ev: Event, seal: Optional[Event], events: Dict[str, Event]) -> bool:
@@ -99,8 +111,12 @@ def run() -> int:
     relay1 = Event("$relay1", ("$e0",), "R", 1)
     relay2 = Event("$relay2", ("$relay1",), "R", 2)
     seal2 = Event("$seal2", ("$seal1",), "S", 2, sealed_height=2, seal=True)
-    events = {ev.eid: ev for ev in (e0, m0, seal1, evil, other, relay1, relay2, seal2)}
-    newest = latest_seal("S", events.values())
+    seal2b = Event("$seal2b", ("$seal1",), "S", 2, sealed_height=2, seal=True)
+    seal_low = Event("$seallow", ("$m0",), "S", 0, sealed_height=1, seal=True)
+    events = {
+        ev.eid: ev for ev in (e0, m0, seal1, evil, other, relay1, relay2, seal2, seal2b)
+    }
+    newest = resolve_seal((seal1, seal2))
 
     checks = [
         (
@@ -130,8 +146,16 @@ def run() -> int:
             is_ancestor(seal1.eid, seal2, events),
         ),
         (
-            "the latest seal resolves by sealed_height",
+            "the highest unambiguous seal wins",
             newest is not None and newest.eid == "$seal2",
+        ),
+        (
+            "a seal under a lower epoch is rejected",
+            not seal_auth_ok(seal_low),
+        ),
+        (
+            "a same-height conflict retains the previous seal",
+            resolve_seal((seal1, seal2, seal2b)) is seal1,
         ),
         (
             "an old certificate is rejected at the new generation",

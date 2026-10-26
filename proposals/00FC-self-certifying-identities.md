@@ -942,17 +942,23 @@ signed field. This interface requires the device to be online when it signs the
 room-specific envelope; offline clients may prepare content, but cannot pre-sign
 its eventual DAG position.
 
-**Client draft floor.** Each `(user, device_id)` pair has its own last confirmed
-event per room: the last event the custodian accepted through `send_signed`.
-Before signing, the client MUST verify that the draft's `prev_events` list
-contains that event ID, and MUST refuse a draft that does not. Membership in the
-list is enough: the client does not need the room DAG, and the referenced event
-exists because the custodian confirmed it. The floor is per device; one device's
-head says nothing about another's. The draft carries one redundant `prev_events`
-edge, using one of the 20 slots. The client SHOULD also refuse a draft whose
-`auth_events` cite older epochs than the newest it has observed for those
-principals; that check depends on `/sync`, which the custodian supplies, so it
-is a heuristic, not a protocol guarantee.
+**Client draft floor.** A client MUST retain, per `(user, device_id)` and room,
+the event ID of the last event the homeserver returned from `send_signed` (or
+that the client observed as its own via `/sync`). Before signing, the client
+MUST verify that the draft's `prev_events` list contains that event ID, and MUST
+refuse a draft that does not; the homeserver MUST include it when building the
+draft. Direct inclusion is enough: the client does not need the DAG, which
+`/sync` may not supply in full. The floor advances only after `send_signed`
+confirms the event, so an abandoned or rejected draft never becomes the head. If
+a confirmed event later proves unavailable, the client MAY fall back to its
+previous confirmed head and report the loss. A custodian that falsely
+acknowledges an event and then drops it can still deny service; this rule
+prevents the client from wedging itself, not the custodian from censoring. The
+floor is per device; one device's head says nothing about another's. The draft
+carries one redundant `prev_events` edge, using one of the 20 slots. The client
+SHOULD also refuse a draft whose `auth_events` cite older epochs than the newest
+it has observed for those principals; that check depends on `/sync`, which the
+custodian supplies, so it is a heuristic, not a protocol guarantee.
 
 - In room version N rooms, events and state carry principals. Clients render a
   user from the room's `m.room.user_epoch` for them: `display_user_id`, with
@@ -1201,19 +1207,24 @@ junk join today. Relays require a joined sender.
      carry the head, and room auth must require later events to descend from the
      rotation.
 
-   **Self-sealing rotation.** A separate state event avoids tying the seal to a
-   single epoch event. `m.room.server_seal`, with `state_key` set to the server
-   principal and content `{sealed_height}`, may be sent only by the server
-   itself. Each seal MUST descend from that server's previous seal; ancestry is
-   transitive, so the latest seal covers everything the earlier ones covered.
-   Pass 0 resolves seals by the highest `sealed_height`. An event signed by the
-   server at height `j` fails authorization, at receipt and in iterative auth,
-   if the resolved seal has `sealed_height > j` and the event is not an ancestor
-   of that seal. The server MUST persist its old-height sends before publishing
-   a seal. This removes the seal-only epoch event and same-height ordering:
-   relays and seals no longer interact. The cost falls only on that server's own
-   unmerged events. Rooms without the seal still accept the old height, and the
-   rule proves inclusion in the seal's causal past, not signing time. The graph
+   **Self-sealing rotation (`m.room.server_seal`).** A separate state event
+   keeps epoch relay and sealing orthogonal: a later relayed advancement of
+   `m.room.server_epoch` does not replace it. `m.room.server_seal` has
+   `state_key` set to the server principal and content `{sealed_height}`. Only
+   the subject server may send it, and it MUST be signed under that server's
+   active `m.room.server_epoch` at a height at least `sealed_height`; a retired
+   key at a lower height cannot forge a higher seal. Each seal MUST cite and
+   descend from the previous seal, so ancestry is transitive. Pass 0 resolves
+   seals by the highest `sealed_height`; if two incomparable seals have the same
+   height, retain the last unambiguous seal or freeze the seal update, and never
+   choose by `event_id`. An event signed by the server at height `j` fails
+   authorization, at receipt and in iterative auth, if the resolved seal has
+   `sealed_height > j` and the event is not an ancestor of that seal. Before
+   publishing a seal, the server MUST persist its old-height sends and choose
+   `prev_events` so every event it signed in the room is an ancestor, merging
+   forward extremities first. The cost falls only on that server's own unmerged
+   events. Rooms without the seal still accept the old height, and the rule
+   proves inclusion in the seal's causal past, not signing time. The graph
    predicates are prototyped in `pid_cutover.py`; that script is not
    room-version authorization.
 
@@ -1275,19 +1286,25 @@ junk join today. Relays require a joined sender.
 
    **Separate device-root state, without changing the link.** Put
    `m.room.device_root` in the room, with `state_key` set to the user principal
-   and content `{self_signing_key, generation, master_signature}`. The master
-   signature is checked against the link's master key, so any joined member can
-   relay it, as with links. Device roots resolve by the highest generation. Two
-   different statements at the same generation are master-key equivocation:
-   reject both and fall back to the previous generation rather than burning the
-   principal. The master key alone may authorize the update, because the
-   custodian does not hold it and a thief who does can already certify devices;
-   the rule only adds the ability to revoke the real ones. The epoch event's
-   semantics are untouched. Device certificates must chain to the committed
-   self-signing key. This revokes old certificates at the tip without touching
-   §2, but still shares G1's stale-room limit: a branch that has not seen the
-   update accepts the old certificate. The generation predicate is in the same
-   prototype.
+   and content
+   `{self_signing_key, generation, previous_root, master_signature}`. The master
+   signature covers `{principal, generation, previous_root, self_signing_key}`
+   and is checked against the link's master key, so any joined member can relay
+   it, as with links. `generation` MUST be exactly the previous generation plus
+   one, and `previous_root` MUST name the event being replaced. Device roots
+   resolve by the highest generation; two conflicting statements at the same
+   generation are master-key equivocation, so retain the previous root rather
+   than burning the principal, and never choose by `event_id`. The master key
+   alone may authorize the update, because the custodian does not hold it. That
+   covers device-key compromise, but not a stolen master key: a thief who holds
+   it can sign generations too, and can keep conflicting to freeze the root.
+   Surviving that case still requires $K_{\text{rot}}$ co-signing; the device
+   root does not pretend the static master key identifies a winner. The epoch
+   event's semantics are untouched. Device certificates must chain to the
+   committed self-signing key. This revokes old certificates at the tip without
+   touching §2, but still shares G1's stale-room limit: a branch that has not
+   seen the update accepts the old certificate. The generation predicate is in
+   the same prototype.
 
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
@@ -1683,10 +1700,12 @@ run event auth, and these rows are not room-version conformance.
 | 4   | a relay advancement does not seal                    | PASS    |
 | 5   | a later relay does not erase the seal                | PASS    |
 | 6   | a new seal descends from the previous seal           | PASS    |
-| 7   | the latest seal resolves by sealed_height            | PASS    |
-| 8   | an old certificate is rejected at the new generation | PASS    |
-| 9   | the current certificate is accepted                  | PASS    |
-| 10  | a generation bump advances by exactly one            | PASS    |
+| 7   | the highest unambiguous seal wins                    | PASS    |
+| 8   | a seal under a lower epoch is rejected               | PASS    |
+| 9   | a same-height conflict retains the previous seal     | PASS    |
+| 10  | an old certificate is rejected at the new generation | PASS    |
+| 11  | the current certificate is accepted                  | PASS    |
+| 12  | a generation bump advances by exactly one            | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 

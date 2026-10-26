@@ -111,15 +111,15 @@
       "status": "candidate_mitigation",
       "executable": false,
       "preconditions": [
-        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height}; only the server may send it, and each seal descends from the previous seal.",
-        "Pass 0 resolves seals by the highest sealed_height."
+        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height}; only the server may send it, it is signed under an active m.room.server_epoch at height >= sealed_height, and each seal descends from the previous seal.",
+        "Pass 0 resolves seals by the highest sealed_height; same-height incomparable seals retain the previous seal and are never chosen by event_id."
       ],
       "attack": [
         "A holder of retired key K0 signs an event after a seal at height h and attaches it to a branch outside the seal's causal past.",
         "A later relay advancement replaces the epoch state and the seal is lost, or a same-height epoch tie-break drops the seal."
       ],
       "expected_current_behavior": "Room version N has no seal state. The retired-key event is accepted where the room has not otherwise rejected it, and epoch advancement does not carry the server's causal past.",
-      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and four checks: a post-seal K0 event outside the seal is rejected for messages and state; an honest K0 event in the seal's ancestry survives; a relay advancement at a higher epoch does not erase the seal; and a competing seal resolves by the highest sealed_height, not the smallest event ID. The rule proves inclusion in the seal's causal past, not signing time."
+      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and four checks: a post-seal K0 event outside the seal is rejected for messages and state; an honest K0 event in the seal's ancestry survives; a relay advancement at a higher epoch does not erase the seal; and a competing seal resolves by the highest sealed_height, not the smallest event ID. Also check that a seal signed under a lower epoch is rejected, and a same-height conflict retains the previous seal. The rule proves inclusion in the seal's causal past, not signing time."
     }
   ]
 }
