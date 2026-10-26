@@ -1299,20 +1299,32 @@ junk join today. Relays require a joined sender.
    signature covers `{principal, generation, previous_root, self_signing_key}`
    and is checked against the link's master key, so any joined member can relay
    it, as with links. `generation` MUST be exactly the previous generation plus
-   one, and `previous_root` MUST name the event being replaced. Device roots
-   resolve by the highest generation; two conflicting statements at the same
-   generation are master-key equivocation, so retain the previous root rather
-   than burning the principal, and never choose by `event_id`. The master key
-   alone may authorize the update, because the custodian does not hold it. That
-   covers device-key compromise, but not a stolen master key: a thief who holds
-   it can sign generations too, and can keep conflicting to freeze the root.
-   Surviving that case still requires $K_{\text{rot}}$ co-signing; the device
-   root does not pretend the static master key identifies a winner. The epoch
-   event's semantics are untouched. Device certificates must chain to the
-   committed self-signing key. This revokes old certificates at the tip without
-   touching §2, but still shares G1's stale-room limit: a branch that has not
-   seen the update accepts the old certificate. The generation predicate is in
-   the same prototype.
+   one, and `previous_root` MUST name the last unambiguous root, which must also
+   be in the new root's ancestry. A root MUST NOT include any event unique to a
+   rejected generation in that ancestry. Device roots resolve by the highest
+   unambiguous generation; two conflicting statements at the same generation are
+   master-key equivocation, so retain the previous root rather than burning the
+   principal, and never choose by `event_id`.
+
+   A same-generation conflict therefore freezes the device root at the last
+   unambiguous root. Because `generation` advances by exactly one, a new root
+   cannot skip the conflicted generation; recovery is a `m.room.user_epoch`
+   advance signed with $K_{\text{rot}}$, which raises the device-root generation
+   floor and re-anchors the root. This is deliberate: a conflict at one
+   generation can only come from master-key equivocation or a client fault, and
+   both cases need the rotation key that a master-key thief lacks.
+
+   The master key alone may authorize an ordinary update, because the custodian
+   does not hold it. That covers device-key compromise, but not a stolen master
+   key: a thief who holds it can sign generations too, and can keep conflicting
+   to freeze the root. Surviving that case still requires $K_{\text{rot}}$
+   co-signing; the device root does not pretend the static master key identifies
+   a winner. The epoch event's semantics are untouched. Device certificates must
+   chain to the committed self-signing key. This revokes old certificates at the
+   tip without touching §2, but still shares G1's stale-room limit: a branch
+   that has not seen the update accepts the old certificate. The prototype's
+   `generation_bump` encodes the strict `+ 1`; the root resolver is the next
+   extension.
 
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
