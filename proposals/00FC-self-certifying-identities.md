@@ -1166,13 +1166,14 @@ junk join today. Relays require a joined sender.
    in state resolution; that rule would trade away some late events. G1 records
    this remaining placement gap.
 
-   **Per-author event chains (candidate).** Give each signer a linear chain of
-   the events it signs in a room: a device for a user, and the server for every
-   event it signs, including user-authored events where it is the custodian.
-   Every event cites the signer's previous event in that room, and the signature
-   covers the pointer. This preserves that signer's causal order and turns two
-   events citing the same predecessor into in-DAG fork evidence, but only when
-   both successors are observed.
+   **Per-signer event chains (candidate).** Give each signer a linear chain of
+   the events it signs in a room: a per-device chain for each
+   `(user, device_id)`, and a per-server chain covering every event that server
+   signs, including custodian signatures on user-authored events. Every event
+   cites the signer's previous event in that room, and the signature covers the
+   pointer. This preserves that signer's causal order and turns two events
+   citing the same predecessor into in-DAG fork evidence, but only when both
+   successors are observed.
 
    Two narrower properties follow, both conditional:
    - **Device floor.** Once the device's head descends from a room event that
