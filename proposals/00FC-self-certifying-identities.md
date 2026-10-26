@@ -942,14 +942,18 @@ signed field. This interface requires the device to be online when it signs the
 room-specific envelope; offline clients may prepare content, but cannot pre-sign
 its eventual DAG position.
 
-**Client draft floor.** Before signing a draft, the client MUST verify that the
-draft's `prev_events` descend from its own last signed event in that room, and
-MUST refuse a draft that would place the new event before it. It SHOULD also
-refuse a draft whose `auth_events` cite older epochs than the newest it has
-observed for those principals. The first check is enforceable by the client
-alone and protects an honest device from a custodian-chosen stale tip. The
-second depends on `/sync`, which the custodian supplies, so it is a heuristic,
-not a protocol guarantee.
+**Client draft floor.** Each `(user, device_id)` pair has its own last signed
+event per room. Before signing a draft, the client MUST verify that the draft's
+`prev_events` include that event or a descendant of it, by walking `prev_events`
+from each referenced event back through the room DAG it has stored, and MUST
+refuse a draft that would place the new event before it. A descent check that
+cannot reach the stored event fails closed. The floor is per device: one
+device's head says nothing about another's. The client SHOULD also refuse a
+draft whose `auth_events` cite older epochs than the newest it has observed for
+those principals. The first check is enforceable by the client alone and
+protects an honest device from a custodian-chosen stale tip. The second depends
+on `/sync`, which the custodian supplies, so it is a heuristic, not a protocol
+guarantee.
 
 - In room version N rooms, events and state carry principals. Clients render a
   user from the room's `m.room.user_epoch` for them: `display_user_id`, with
