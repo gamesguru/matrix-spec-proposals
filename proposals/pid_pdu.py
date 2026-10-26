@@ -210,8 +210,19 @@ def req(x: Optional[T], what: str) -> T:
 
 def unb64(s: str) -> bytes:
     import base64
+    import binascii
 
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    if not isinstance(s, str):
+        raise Invalid("base64url value is not a string")
+    try:
+        decoded = base64.b64decode(
+            s + "=" * (-len(s) % 4), altchars=b"-_", validate=True
+        )
+    except (binascii.Error, ValueError) as ex:
+        raise Invalid("invalid base64url encoding") from ex
+    if p.b64u(decoded) != s:
+        raise Invalid("non-canonical base64url encoding")
+    return decoded
 
 
 def principal_digest(s: str) -> bytes:
@@ -947,8 +958,46 @@ def run():
         ),
         False,
     )
+    malformed_cert = R.build(
+        "m.room.message",
+        alice,
+        {"msgtype": "m.text", "body": "bad certificate"},
+        SA,
+        1,
+        on1,
+    )
+    malformed_cert["tk.nutra.device_certificate"]["device_key"] = "!"
+    malformed_cert = sign(malformed_cert, SA, 1, on1)
+    attempt(
+        R,
+        "P1 malformed device certificate is rejected",
+        malformed_cert,
+        False,
+    )
 
     # --- P2: migration to server B -----------------------------------------
+    changed_msk_link = p.make_rotation(
+        U0,
+        p.USR_ROT1,
+        p.commitment(p.pub(p.USR_ROT2)),
+        custodian=B0.digest,
+        msk=p.pub(p.USR_ROT2),
+        mxid="@alice:second.example.net",
+    )
+    attempt(
+        R,
+        "P2 custodian cannot replace Alice's master key in a migration link",
+        R.build(
+            USER_EPOCH,
+            alice,
+            user_epoch_content([changed_msk_link], [B0]),
+            SB,
+            0,
+            onB,
+            state_key=alice,
+        ),
+        False,
+    )
     mig = R.build(
         USER_EPOCH, alice, user_epoch_content([U1], [B0]), SB, 0, onB, state_key=alice
     )
@@ -1526,10 +1575,9 @@ def run():
     ]
     for vid, why in spec_gaps:
         C.gap(vid, None, why)
-    C.expect(
-        "SPEC gaps are still declared in pid_known_gaps.json",
-        all(vid in declared for vid, _ in spec_gaps),
-    )
+    missing = [vid for vid, _ in spec_gaps if vid not in declared]
+    if missing:
+        raise RuntimeError(f"pid_known_gaps.json is missing SPEC vectors: {missing}")
 
     # --- P6: redaction keeps what auth needs -------------------------------
     for label, (_, ev) in (

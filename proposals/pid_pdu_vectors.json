@@ -339,9 +339,9 @@
     },
     {
       "step": "alice moves to B (user epoch advance, signer_links)",
-      "event_id": "$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI",
-      "reference_hash_hex": "b51587e331f36d62bc202f2a4d7b82a11d1ea6ad218f822aef3f9c7d14c03702",
-      "content_hash": "Q7yZyAAKVKpAzfbIls1pKFXnyxp3skVUrXk77MhLIMY",
+      "event_id": "$THjE_fODTEL6zsvYV0BXRi7HFJwWkE5X5sceZaswY8g",
+      "reference_hash_hex": "4c78c4fdf3834c42facecbd8574057462ec7149c16904e57e6c71e65ab3063c8",
+      "content_hash": "coxiejMiai7QHgjBnRBUOJxDCjaZ6qvmKKg6qJdc0gE",
       "pdu": {
         "type": "m.room.user_epoch",
         "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
@@ -359,7 +359,7 @@
             "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
           ]
         },
-        "origin_server_ts": 1792860000010,
+        "origin_server_ts": 1792860000012,
         "depth": 9,
         "prev_events": ["$jx5pDNbVyNRSIUMP-RloqO6mzUm0rj3F_wVOi5Okuuw"],
         "auth_events": [
@@ -372,20 +372,20 @@
         "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
         "room_id": "!1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI",
         "hashes": {
-          "sha256": "Q7yZyAAKVKpAzfbIls1pKFXnyxp3skVUrXk77MhLIMY"
+          "sha256": "coxiejMiai7QHgjBnRBUOJxDCjaZ6qvmKKg6qJdc0gE"
         },
         "signatures": {
           "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
-            "ed25519:0": "12Za0GDRoXkfh1OeWQCm11ZsDo1vzAjyBmmUYRChydVcixJ_XH0IMM6idio_1_OAl5MkfqqBPtO5p31bT_rLDg"
+            "ed25519:0": "opKX2n13W8DNcMSgfsVghhj09QBKjHirouW2I2RJ8buYCmoMFy4QlmQd20QAYbDbQEZ5y0W71r4kRbSrEX1eDg"
           }
         }
       }
     },
     {
       "step": "server B epoch (genesis, signer_links)",
-      "event_id": "$AgAAI-DYz_EQvchu6DKLi2gwnsF3ouhsqr6lbMraDDg",
-      "reference_hash_hex": "02000023e0d8cff110bdc86ee8328b8b68309ec177a2e86caabea56ccada0c38",
-      "content_hash": "W01oRrszEVb8vltCS3iP4gbbdbD0G0k_9gDv7ch33qI",
+      "event_id": "$IgwjgPTx2Ny2vSTaaDrxXSiMo3j0XGm2jFRlrbnmWHg",
+      "reference_hash_hex": "220c2380f4f1d8dcb6bd24da683af15d288ca378f45c69b68c5465adb9e65878",
+      "content_hash": "N_JitnwyPIH4CNEpJaO5rk-FOEI1qSasJkSA31NzORc",
       "pdu": {
         "type": "m.room.server_epoch",
         "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
@@ -402,32 +402,32 @@
             "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
           ]
         },
-        "origin_server_ts": 1792860000013,
+        "origin_server_ts": 1792860000015,
         "depth": 10,
-        "prev_events": ["$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI"],
+        "prev_events": ["$THjE_fODTEL6zsvYV0BXRi7HFJwWkE5X5sceZaswY8g"],
         "auth_events": [
           "$1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI",
           "$iioYgPJM13F7_MmXRCbVdBAL01eE5uFj-Y-LBoZj1c0",
           "$PBkFiPSIwwxlQTWACajnkHDKUunRwPmXyFVaXNWX3zI",
-          "$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI"
+          "$THjE_fODTEL6zsvYV0BXRi7HFJwWkE5X5sceZaswY8g"
         ],
         "state_key": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
         "room_id": "!1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI",
         "hashes": {
-          "sha256": "W01oRrszEVb8vltCS3iP4gbbdbD0G0k_9gDv7ch33qI"
+          "sha256": "N_JitnwyPIH4CNEpJaO5rk-FOEI1qSasJkSA31NzORc"
         },
         "signatures": {
           "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
-            "ed25519:0": "FWVywQswLM5Ec3WnXbys15J-Yt_yi6IP1v09XIfHHtKedqvd4ErbqV74ge4jwF4R5s1iPZm-SxEewOeFvnrDAA"
+            "ed25519:0": "RMOZ-_KFXGuahJ5h59Q4k5xDttZiG-8lw9jkyLyJbmIIJ-wdVXEeIgMf1p_nQVcSr1qPbmbte3aqaRU3p66gAQ"
           }
         }
       }
     },
     {
       "step": "alice rebinds to B",
-      "event_id": "$mkPIvuaNKA7O83EbpsIGWiNi-t2H6-adNhUZvn0RUgE",
-      "reference_hash_hex": "9a43c8bee68d280ecef3711ba6c2065a2362fadd87ebe69d361519be7d115201",
-      "content_hash": "YqmUd-CACdG6lJb8BvNiUEqni6gJiTDG7YnNrZQbkZY",
+      "event_id": "$XtKUP-w4HStjH2RhHUG_JehFGLwByVimUwiEVvB8rw0",
+      "reference_hash_hex": "5ed2943fec381d2b631f64611d41bf25e84518bc01c958a653088456f07caf0d",
+      "content_hash": "uGXwjq7tUr81KGhuXlhBgDPC2CKzgE0C_YILlk3Jj4Y",
       "pdu": {
         "type": "m.room.member",
         "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
@@ -435,15 +435,15 @@
           "membership": "join",
           "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo"
         },
-        "origin_server_ts": 1792860000016,
+        "origin_server_ts": 1792860000018,
         "depth": 11,
-        "prev_events": ["$AgAAI-DYz_EQvchu6DKLi2gwnsF3ouhsqr6lbMraDDg"],
+        "prev_events": ["$IgwjgPTx2Ny2vSTaaDrxXSiMo3j0XGm2jFRlrbnmWHg"],
         "auth_events": [
           "$1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI",
           "$iioYgPJM13F7_MmXRCbVdBAL01eE5uFj-Y-LBoZj1c0",
           "$PBkFiPSIwwxlQTWACajnkHDKUunRwPmXyFVaXNWX3zI",
-          "$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI",
-          "$AgAAI-DYz_EQvchu6DKLi2gwnsF3ouhsqr6lbMraDDg",
+          "$THjE_fODTEL6zsvYV0BXRi7HFJwWkE5X5sceZaswY8g",
+          "$IgwjgPTx2Ny2vSTaaDrxXSiMo3j0XGm2jFRlrbnmWHg",
           "$XsDL-VzOFu9uUle2H50bbfIZHHC3rZbpYpSmsQcT3jw",
           "$w1MtJEBoiD1w058poWg-1ssd5h64YUGFqW-vY-RkVBI"
         ],
@@ -457,23 +457,23 @@
           "device_key_signature": "U3FgBIjVAO1HB9w6Eq6eXG-NM1gC0DelacLjZqJq8iMBiO0VG_YBoz565s6pgkM7Y8RE44qudUOM3re0hY4oAQ"
         },
         "hashes": {
-          "sha256": "YqmUd-CACdG6lJb8BvNiUEqni6gJiTDG7YnNrZQbkZY"
+          "sha256": "uGXwjq7tUr81KGhuXlhBgDPC2CKzgE0C_YILlk3Jj4Y"
         },
         "signatures": {
           "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4": {
-            "ed25519:TEST51": "4e6Jt-QcdeJdBIEAEIcWeEq1Enmn3jJa0KZPSaEz26edPuwttziSQ7X5NeO0pjCfcXRUQcWpT5QdJF9_g4TkAQ"
+            "ed25519:TEST51": "HZj_WrdQ5cwU262wAIvhLlxeHn4upa2qM0Hn_x6_64pAHyJbcn4k7XIqGLbRKUtjUtPpHNNLIBuBkTrkQ9HsAw"
           },
           "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
-            "ed25519:0": "PoJieetkJjSrjGNFKIVfkcNV2kQdJqCgsI9GJTABcZNV9_9cBQpdRxa_pgakPYtieUld5hVtrUgTXlt4128HBw"
+            "ed25519:0": "xKCtuY414BJdiLubhjzE6oxcGlmZe_ubIy6EX6hWjGi2Phbyyk26N9xxc3Mg0GPfRppcYRnJWqk51S-fnykRBA"
           }
         }
       }
     },
     {
       "step": "message via B",
-      "event_id": "$gw1rQDjc6AjJ9EAjK4hTDrvtZJGQ-9ZW1IST_Q-CkFk",
-      "reference_hash_hex": "830d6b4038dce808c9f440232b88530ebbed649190fbd656d48493fd0f829059",
-      "content_hash": "FhxuB3c0-GLuvk5wKKSYQnnuCgrJNIx8NhRkTEi--Yo",
+      "event_id": "$snpHjy6kO8HIO048tywFsRwdcm1HUf7Lq4UArABhEBs",
+      "reference_hash_hex": "b27a478f2ea43bc1c83b4e3cb72c05b11c1d726d4751fecbab8500ac0061101b",
+      "content_hash": "gDPMgm-sX1wRMaPCaWJdT1PWe0ER9oEpok_3wSWcEE8",
       "pdu": {
         "type": "m.room.message",
         "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
@@ -481,15 +481,15 @@
           "msgtype": "m.text",
           "body": "hello from B"
         },
-        "origin_server_ts": 1792860000017,
+        "origin_server_ts": 1792860000019,
         "depth": 12,
-        "prev_events": ["$mkPIvuaNKA7O83EbpsIGWiNi-t2H6-adNhUZvn0RUgE"],
+        "prev_events": ["$XtKUP-w4HStjH2RhHUG_JehFGLwByVimUwiEVvB8rw0"],
         "auth_events": [
           "$1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI",
           "$iioYgPJM13F7_MmXRCbVdBAL01eE5uFj-Y-LBoZj1c0",
-          "$mkPIvuaNKA7O83EbpsIGWiNi-t2H6-adNhUZvn0RUgE",
-          "$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI",
-          "$AgAAI-DYz_EQvchu6DKLi2gwnsF3ouhsqr6lbMraDDg"
+          "$XtKUP-w4HStjH2RhHUG_JehFGLwByVimUwiEVvB8rw0",
+          "$THjE_fODTEL6zsvYV0BXRi7HFJwWkE5X5sceZaswY8g",
+          "$IgwjgPTx2Ny2vSTaaDrxXSiMo3j0XGm2jFRlrbnmWHg"
         ],
         "room_id": "!1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI",
         "tk.nutra.device_certificate": {
@@ -500,14 +500,14 @@
           "device_key_signature": "U3FgBIjVAO1HB9w6Eq6eXG-NM1gC0DelacLjZqJq8iMBiO0VG_YBoz565s6pgkM7Y8RE44qudUOM3re0hY4oAQ"
         },
         "hashes": {
-          "sha256": "FhxuB3c0-GLuvk5wKKSYQnnuCgrJNIx8NhRkTEi--Yo"
+          "sha256": "gDPMgm-sX1wRMaPCaWJdT1PWe0ER9oEpok_3wSWcEE8"
         },
         "signatures": {
           "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4": {
-            "ed25519:TEST51": "tx2kZZ2g0NqYebbHXLw4ajYsQ_-lE6Pa9HlqdT5zfb78N8KBHMFWLH9xyQ5jJ-EFtdXO2ATOsrkYtOWx5Um1CQ"
+            "ed25519:TEST51": "XbeTU_PRWgOP5JNF5poB0xPd1wKsu8YeNHLgZgJRVDGzBXnGYin31HrKKPXIyXw0F6Zg_gXWSsLSidrB7ywUCA"
           },
           "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
-            "ed25519:0": "1ATYPRj-LdB9q-jWpqa3Y-FilgYt1_x-RcyV2PmuZ_QNB6Gsp0qvMz1ez1-FM-W1ELZIrMjzgPKLcCuKB4W9Bw"
+            "ed25519:0": "dsBPwUcxDg60LdNU2wHBphytcZ6B2OjiGFO1mR7jW699-tJn5jy5hZQSvdj9-9YU9CRL5O6ZADDgJD_RJoLLBg"
           }
         }
       }
@@ -528,6 +528,16 @@
       "name": "P1 a second genesis introduction for server A is rejected (already introduced)",
       "pass": true,
       "detail": "rejected: genesis cannot have a parent"
+    },
+    {
+      "name": "P1 malformed device certificate is rejected",
+      "pass": true,
+      "detail": "rejected: invalid base64url encoding"
+    },
+    {
+      "name": "P2 custodian cannot replace Alice's master key in a migration link",
+      "pass": true,
+      "detail": "rejected: user master key changed"
     },
     {
       "name": "P2 alice's migration link, signed by new custodian B",
@@ -648,11 +658,6 @@
       "name": "G1 control: the same retired key is refused at the room's current tip",
       "pass": true,
       "detail": "rejected: not signed by the sender's custodian"
-    },
-    {
-      "name": "SPEC gaps are still declared in pid_known_gaps.json",
-      "pass": true,
-      "detail": ""
     },
     {
       "name": "P6 redacted server ACL keeps allow, deny",

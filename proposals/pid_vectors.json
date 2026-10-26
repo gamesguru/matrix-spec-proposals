@@ -110,6 +110,11 @@
       "detail": "accepted"
     },
     {
+      "name": "user rotation cannot replace its committed master key",
+      "pass": true,
+      "detail": "rejected: user master key changed"
+    },
+    {
       "name": "online key cannot sign a rotation",
       "pass": true,
       "detail": "rejected: revealed rotation key does not match commitment"

@@ -243,6 +243,8 @@ def verify_link(link: Link, parent: Optional[Link]) -> None:
         raise Invalid("rotation needs parent")
     if link.kind != parent.kind:
         raise Invalid("kind mismatch")
+    if link.kind == KIND_USER and link.msk != parent.msk:
+        raise Invalid("user master key changed")
     if link.height != parent.height + 1:
         raise Invalid("height must increment")
     if link.root != parent.principal:
@@ -707,6 +709,20 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
         "user genesis (unsigned, client commitment) verifies", verify_link, U0, None
     )
     C.accepts("user migration link verifies", verify_link, U1, U0)
+    changed_msk = make_rotation(
+        U0,
+        USR_ROT1,
+        commitment(pub(USR_ROT2)),
+        custodian=B0.digest,
+        msk=pub(USR_ROT2),
+        mxid="@alice:second.example.net",
+    )
+    C.rejects(
+        "user rotation cannot replace its committed master key",
+        verify_link,
+        changed_msk,
+        U0,
+    )
     stolen_online = make_rotation(
         A0,
         SRV_A_ONLINE0,

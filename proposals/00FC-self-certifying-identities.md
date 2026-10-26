@@ -144,6 +144,8 @@ bytes, and:
 - `height` is $P$'s plus one;
 - `root` equals $P$'s `root`, or $D(P)$ if $P$ is genesis;
 - `prev` equals $D(P)$;
+- for a user link, `master_key` is identical to $P$'s `master_key`, including
+  when the field is absent;
 - the revealed key hashes to $P$'s `next_commit`;
 - the rotation signature verifies.
 
@@ -443,6 +445,14 @@ non-escrowed device key for each sending principal. A custodian may refuse to
 send an event, but MUST NOT substitute its own signature for the required device
 signature.
 
+The certificate is repeated on every user event. In the example its compact JSON
+is 372 bytes, its signature entry 156, and the top-level field name 30, so
+co-signing adds about 560 bytes per user event: 72% over the same message
+without it. This allows verification without a local device-key cache, at the
+cost of that repeated federation data, which weighs more on short events. The
+stable device key and identifier also let observers correlate use of that device
+across rooms, in addition to the user's already stable principal.
+
 Device co-signing proves that a certified user device approved the event
 envelope. It does not prove that the device saw an honest or current room tip:
 the custodian supplies the proposed `prev_events` and `auth_events` before the
@@ -659,10 +669,12 @@ POST /_matrix/client/unstable/tk.nutra.pid/principal
 → { "principal": "@…", "links": ["<base64url L_0>"] }
 ```
 
-The returned genesis link MUST commit to `master_key`. A user without a
-supporting client and non-escrowed master/device keys cannot send as a user in
-room version N; the homeserver cannot create or escrow those keys on their
-behalf.
+The returned genesis link MUST commit to `master_key`. Before accepting it, the
+client MUST verify that the parsed link contains the supplied `master_key` and
+`next_commit`, and that the returned principal is the digest of that link. A
+user without a supporting client and non-escrowed master/device keys cannot send
+as a user in room version N; the homeserver cannot create or escrow those keys
+on their behalf.
 
 **Joining.** The joining server sends up to five events, each citing the
 previous:
@@ -734,7 +746,9 @@ again if its holder signs a link with a new `server_name`.
 
    Participating homeservers that observe the tombstone can prepare re-joins for
    their local members, but each user join requires that user's device
-   signature. Offline users cannot be silently re-joined by the server:
+   signature. Members without an available room-version-N client and device
+   cannot be re-joined by the server and lose access to the upgraded room until
+   they return with a signing device:
    - For a room with $M$ members across $S$ servers (e.g. 10,000 members across
      200 servers), server epoch introductions and advancements are shared per
      server ($2S \approx 400$ events). Each member requires a user epoch
@@ -1017,20 +1031,26 @@ room but cannot keep it. Closing this window needs witnesses (open problem 1).
 **Custodians.** A custodian can refuse service and controls the chain for users
 whose rotation key it holds. For ordinary events, it cannot forge user
 authorship without the non-escrowed device key. It can still choose the proposed
-event tip before asking the device to sign and can censor the event entirely.
-After a user moves, the old custodian's conflicted events fail (§6); events
-already accepted stay. While a key is frozen, authority sits with the custodian
-of the frozen epoch, which may be the party that caused the fork. That window
-lasts until a burn lands; sending one is mandatory.
+event tip before asking the device to sign and can censor the event entirely. A
+custodian holding the rotation key can also advance the user chain to a
+cooperating custodian; the old membership then requires a device-signed rebind.
+This can strand the user in a room, but does not let the new custodian forge
+user events. After a user moves, the old custodian's conflicted events fail
+(§6); events already accepted stay. While a key is frozen, authority sits with
+the custodian of the frozen epoch, which may be the party that caused the fork.
+That window lasts until a burn lands; sending one is mandatory.
 
 **Device-key compromise.** A compromised device key permits event forgery for as
 long as its certificate remains valid. Device certificates are self-contained
 and this room version defines no device-key revocation event, so a compromised
-device key cannot be invalidated within an existing principal. Because the
-master key is immutable in room version N, this proposal also does not define
-master-key recovery; a user who loses or compromises the master key must create
-a new principal. The custodian cannot replace the master key on its own, and
-MUST NOT hold any private key in the master/self-signing/device hierarchy.
+device key cannot be invalidated within an existing principal. Certifying a new
+device does not invalidate certificates already issued to other devices; a
+compromised device remains able to forge indefinitely. Preventing that requires
+creating a new principal and migrating, which loses identity continuity. Because
+the master key is immutable in room version N, this proposal also does not
+define master-key recovery; a user who loses or compromises the master key must
+create a new principal. The custodian cannot replace the master key on its own,
+and MUST NOT hold any private key in the master/self-signing/device hierarchy.
 
 **Display spoofing.** A principal can claim any `server_name` in its own chain.
 Clients see a name as verified only after §8 verification, and colliding display
@@ -1338,6 +1358,7 @@ have, and are printed as `SPEC`.
 | 2   | server rotation verifies                                                            | accepted                                                                      |
 | 3   | user genesis (unsigned, client commitment) verifies                                 | accepted                                                                      |
 | 4   | user migration link verifies                                                        | accepted                                                                      |
+| 4a  | user rotation cannot replace its committed master key                               | rejected: user master key changed                                             |
 | 5   | online key cannot sign a rotation                                                   | rejected: revealed rotation key does not match commitment                     |
 | 6   | tampered body fails rotation signature                                              | rejected: bad rotation signature                                              |
 | 7   | T1 ex-custodian burn below an up-to-date tip is stale                               | rejected: stale: fork below the room's established tip                        |
@@ -1380,7 +1401,9 @@ stands in for the state-before check.
 | 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI                    |
 | 2   | P1 create signed with the server's retired key is rejected                     | rejected: create not signed by creating server's current key         |
 | 3   | P1 a second genesis introduction for server A is rejected (already introduced) | rejected: genesis cannot have a parent                               |
+| 3a  | P1 malformed device certificate is rejected                                    | rejected: invalid base64url encoding                                 |
 | 4   | P2 alice's migration link, signed by new custodian B                           | accepted                                                             |
+| 4a  | P2 custodian cannot replace Alice's master key in a migration link             | rejected: user master key changed                                    |
 | 5   | P2 old custodian A can no longer send as alice                                 | rejected: custodian has no active server epoch                       |
 | 6   | P2 B cannot send for alice before B is introduced                              | rejected: custodian has no active server epoch                       |
 | 7   | P2 server B introduced (sender alice, now custodied by B)                      | accepted                                                             |
