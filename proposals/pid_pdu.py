@@ -19,7 +19,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, TypeVar
+from typing import Dict, List, Optional, Tuple, TypedDict, TypeVar
 
 import pid_ref as p
 from pid_ref import Invalid
@@ -28,6 +28,18 @@ ROOM_VERSION = "tk.nutra.pid.1"
 SERVER_EPOCH = "m.room.server_epoch"
 USER_EPOCH = "m.room.user_epoch"
 EPOCHS = (SERVER_EPOCH, USER_EPOCH)
+DEVICE_CERT_TAG = b"matrix-pid-device-cert-v1\x00"
+DEVICE_EVENT_TAG = b"matrix-pid-device-event-v1\x00"
+
+
+class DeviceCredentials(TypedDict):
+    master: p.Ed25519PrivateKey
+    self_signing: p.Ed25519PrivateKey
+    device: p.Ed25519PrivateKey
+    device_id: str
+
+
+DEVICE_CREDENTIALS: Dict[str, DeviceCredentials] = {}
 
 # Room v11/v12 redaction, plus section 4.3 of this MSC.
 KEEP_TOP = {
@@ -43,6 +55,7 @@ KEEP_TOP = {
     "prev_events",
     "auth_events",
     "origin_server_ts",
+    "tk.nutra.device_certificate",
 }
 FULL_CONTENT = {"m.room.create", SERVER_EPOCH, USER_EPOCH}
 KEEP_CONTENT = {
@@ -133,10 +146,55 @@ def event_id(ev: dict) -> str:
 
 def sign(ev: dict, server: str, height: int, sk) -> dict:
     e = copy.deepcopy(ev)
-    e.pop("signatures", None)
     e.pop("unsigned", None)
     e["hashes"] = {"sha256": content_hash(e)}
-    e["signatures"] = {server: {f"ed25519:{height}": p.b64u(sk.sign(signing_input(e)))}}
+    sigs = e.setdefault("signatures", {})
+    sigs[server] = {f"ed25519:{height}": p.b64u(sk.sign(signing_input(e)))}
+    return e
+
+
+def device_bundle(principal: str, master_sk, self_signing_sk, device_sk, device_id):
+    self_signing_key = p.b64u(p.pub(self_signing_sk))
+    device_key = p.b64u(p.pub(device_sk))
+    self_cert = {
+        "principal": principal,
+        "purpose": "self_signing",
+        "key": self_signing_key,
+    }
+    device_cert = {
+        "principal": principal,
+        "device_id": device_id,
+        "key": device_key,
+    }
+    return {
+        "device_id": device_id,
+        "device_key": device_key,
+        "self_signing_key": self_signing_key,
+        "self_signing_signature": p.b64u(
+            master_sk.sign(DEVICE_CERT_TAG + cjson(self_cert))
+        ),
+        "device_key_signature": p.b64u(
+            self_signing_sk.sign(DEVICE_CERT_TAG + cjson(device_cert))
+        ),
+    }
+
+
+def add_device_signature(ev: dict, principal: str, credentials: dict) -> dict:
+    e = copy.deepcopy(ev)
+    e["tk.nutra.device_certificate"] = device_bundle(
+        principal,
+        credentials["master"],
+        credentials["self_signing"],
+        credentials["device"],
+        credentials["device_id"],
+    )
+    e["hashes"] = {"sha256": content_hash(e)}
+    sig = credentials["device"].sign(DEVICE_EVENT_TAG + signing_input(e))
+    e["signatures"] = {
+        principal: {
+            f"ed25519:{credentials['device_id']}": p.b64u(sig),
+        }
+    }
     return e
 
 
@@ -311,6 +369,55 @@ class Room:
         pk = self.signer_key(ev, A, server)
         return any(p.verify_sig(pk, signing_input(ev), unb64(s)) for s in sigs.values())
 
+    def auth_device_signature(self, ev: dict, principal: str, master_key: bytes):
+        cert = ev.get("tk.nutra.device_certificate")
+        if not isinstance(cert, dict) or set(cert) != {
+            "device_id",
+            "device_key",
+            "self_signing_key",
+            "self_signing_signature",
+            "device_key_signature",
+        }:
+            raise Invalid("missing or malformed device certificate")
+        device_id = cert["device_id"]
+        if not isinstance(device_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9._-]{1,255}", device_id
+        ):
+            raise Invalid("bad device_id")
+        device_key = unb64(cert["device_key"])
+        self_signing_key = unb64(cert["self_signing_key"])
+        if len(device_key) != 32 or len(self_signing_key) != 32:
+            raise Invalid("bad device certificate key length")
+        self_cert = {
+            "principal": principal,
+            "purpose": "self_signing",
+            "key": cert["self_signing_key"],
+        }
+        device_cert = {
+            "principal": principal,
+            "device_id": device_id,
+            "key": cert["device_key"],
+        }
+        if not p.verify_sig(
+            master_key,
+            DEVICE_CERT_TAG + cjson(self_cert),
+            unb64(cert["self_signing_signature"]),
+        ):
+            raise Invalid("self-signing key is not certified by master key")
+        if not p.verify_sig(
+            self_signing_key,
+            DEVICE_CERT_TAG + cjson(device_cert),
+            unb64(cert["device_key_signature"]),
+        ):
+            raise Invalid("device key is not certified by self-signing key")
+        sig = ev.get("signatures", {}).get(principal, {}).get(f"ed25519:{device_id}")
+        if sig is None or not p.verify_sig(
+            device_key,
+            DEVICE_EVENT_TAG + signing_input(ev),
+            unb64(sig),
+        ):
+            raise Invalid("bad user-device event signature")
+
     # -- auth ---------------------------------------------------------------
     def auth_create(self, ev: dict):
         c = ev["content"]
@@ -337,6 +444,10 @@ class Room:
             for s in sigs.values()
         ):
             raise Invalid("create not signed by creating server's current key")
+        master_key = req(usr[-1].msk, "creator master_key")
+        if any(link.msk != master_key for link in usr):
+            raise Invalid("creator master_key changed or was omitted")
+        self.auth_device_signature(ev, ev["sender"], master_key)
 
     def auth_epoch_active(self, ev: dict, A: dict):
         t, sk, c, sender = ev["type"], ev["state_key"], ev["content"], ev["sender"]
@@ -355,6 +466,10 @@ class Room:
             if prev["content"]["status"] != "active":
                 raise Invalid("principal is burned")
             p.verify_slice(links, self.tip(prev))
+        if kind == p.KIND_USER:
+            master_key = req(links[0].msk, "user master_key")
+            if any(link.msk != master_key for link in links):
+                raise Invalid("user master_key is absent or changed")
         tip = links[-1]
         if tip.kind != kind:
             raise Invalid("link kind does not match event type")
@@ -441,6 +556,11 @@ class Room:
     def auth_other(self, ev: dict, A: dict):
         C = self.auth_signed_by_custodian(ev, A)  # 5.5 rule 1
         u = ev["sender"]
+        ue = A.get((USER_EPOCH, u))
+        if ue is None or ue["content"].get("status") != "active":
+            raise Invalid("sender has no active user epoch")
+        master_key = req(self.tip(ue).msk, "user master_key")
+        self.auth_device_signature(ev, u, master_key)
         self_member = ev["type"] == "m.room.member" and ev.get("state_key") == u
         m = A.get(("m.room.member", u))
         if not self_member and m is not None and m["content"].get("custodian") != C:
@@ -502,7 +622,18 @@ class Room:
                 out.append(self.state[k])
         return out
 
-    def build(self, t, sender, content, signer, height, sk_, state_key=None, auth=None):
+    def build(
+        self,
+        t,
+        sender,
+        content,
+        signer,
+        height,
+        sk_,
+        state_key=None,
+        auth=None,
+        device_sign=True,
+    ):
         self.ts += 1
         ev = {
             "type": t,
@@ -525,6 +656,11 @@ class Room:
             ev["state_key"] = state_key
         if t != "m.room.create":
             ev["room_id"] = self.room_id
+        if sender.startswith("@") and t not in EPOCHS and device_sign:
+            credentials = DEVICE_CREDENTIALS.get(sender)
+            if credentials is None:
+                raise Invalid("test fixture has no device credentials for sender")
+            ev = add_device_signature(ev, sender, credentials)
         return sign(ev, signer, height, sk_)
 
     def submit(self, ev: dict) -> str:
@@ -625,6 +761,17 @@ def run():
     C = p.Checks()
     A0, A1, B0, U0, U1 = p.build_fixtures()
     SA, SB, alice = srv_id(A0), srv_id(B0), usr_id(U0)
+    DEVICE_CREDENTIALS.clear()
+
+    def register_device(principal, master_sk, seed_byte):
+        DEVICE_CREDENTIALS[principal] = {
+            "master": master_sk,
+            "self_signing": p.sk_from_seed(p.seed(seed_byte)),
+            "device": p.sk_from_seed(p.seed(seed_byte + 1)),
+            "device_id": f"TEST{seed_byte:02x}",
+        }
+
+    register_device(alice, p.USR_MSK, 0x51)
     on0, on1, onB = p.SRV_A_ONLINE0, p.SRV_A_ONLINE1, p.SRV_B_ONLINE0
 
     def attempt(room, name, ev, expect_ok=True):
@@ -903,10 +1050,15 @@ def run():
 
     # --- P4: prefix replay by an ex-custodian, then relay ------------------
     bob_rot = p.sk_from_seed(p.seed(0x31))
+    bob_master = p.sk_from_seed(p.seed(0x53))
     bob0 = p.make_user_genesis(
-        B0.digest, p.commitment(p.pub(bob_rot)), "@bob:second.example.net", None
+        B0.digest,
+        p.commitment(p.pub(bob_rot)),
+        "@bob:second.example.net",
+        p.pub(bob_master),
     )
     bob = usr_id(bob0)
+    register_device(bob, bob_master, 0x55)
 
     def bobs_room(label):
         Q = Room(label)
@@ -994,11 +1146,24 @@ def run():
             SERVER_EPOCH, alice, server_epoch_content([A1]), SA, 1, on1, state_key=SA
         )
     )
-    Q.submit(Q.build("m.room.member", alice, member(SA), SA, 1, on1, state_key=alice))
-    stale_auth = Q.select_auth("m.room.message", alice, None, {})
     attempt(
         Q,
-        "P4 residual: A posts as alice in a room that never saw her move",
+        "P4 ex-custodian cannot forge Alice's join without her device signature",
+        Q.build(
+            "m.room.member",
+            alice,
+            member(SA),
+            SA,
+            1,
+            on1,
+            state_key=alice,
+            device_sign=False,
+        ),
+        False,
+    )
+    attempt(
+        Q,
+        "P4 ex-custodian cannot post as Alice without her device signature",
         Q.build(
             "m.room.message",
             alice,
@@ -1006,7 +1171,9 @@ def run():
             SA,
             1,
             on1,
+            device_sign=False,
         ),
+        False,
     )
     outsider = "@" + p.b64u(p.sha256(b"nobody"))
     attempt(
@@ -1017,6 +1184,7 @@ def run():
         ),
         False,
     )
+    stale_auth = Q.select_auth("m.room.message", alice, None, {})
     attempt(
         Q,
         "P4 bob's server relays alice's newer link (signed by B as bob's custodian)",
@@ -1052,10 +1220,15 @@ def run():
 
     # --- P5: retired online key replay, then relay -------------------------
     mal_rot = p.sk_from_seed(p.seed(0x35))
+    mal_master = p.sk_from_seed(p.seed(0x57))
     mal0 = p.make_user_genesis(
-        A0.digest, p.commitment(p.pub(mal_rot)), "@mallory:chat.example.org", None
+        A0.digest,
+        p.commitment(p.pub(mal_rot)),
+        "@mallory:chat.example.org",
+        p.pub(mal_master),
     )
     mallory = usr_id(mal0)
+    register_device(mallory, mal_master, 0x59)
     attempt(
         Q,
         "P5 retired key 0 of server A is useless where the room knows A's current tip",
@@ -1095,12 +1268,24 @@ def run():
             state_key=SA,
         )
     )
-    Z.submit(
-        Z.build("m.room.member", mallory, member(SA), SA, 0, on0, state_key=mallory)
+    attempt(
+        Z,
+        "P5 thief cannot join Mallory without her device signature",
+        Z.build(
+            "m.room.member",
+            mallory,
+            member(SA),
+            SA,
+            0,
+            on0,
+            state_key=mallory,
+            device_sign=False,
+        ),
+        False,
     )
     attempt(
         Z,
-        "P5 residual: thief signs as server A with the retired key",
+        "P5 thief cannot post for Mallory without her device signature",
         Z.build(
             "m.room.message",
             mallory,
@@ -1108,7 +1293,9 @@ def run():
             SA,
             0,
             on0,
+            device_sign=False,
         ),
+        False,
     )
     attempt(
         Z,
@@ -1220,8 +1407,8 @@ def run():
         )
         return G, before
 
-    # G1: a retired online key signs an event on a branch whose auth_events
-    # still name the old epoch. Open problem 2.
+    # G1: a hostile custodian supplies the old branch before device signing.
+    # The event is fully co-signed, so this is a placement gap, not a forgery.
     G, before = retired_key_room("G1")
     branch = G.branch_at(before)
     ok, detail = exploit(
@@ -1236,7 +1423,7 @@ def run():
         ),
     )
     C.gap(
-        "G1 retired online key on a pre-rotation branch: message accepted",
+        "G1 device co-signs a message on a custodian-selected pre-rotation branch",
         ok,
         detail,
         problem="open problem 2",
@@ -1256,7 +1443,7 @@ def run():
         ),
     )
     C.gap(
-        "G1 retired online key on a pre-rotation branch: state event accepted",
+        "G1 device co-signs a state event on a custodian-selected pre-rotation branch",
         ok,
         f"{detail}; §6 defines no rule that drops it from state resolution",
         problem="open problem 2",

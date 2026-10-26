@@ -29,11 +29,12 @@ The design in one paragraph: each principal is a chain of links, and only a
 rotation key committed to in advance can add a link. Online keys sign events and
 never links. Each room holds the current link of every principal in it as an
 epoch state event, and every event cites the epoch events it relies on in
-`auth_events`, so signatures verify against the DAG alone. A user's homeserver
-(their _custodian_) signs everything for the user, as today, so bridges,
-deactivation and profile fan-out keep working; only the user's rotation key can
-change custodian. Epoch events resolve in a new pass that runs before power
-events and depends only on each event's own auth events.
+`auth_events`, so signatures verify against the DAG alone. A user's custodian
+and a non-escrowed device key both sign ordinary user-authored events. The
+device key is certified under the user's cross-signing master key, which the
+user chain commits to. Epoch events and burns keep their chain-based/server
+signing rules. Epoch events resolve in a new pass that runs before power events
+and depends only on each event's own auth events.
 
 Every rule below is exercised by two reference models: `pid_ref.py` covers
 links, burns and Pass 0, and `pid_pdu.py` covers PDUs and event authorization.
@@ -158,24 +159,32 @@ contain no `:`, so they cannot collide with legacy user IDs or server names.
 In room version N, user principals replace user IDs wherever the room's internal
 representation names a user. That covers `sender`, the `state_key` of
 `m.room.member`, the keys of `users` in `m.room.power_levels`,
-`additional_creators`, and `m.mentions.user_ids`. Server principals key the
-`signatures` object.
+`additional_creators`, and `m.mentions.user_ids`. Server principals and, for
+ordinary user-authored events, the sender's user principal key the `signatures`
+object. The user-principal signature is made by a certified device key (§5.2.1).
 
 ### 3. Custody and portability
 
-A custodian signs every event its users send, with its current online key,
-exactly as homeservers do today. Account deactivation, auto-joins, profile
-fan-out and bridge puppets need no client involvement. Custody changes only
-through a user link, which only the user's next rotation key can sign. Who holds
-that key decides how portable the account is:
+A custodian signs ordinary events its users send with its current online key.
+For a user-authored event to be accepted, a device key certified under the
+user's non-escrowed cross-signing master key must also sign the full event
+envelope. The custodian still chooses the proposed DAG tip, so this prevents
+invention and post-signature re-anchoring, not placement chosen before the
+device signs. Deactivation can stop future submissions but cannot author a leave
+event as the user. Auto-joins and profile fan-out that emit user-authored events
+require a client-held device key; bridges and bots require their own
+non-escrowed device keys. Homeservers MUST NOT hold the private device signing
+key. Custody changes only through a user link, which only the user's next
+rotation key can sign. Who holds that key decides how portable the account is:
 
 <!-- markdownlint-disable MD013 -->
 
-| Rotation key held by       | Move with the old server's cooperation | Move without it | Typical use                                    |
-| -------------------------- | -------------------------------------- | --------------- | ---------------------------------------------- |
-| The user, from genesis     | Yes                                    | Yes             | Any client that supports this MSC              |
-| The user, after an upgrade | Yes                                    | Yes             | Accounts created custodially and claimed later |
-| The custodian              | Yes                                    | No              | Bridge puppets, bots, legacy clients           |
+| Rotation key held by       | Move with the old server's cooperation | Move without it | Typical use                                     |
+| -------------------------- | -------------------------------------- | --------------- | ----------------------------------------------- |
+| The user, from genesis     | Yes                                    | Yes             | Any client that supports this MSC               |
+| The user, after an upgrade | Yes                                    | Yes             | Existing accounts claimed by an upgraded client |
+| The custodian              | Yes                                    | No              | Custodial accounts with independent device keys |
+| The bridge or bot operator | Yes                                    | No              | Service principals with their own device keys   |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -197,6 +206,8 @@ one.
 
 **Cross-signing continuity.** When a user link carries `master_key`,
 verification anchored to that key carries over to a new custodian unchanged.
+Room version N requires the user chain to carry the same `master_key` from
+genesis through every successor link (§5.2.1).
 
 ### 4. Epoch events
 
@@ -304,8 +315,10 @@ room's tip to `parent` when the fork is above the tip.
 The whole `content` of `m.room.server_epoch` and `m.room.user_epoch` survives
 redaction. `custodian` in `m.room.member` content survives redaction. `allow`,
 `deny` and `allow_ip_literals` in `m.room.server_acl` survive redaction, because
-§5.5 now reads them during authorization. The content of `m.room.create` already
-survives in full.
+§5.5 now reads them during authorization. The top-level
+`tk.nutra.device_certificate` field also survives redaction in full, so
+receivers can verify the in-band certificate and device signature. The content
+of `m.room.create` already survives in full.
 
 ### 5. Authorization rules
 
@@ -330,17 +343,20 @@ Epoch events additionally include, where present:
 
 #### 5.2 Signing
 
-**Who may sign.** An event is valid only with a valid signature from one of its
-_permitted signers_. Signatures from other servers are ignored.
+**Who may sign.** An event is valid only with valid signatures from all of its
+_required signers_. Signatures not required by this room version are ignored.
+The user-principal signature namespace in `signatures` is defined by §5.2.1; it
+does not replace or satisfy a server-principal signature.
 
 <!-- markdownlint-disable MD013 -->
 
-| Event                          | Permitted signers                                                                                                   |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `m.room.create`                | The server whose chain is `content.creator_links.server`                                                            |
-| `m.room.server_epoch`, active  | The subject server, when the principal itself sends it (§5.3 rule 2). The sender's custodian, when it is a relay.   |
-| `m.room.user_epoch`, active    | The custodian named in its own tip, when the principal itself sends it. The sender's custodian, when it is a relay. |
-| Anything else, including burns | The custodian in the sender's `m.room.user_epoch` in `auth_events`                                                  |
+| Event                       | Required signer(s)                                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `m.room.create`             | The server whose chain is `content.creator_links.server`; also the creator user's device (§5.2.1)                   |
+| `m.room.server_epoch`       | The subject server, when the principal itself sends it (§5.3 rule 2). The sender's custodian, when it is a relay.   |
+| `m.room.user_epoch`, active | The custodian named in its own tip, when the principal itself sends it. The sender's custodian, when it is a relay. |
+| All other user-sent events  | The custodian in the sender's `m.room.user_epoch` in `auth_events`; also the sender's device (§5.2.1)               |
+| Burns (`status: "burned"`)  | The custodian in the sender's `m.room.user_epoch` in `auth_events`; no device signature (§5.2.1)                    |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -363,6 +379,75 @@ Rule 2 comes before rule 3 on purpose. Where a room already knows a server's
 tip, `signer_links` cannot substitute an older one; that is what stops a retired
 online key from being used in a room that has seen the rotation (Appendix B,
 P5).
+
+#### 5.2.1 User-device co-signatures
+
+Every event whose `sender` is a user principal MUST carry both the permitted
+custodian signature from §5.2 and a device signature, except `m.room.user_epoch`
+events (active or burned) and `m.room.server_epoch` events. The chain links
+authorize epoch events and burns; the device signature MUST NOT replace those
+rules. `m.room.create` is co-signed by the device belonging to the user in
+`content.creator_links.user`.
+
+The active user chain MUST contain a `master_key`. A user chain used in room
+version N MUST set it in genesis and repeat the same key in every successor
+link. A custodian MUST NOT be able to replace or remove this key by advancing
+the chain. Losing or compromising the master key therefore requires a new user
+principal; recovery is not defined here. The master, self-signing and device
+private keys MUST NOT be held or escrowed by the custodian.
+
+The event carries the device certificate in the top-level
+`tk.nutra.device_certificate` object. This object MUST contain exactly:
+
+- `device_id`: an ASCII identifier matching `[A-Za-z0-9._-]{1,255}`;
+- `device_key`: the unpadded base64url Ed25519 public key of the device;
+- `self_signing_key`: the unpadded base64url Ed25519 public key of the user's
+  self-signing key;
+- `self_signing_signature`: the master key's signature over the self-signing key
+  certificate defined below;
+- `device_key_signature`: the self-signing key's signature over the device key
+  certificate defined below.
+
+The self-signing certificate is the canonical JSON object
+`{"principal": sender, "purpose": "self_signing", "key": self_signing_key}`. The
+device certificate is
+`{"principal": sender, "device_id": device_id, "key": device_key}`. The master
+and self-signing signatures MUST verify under Ed25519 over the bytes
+`matrix-pid-device-cert-v1\0` followed by the respective certificate's canonical
+JSON. The master key MUST equal the key in the sender's `user_epoch` within
+`auth_events` (or the create event's user chain). The master key MUST certify
+the self-signing key, and the self-signing key MUST certify the device key.
+Private keys for all three levels MUST remain outside the custodian's control.
+An account MAY have multiple certified devices; each event carries the
+certificate for the one device that signed it.
+
+The device signature is stored in `signatures[sender]["ed25519:" + device_id]`.
+It MUST verify under `device_key` over `matrix-pid-device-event-v1\0` followed
+by the canonical room-version-N event signing object: the event after
+room-version-N redaction, with `event_id`, `signatures`, and `unsigned` removed.
+The signing object MUST include `tk.nutra.device_certificate`. The
+room-version-N redaction algorithm MUST preserve this field, so the certificate
+and event reference hash remain available for verification. All other event
+fields, including `content`, `room_id`, `sender`, `state_key`, `prev_events`,
+`auth_events`, `depth`, and `origin_server_ts`, are covered by the device
+signature or by the signed content hash in that object. The custodian signature
+is then added in the ordinary server-principal entry of `signatures`.
+
+The device certificate travels with every signed event; receivers MUST NOT query
+`/keys/query` or use locally cached cross-signing data to authorize it. Unknown
+device keys or invalid certificate/signature material cause the event to be
+rejected. Except for the epoch events and burns listed above, every user-sent
+event requires a device signature, including messages, membership and
+power-level changes. Services, bridges, bots and automated clients MUST have a
+non-escrowed device key for each sending principal. A custodian may refuse to
+send an event, but MUST NOT substitute its own signature for the required device
+signature.
+
+Device co-signing proves that a certified user device approved the event
+envelope. It does not prove that the device saw an honest or current room tip:
+the custodian supplies the proposed `prev_events` and `auth_events` before the
+device signs. A device can therefore be induced to sign a historical branch.
+Preventing that placement or replay requires a separate room-checkpoint rule.
 
 #### 5.3 Active epoch events
 
@@ -464,9 +549,12 @@ is checked against the ACL using only room state.
 event is valid only if:
 
 - the user chain's genesis digest is `sender`;
+- the user chain contains a `master_key` from genesis (§5.2.1);
 - the user chain's tip names the server chain's genesis as custodian;
 - the tip's `display_user_id` matches the server tip's `server_name`;
-- the signature verifies under the server tip's online key (§5.2).
+- the server signature verifies under the server tip's online key (§5.2);
+- the creator-device signature verifies under the user chain's master key
+  (§5.2.1).
 
 `additional_creators` holds user principals. The room ID is derived exactly as
 in room version 12: `!` followed by the create event's reference hash. That
@@ -558,16 +646,23 @@ Why it is built this way:
 
 ### 7. Flows
 
-**Creating a user principal.** A supporting client sends its commitment once:
+**Creating a user principal.** A supporting client creates its non-escrowed
+cross-signing and device-key hierarchy. The holder of the rotation key supplies
+the next-key commitment, and the client supplies the public master key:
 
 ```http
 POST /_matrix/client/unstable/tk.nutra.pid/principal
-{ "next_commit": "<base64url C_0>" }
+{
+  "master_key": "<base64url Ed25519 public key>",
+  "next_commit": "<base64url C_0>"
+}
 → { "principal": "@…", "links": ["<base64url L_0>"] }
 ```
 
-If a client never does, the server creates a custodial principal the first time
-the user needs one.
+The returned genesis link MUST commit to `master_key`. A user without a
+supporting client and non-escrowed master/device keys cannot send as a user in
+room version N; the homeserver cannot create or escrow those keys on their
+behalf.
 
 **Joining.** The joining server sends up to five events, each citing the
 previous:
@@ -620,29 +715,26 @@ again if its holder signs a link with a new `server_name`.
 
 **Upgrading from room version 12.**
 
-1. _User accounts and sessions:_ Existing local users do not need to log out,
-   re-authenticate, or rotate device keys. When a homeserver updates to support
-   room version N, it automatically generates a custodial genesis link for each
-   local user (§3), binding `custodian` to the server's own principal,
-   `display_user_id` to `@user:server`, and embedding the user's cross-signing
-   Master Key (`content.master_key`). The homeserver holds $K_{\text{rot},1}$.
-   Existing Olm/Megolm ratchet sessions and cross-signing trust remain valid.
-2. _Client-Server translation:_ A client that does not yet support principals
-   continues sending standard PDUs addressed to `@user:server`. When posting to
-   a room version N room, the homeserver translates `sender` to the user's
-   principal `@…`, attaches the sender's user epoch and custodian server epoch
-   to `auth_events`, and signs with the custodian's online key. On `/sync`, the
-   homeserver returns `display_user_id` and
-   `unsigned["tk.nutra.name_verified"]`. "Seamless" operation applies to client
-   session continuity and this CS-API translation layer; it does not eliminate
-   the federation cost of room migration.
+1. _User accounts and sessions:_ A user can enter room version N only after
+   their account has a non-escrowed cross-signing master key and a client that
+   supports the event-draft signing flow (§9). A client provisions the master
+   key and certifies its device keys; the homeserver MUST NOT generate or hold
+   their private parts. Existing Olm/Megolm ratchet sessions can continue, but
+   legacy clients cannot send user-authored events to room version N.
+2. _Client-Server API:_ The homeserver translates the authenticated account to
+   its user principal, constructs the event draft with `auth_events` and
+   `prev_events`, and obtains the device signature before adding its custodian
+   signature. On `/sync`, it returns `display_user_id` and
+   `unsigned["tk.nutra.name_verified"]`. This is not transparent to clients:
+   they must implement device certification and full-event signing.
 3. _The upgrade handshake:_ Room upgrades build on the MSC1501 predecessor
    model. An admin creates the new room version N room, with `creator_links` in
    `m.room.create` and `content.predecessor` pointing to the version 12 room.
    The version 12 room is closed with an `m.room.tombstone`.
 
-   Participating homeservers that observe the tombstone execute an automated
-   re-join for their local members:
+   Participating homeservers that observe the tombstone can prepare re-joins for
+   their local members, but each user join requires that user's device
+   signature. Offline users cannot be silently re-joined by the server:
    - For a room with $M$ members across $S$ servers (e.g. 10,000 members across
      200 servers), server epoch introductions and advancements are shared per
      server ($2S \approx 400$ events). Each member requires a user epoch
@@ -651,9 +743,9 @@ again if its holder signs a link with a new `server_name`.
      50,000.
    - While below the naive 5-event-per-user estimate, 20,000 events remains a
      heavy burst that can cause federation backlogs and state resolution spikes
-     during mass re-joins. Members on un-upgraded or offline homeservers cannot
-     be migrated by third parties, as only their home custodian can sign their
-     custodial genesis link.
+     during mass re-joins. Members on un-upgraded clients or offline devices
+     cannot be migrated by third parties. A server batch attestation cannot
+     substitute for a user's device signature.
 
 4. _Proposed optimization (server batch attestation):_ A companion extension can
    allow each participating server to emit a single signed batch attestation
@@ -741,6 +833,52 @@ This MSC removes notaries from event verification, not from transport.
 
 ### 9. Client-server
 
+**Signing user events.** The client-server API MUST provide a two-step send for
+user-authored events. A client first submits the target room (except for room
+creation), event type, content, optional state key, transaction ID and device
+certificate to:
+
+```http
+POST /_matrix/client/unstable/tk.nutra.pid/event_draft
+```
+
+The request body contains `room_id` when applicable, `type`, `content`, an
+optional `state_key`, `transaction_id` and `tk.nutra.device_certificate`. The
+response is `{"event": <event signing object>}`. The returned event contains the
+sender, room fields, DAG references, content hash and certificate, but no
+`event_id`, `signatures` or `unsigned` field in the signing object.
+
+The homeserver chooses `room_id`, `sender`, `origin_server_ts`, `depth`,
+`prev_events` and `auth_events`, computes `hashes`, and returns the complete
+event signing object with `tk.nutra.device_certificate` included. For room
+creation, `room_id`, `prev_events` and `auth_events` are absent as specified by
+the room version. The client MUST verify that the returned room (when
+applicable), sender, event type, state key and content match the request it
+retained, and MUST verify the returned content hash. It MUST display or
+otherwise authorize that content under its normal UI policy before signing. It
+then signs the exact event signing object as in §5.2.1 and submits the unchanged
+object and signature to:
+
+```http
+PUT /_matrix/client/unstable/tk.nutra.pid/send_signed/{transaction_id}
+```
+
+The client adds its signature at
+`event.signatures[sender]["ed25519:" + device_id]` and sends
+`{"event": <signed event signing object>}`. The homeserver validates that the
+transaction ID matches the draft and verifies the device signature over the
+room-version-N signing object after removing `signatures` and `unsigned`.
+
+The homeserver MUST verify the device certificate and signature, add its
+custodian signature, and then perform ordinary event authorization and
+federation. It MUST reject a changed signing object. Retrying a transaction with
+the same `transaction_id` and signing object MUST return the same event; reusing
+the transaction ID with different signed material MUST fail. The homeserver MUST
+NOT silently replace the device signature or alter any signed field. This
+interface requires the device to be online when it signs the room-specific
+envelope; offline clients may prepare content, but cannot pre-sign its eventual
+DAG position.
+
 - In room version N rooms, events and state carry principals. Clients render a
   user from the room's `m.room.user_epoch` for them: `display_user_id`, with
   `unsigned["tk.nutra.name_verified"]` set by the server per §8.
@@ -788,20 +926,19 @@ This MSC removes notaries from event verification, not from transport.
 
 <!-- markdownlint-disable MD013 -->
 
-| Alternative                                                                                                                                                                                   | Why it is not used                                                                                                                                                                        |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock                                                                                                 | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                                  |
-| Merkle Mountain Range over links, with taint flags                                                                                                                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.                    |
-| Online keys may sign routine rotations                                                                                                                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                                         |
-| Client-signed membership events (as in [MSC4014](https://github.com/matrix-org/matrix-spec-proposals/pull/4014) and [MSC4080](https://github.com/matrix-org/matrix-spec-proposals/pull/4080)) | Breaks server-side deactivation, profile fan-out, auto-joins and bridge puppets. Custodian signing plus user-held rotation keys delivers portability without that cost.                   |
-| Mandatory full-event device co-signatures for user-authored events                                                                                                                            | Blocks custodian-key forgery, not placement, replay, or epoch events. Needs non-escrowed device keys, in-band certificates and client changes. Authorship, not ordering (open problem 6). |
-| Hash principals everywhere, including the client-server API and server names                                                                                                                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                                    |
-| Proof-of-work on links                                                                                                                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                                        |
-| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest                                                                                                         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                                    |
-| Burns that need only a parent at the right height                                                                                                                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                                     |
-| Witnesses that receipt each link, as in KERI                                                                                                                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                                       |
-| Multi-link first introductions                                                                                                                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                                           |
-| Epoch events signed only by the principal or its custodian                                                                                                                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                                        |
+| Alternative                                                                                   | Why it is not used                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                       |
+| Merkle Mountain Range over links, with taint flags                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.         |
+| Online keys may sign routine rotations                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                              |
+| Custodian-only signatures for user events                                                     | Let a rogue custodian invent arbitrary user events. This room version requires a certified, non-escrowed device co-signature; clients, bridges and automation must support it. |
+| Hash principals everywhere, including the client-server API and server names                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                         |
+| Proof-of-work on links                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                             |
+| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                         |
+| Burns that need only a parent at the right height                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                          |
+| Witnesses that receipt each link, as in KERI                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                            |
+| Multi-link first introductions                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                                |
+| Epoch events signed only by the principal or its custodian                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                             |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -818,26 +955,35 @@ chain freshness checks affect only what a server displays, accepts from the
 network, or chooses to send. Two servers holding the same DAG reach the same
 state.
 
-**Stolen online key.** The thief can sign events until the operator rotates, as
-with any stolen signing key today. The thief cannot rotate, move custody, or
-cause a burn. Events signed before the rotation stay valid where they sit in the
-DAG (open problem 2). After the rotation, the stolen key still works in rooms
-that have never seen the server, through prefix replay (below).
+**Stolen online key.** A thief cannot forge an ordinary user event with the
+custodian's online key alone; §5.2.1 also requires the user's device key. The
+thief cannot rotate or move custody. They may still relay valid chain material,
+and any joined member with valid fork evidence can submit a burn. A backdated
+user event also remains possible if the device itself signs an event envelope
+whose references point to an old branch (open problem 2). A retired server key
+can still be used to present a server prefix in a room that has never seen the
+newer tip (below).
 
 **Prefix replay.** Every prefix of a valid chain is itself a valid chain, so an
 introduction can carry a principal's state as it was at some earlier height.
-That needs no rotation key at all:
+That needs no rotation key at all, but device co-signing limits what the replay
+can authorize:
 
-- a former custodian can introduce a user who has since moved, under the
-  custodian it still is at that height, and post as them;
+- a former custodian can replay a moved user's old prefix and present the user
+  under the former custodian; it cannot create ordinary user events without a
+  signature from that user's certified device;
 - a thief holding a server's retired online key can introduce the server at the
-  height where that key was current, and sign with it.
+  height where that key was current. User events still require the user's device
+  signature.
 
-This only works in rooms that have no epoch event for the principal; where the
-room knows a newer tip, §5.2 rule 2 refuses the old key (Appendix B, P5). The
-defence is relaying. Any joined member can post the principal's newer links, and
-from then on the replayed state no longer authorizes anything (Appendix B, P4,
-P5). Events sent before the relay stay valid where they sit.
+The stale prefix is accepted only in rooms with no epoch event for that
+principal; where the room knows a newer tip, §5.2 rule 2 refuses the old key
+(Appendix B, P5). The defence is relaying. Any joined member can post the
+principal's newer links, and from then on the replayed state no longer
+authorizes events (Appendix B, P4, P5). Device co-signing prevents an old
+custodian or server-key thief from inventing ordinary user content, but it does
+not prevent stale identity state from being introduced. Events validly sent
+before the relay stay valid where they sit.
 
 For servers, the newer links can always be found, through the verified
 `server_name` (§8). For users, a room that only knows the replaying custodian
@@ -868,11 +1014,23 @@ first and impersonate the principal until the honest chain arrives. The room
 then sees a fork, freezes and burns. The attacker can kill the identity in that
 room but cannot keep it. Closing this window needs witnesses (open problem 1).
 
-**Custodians.** A custodian can do anything its users can, as homeservers can
-today. After a user moves, the old custodian's conflicted events fail (§6);
-events already accepted stay. While a key is frozen, authority sits with the
-custodian of the frozen epoch, which may be the party that caused the fork. That
-window lasts until a burn lands; sending one is mandatory.
+**Custodians.** A custodian can refuse service and controls the chain for users
+whose rotation key it holds. For ordinary events, it cannot forge user
+authorship without the non-escrowed device key. It can still choose the proposed
+event tip before asking the device to sign and can censor the event entirely.
+After a user moves, the old custodian's conflicted events fail (§6); events
+already accepted stay. While a key is frozen, authority sits with the custodian
+of the frozen epoch, which may be the party that caused the fork. That window
+lasts until a burn lands; sending one is mandatory.
+
+**Device-key compromise.** A compromised device key permits event forgery for as
+long as its certificate remains valid. Device certificates are self-contained
+and this room version defines no device-key revocation event, so a compromised
+device key cannot be invalidated within an existing principal. Because the
+master key is immutable in room version N, this proposal also does not define
+master-key recovery; a user who loses or compromises the master key must create
+a new principal. The custodian cannot replace the master key on its own, and
+MUST NOT hold any private key in the master/self-signing/device hierarchy.
 
 **Display spoofing.** A principal can claim any `server_name` in its own chain.
 Clients see a name as verified only after §8 verification, and colliding display
@@ -885,10 +1043,12 @@ junk join today. Relays require a joined sender.
 ## Open problems
 
 1. **Rooms that are behind and the burn-DoS griefing lever.**
-   - _Trust boundary:_ A custodial user trusts their homeserver completely,
-     exactly as in Matrix today; the custodian holds $K_{\text{rot}}$ and can
-     fork or advance that user's chain at will. Only sovereign users
-     (client-held keys) enjoy cryptographic pre-rotation guarantees.
+   - _Trust boundary:_ The custodian holds $K_{\text{rot}}$ for custodial users
+     and can fork or advance their chains at will. Device co-signing prevents it
+     from inventing ordinary user events only when the user's master,
+     self-signing and device private keys remain outside the custodian's
+     control. It does not prevent censorship or a custodian from choosing the
+     event tip before requesting a device signature.
    - _Scope of the DAG:_ The room DAG acts as a ledger/witness only within rooms
      that have already received the honest chain. Two servers or rooms that
      share no common room can be presented with divergent chains without
@@ -901,16 +1061,17 @@ junk join today. Relays require a joined sender.
      denial-of-service lever to burn the victim's identity in every room they
      can reach. Closing this requires a first-seen witness network or a
      breach-recovery mechanism.
-2. **Retired-key branches.** A thief or former custodian holding an old online
-   key can sign events on branches forked from before a rotation; those events
-   are valid where they sit. Telling them apart from honest pre-rotation events
-   needs a breach boundary in state resolution. That belongs with the companion
-   work on state resolution, not here. Appendix B.3 carries the auth half as
-   known-gap vector G1: `pid_pdu.py` builds the branch, and the retired key is
-   accepted. G5 records the limit of the other obvious remedy: an honest
-   custodian can propagate the newer tip and stop later use of a compromised
-   key, but its notice carries no observation time and invalidates nothing
-   already accepted on the branch.
+2. **Retired-key branches and event placement.** A retired online key alone
+   cannot forge an ordinary user event: §5.2.1 also requires a certified device
+   signature. A hostile custodian can still choose an old `prev_events` and
+   `auth_events` tip before asking the device to sign, and a genuine event
+   signed before a partition can be replayed later. Both are validly signed
+   historical branches. Telling a deliberately stale placement from a
+   legitimately delayed event requires a breach boundary or room-checkpoint rule
+   in state resolution; that rule would trade away some late events. G1 records
+   this remaining placement gap. G5 records the limit of propagation: an honest
+   custodian can relay a newer tip, but its notice carries no observation time
+   and invalidates nothing already accepted on the branch.
 3. **Pre-emptive leaves.** A hostile custodian that expects a user to leave can
    remove them from invite-only rooms first. Re-entry needs a new invite.
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
@@ -923,19 +1084,6 @@ junk join today. Relays require a joined sender.
    leaving members on offline or un-upgraded servers unmigrated. A fully
    seamless migration requires standardizing the server-signed batch attestation
    format outlined in §7.
-6. **Custodian authorship versus branch ordering.** A custodian can invent
-   events as its users, and this proposal trusts it to do so. Device co-signing
-   narrows that: `master_key` is already bound into the user chain and survives
-   a custodian change, so a device key certified under it could sign the full
-   event. That blocks a custodian holding only its online key from creating the
-   user-event cases in G1. It does not address ordering. The custodian supplies
-   the `prev_events` and `auth_events` the device signs over, so it can still
-   choose a historical anchor; replay of a genuine signature needs a checkpoint
-   commitment; and epoch events and burns stay server-signed by design. The
-   property also requires a device key the custodian does not hold, and
-   `master_key` is optional today. Certificates must travel in-band because
-   event auth cannot query device keys. This is about who authored an event, not
-   when the room first saw it.
 
 ## Unstable prefix
 
@@ -1161,8 +1309,8 @@ body length 196; trailer length 96
   `AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw`
 
 The second user in the examples, `@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0`,
-is a genesis on server B: `@bob:second.example.net`, no master key, rotation key
-seed byte `31`.
+is a genesis on server B: `@bob:second.example.net`, with a master key and
+rotation key seed byte `31`.
 
 ## Appendix B: Scenarios checked by the reference models
 
@@ -1229,7 +1377,7 @@ stands in for the state-before check.
 
 | #   | Scenario                                                                       | Outcome                                                              |
 | --- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o                    |
+| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI                    |
 | 2   | P1 create signed with the server's retired key is rejected                     | rejected: create not signed by creating server's current key         |
 | 3   | P1 a second genesis introduction for server A is rejected (already introduced) | rejected: genesis cannot have a parent                               |
 | 4   | P2 alice's migration link, signed by new custodian B                           | accepted                                                             |
@@ -1243,19 +1391,21 @@ stands in for the state-before check.
 | 12  | P3 rebinding when the ACL denies the old server, join rule invite              | rejected: rebinding refused: previous custodian denied by server ACL |
 | 13  | P3 rebinding when the ACL denies the old server, join rule public              | accepted                                                             |
 | 14  | P4 ex-custodian A introduces alice's h=0 prefix (no key needed)                | accepted                                                             |
-| 15  | P4 _residual_: A posts as alice in a room that never saw her move              | accepted                                                             |
-| 16  | P4 a non-member cannot relay (relay requires join)                             | rejected: sender may not send this epoch event                       |
-| 17  | P4 bob's server relays alice's newer link (signed by B as bob's custodian)     | accepted                                                             |
-| 18  | P4 after the relay, A can no longer send as alice                              | rejected: not signed by the sender's custodian                       |
-| 19  | P4 citing the pre-relay state is rejected as stale                             | rejected: auth event is not current state (state-before check)       |
-| 20  | P5 retired key 0 of server A is useless where the room knows A's current tip   | rejected: not signed by a permitted signer                           |
-| 21  | P5 thief with A's retired key 0 introduces a user under A's h=0 prefix         | accepted                                                             |
-| 22  | P5 _residual_: thief signs as server A with the retired key                    | accepted                                                             |
-| 23  | P5 bob's server relays A's newer link                                          | accepted                                                             |
-| 24  | P5 after the relay, the retired key no longer verifies                         | rejected: not signed by the sender's custodian                       |
-| 25  | P6 redacted server ACL keeps allow, deny                                       | as expected                                                          |
-| 26  | P6 redacted rebinding member keeps membership, custodian                       | as expected                                                          |
-| 27  | P6 redacted user epoch keeps all content                                       | as expected                                                          |
+| 15  | P4 ex-custodian cannot forge Alice's join without her device signature         | rejected: missing or malformed device certificate                    |
+| 16  | P4 ex-custodian cannot post as Alice without her device signature              | rejected: missing or malformed device certificate                    |
+| 17  | P4 a non-member cannot relay (relay requires join)                             | rejected: sender may not send this epoch event                       |
+| 18  | P4 bob's server relays alice's newer link (signed by B as bob's custodian)     | accepted                                                             |
+| 19  | P4 after the relay, A can no longer send as alice                              | rejected: not signed by the sender's custodian                       |
+| 20  | P4 citing the pre-relay state is rejected as stale                             | rejected: auth event is not current state (state-before check)       |
+| 21  | P5 retired key 0 of server A is useless where the room knows A's current tip   | rejected: not signed by a permitted signer                           |
+| 22  | P5 thief with A's retired key 0 introduces a user under A's h=0 prefix         | accepted                                                             |
+| 23  | P5 thief cannot join Mallory without her device signature                      | rejected: missing or malformed device certificate                    |
+| 24  | P5 thief cannot post for Mallory without her device signature                  | rejected: missing or malformed device certificate                    |
+| 25  | P5 bob's server relays A's newer link                                          | accepted                                                             |
+| 26  | P5 after the relay, the retired key no longer verifies                         | rejected: not signed by the sender's custodian                       |
+| 27  | P6 redacted server ACL keeps allow, deny                                       | as expected                                                          |
+| 28  | P6 redacted rebinding member keeps membership, custodian                       | as expected                                                          |
+| 29  | P6 redacted user epoch keeps all content                                       | as expected                                                          |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1268,15 +1418,15 @@ reproducing, the run fails and the vector should become a conformance check.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Vector                                                                   | Current outcome                                                 | Status                   |
-| --- | ------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------ |
-| G1  | retired online key signs a message on a pre-rotation branch              | accepted; nothing ties the branch to the room's current tip     | KNOWN, open problem 2    |
-| G1  | retired online key signs a state event on the same branch                | accepted; no rule drops it from state resolution at merge       | KNOWN, open problem 2    |
-| —   | G1 control: the same retired key is refused at the room's current tip    | rejected: not signed by the sender's custodian                  | PASS                     |
-| G2  | two disjoint views accept divergent tips of one identity, no cross-check | both accepted; neither view records the other                   | KNOWN, open problem 1    |
-| G3  | finality checkpoint signed by a retired online key                       | irreversible checkpoint inherits the historical-branch problem  | SPEC, candidate hazard   |
-| G4  | finality rejects a legitimate late branch after a partition              | sealed history trades availability for no-backdating            | SPEC, candidate tradeoff |
-| G5  | honest custodian publishes a compromise notice for a user's key          | stops later use of the key, cannot date or clear the old branch | SPEC, open problem 2     |
+| #   | Vector                                                                   | Current outcome                                                               | Status                   |
+| --- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------ |
+| G1  | device co-signs a message on a custodian-selected pre-rotation branch    | accepted; device signature does not prove the custodian chose the current tip | KNOWN, open problem 2    |
+| G1  | device co-signs a state event on the same historical branch              | accepted; no checkpoint rule excludes the branch at merge                     | KNOWN, open problem 2    |
+| —   | G1 control: the same retired key is refused at the room's current tip    | rejected: not signed by the sender's custodian                                | PASS                     |
+| G2  | two disjoint views accept divergent tips of one identity, no cross-check | both accepted; neither view records the other                                 | KNOWN, open problem 1    |
+| G3  | finality checkpoint signed by a retired online key                       | irreversible checkpoint inherits the historical-branch problem                | SPEC, candidate hazard   |
+| G4  | finality rejects a legitimate late branch after a partition              | sealed history trades availability for no-backdating                          | SPEC, candidate tradeoff |
+| G5  | honest custodian publishes a compromise notice for a user's key          | stops later use of the key, cannot date or clear the old branch               | SPEC, open problem 2     |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1287,92 +1437,26 @@ content hashes, redaction and reference hashes follow room version 12, with the
 redaction additions of §4.3. `origin_server_ts` values are fixed so the vectors
 are reproducible. The full PDUs are in `pid_pdu_vectors.json`.
 
-Room ID: `!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o`
+Room ID: `!1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI`
 
 <!-- markdownlint-disable MD013 -->
 
 | #   | Step                                                | Type                  | Event ID                                       |
 | --- | --------------------------------------------------- | --------------------- | ---------------------------------------------- |
-| 1   | create                                              | `m.room.create`       | `$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o` |
-| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg` |
-| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI` |
-| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU` |
-| 5   | alice joins                                         | `m.room.member`       | `$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA` |
-| 6   | join rules                                          | `m.room.join_rules`   | `$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM` |
-| 7   | server ACL                                          | `m.room.server_acl`   | `$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84` |
-| 8   | message via A                                       | `m.room.message`      | `$j1o5O0aGH_DXtsreeF3p61APDQH3g7Aw0sJdcyyxX1U` |
-| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo` |
-| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4` |
-| 11  | alice rebinds to B                                  | `m.room.member`       | `$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI` |
-| 12  | message via B                                       | `m.room.message`      | `$FyjcRvHXu1FUYqYIoqv3CmNalekQtkllLrslSRVBY-0` |
+| 1   | create                                              | `m.room.create`       | `$1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI` |
+| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$jXgFP3ZyPbDeMyml1n6fl_b4hBOEvh5ws3RnY2px_II` |
+| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$LYwmuoqHnesybLj7EyiPjLHHLBP29C5Ky4jmnNM-qhQ` |
+| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$w1MtJEBoiD1w058poWg-1ssd5h64YUGFqW-vY-RkVBI` |
+| 5   | alice joins                                         | `m.room.member`       | `$PBkFiPSIwwxlQTWACajnkHDKUunRwPmXyFVaXNWX3zI` |
+| 6   | join rules                                          | `m.room.join_rules`   | `$iioYgPJM13F7_MmXRCbVdBAL01eE5uFj-Y-LBoZj1c0` |
+| 7   | server ACL                                          | `m.room.server_acl`   | `$XsDL-VzOFu9uUle2H50bbfIZHHC3rZbpYpSmsQcT3jw` |
+| 8   | message via A                                       | `m.room.message`      | `$jx5pDNbVyNRSIUMP-RloqO6mzUm0rj3F_wVOi5Okuuw` |
+| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI` |
+| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$AgAAI-DYz_EQvchu6DKLi2gwnsF3ouhsqr6lbMraDDg` |
+| 11  | alice rebinds to B                                  | `m.room.member`       | `$mkPIvuaNKA7O83EbpsIGWiNi-t2H6-adNhUZvn0RUgE` |
+| 12  | message via B                                       | `m.room.message`      | `$gw1rQDjc6AjJ9EAjK4hTDrvtZJGQ-9ZW1IST_Q-CkFk` |
 
 <!-- markdownlint-enable MD013 -->
 
-### C.1 `m.room.create`
-
-```json
-{
-  "type": "m.room.create",
-  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
-  "content": {
-    "room_version": "tk.nutra.pid.1",
-    "creator_links": {
-      "server": [
-        "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
-        "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
-      ],
-      "user": [
-        "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw"
-      ]
-    }
-  },
-  "origin_server_ts": 1792860000001,
-  "depth": 1,
-  "prev_events": [],
-  "auth_events": [],
-  "state_key": "",
-  "hashes": {
-    "sha256": "-ns2jpyKRxvgilc8gCoTsSUDKyKpMkYB2JN_tGCZgNg"
-  },
-  "signatures": {
-    "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8": {
-      "ed25519:1": "sb6fzsyWkxaitoIC__SAE_b8c_l0hj4dMM-psTZF9FDTFgx2MmxMnMLW9XYuUWMmoCU7ZnHKemAYdVZz8qCgDw"
-    }
-  }
-}
-```
-
-### C.2 Alice's rebinding join through server B
-
-```json
-{
-  "type": "m.room.member",
-  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
-  "content": {
-    "membership": "join",
-    "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo"
-  },
-  "origin_server_ts": 1792860000016,
-  "depth": 11,
-  "prev_events": ["$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4"],
-  "auth_events": [
-    "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
-    "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
-    "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
-    "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo",
-    "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4",
-    "$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84",
-    "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
-  ],
-  "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
-  "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
-  "hashes": {
-    "sha256": "DyzClpPpX5YjGGCq46VoFws4qn2YUqEXV28PBDeC0Kk"
-  },
-  "signatures": {
-    "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo": {
-      "ed25519:0": "6R23qxN9AtSPQ39xd1z3Drnt4JO1rROHPgQGuZalHjjMh2KVuVoMUZIcCEuhIMq1QtezDAwf3r9BU-SKbXDYBw"
-    }
-  }
-}
-```
+The full create and co-signed user-event PDUs, including their in-band device
+certificates and signatures, are maintained in `pid_pdu_vectors.json`.
