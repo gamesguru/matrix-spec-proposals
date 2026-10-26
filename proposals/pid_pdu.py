@@ -1544,16 +1544,15 @@ def run():
         ),
     )
     C.gap(
-        "G2 divergent tips accepted in two disjoint views, no local cross-check",
+        "G2 divergent tips accepted in two disjoint views of one chain, no local cross-check",
         ok_lag and ok_tip,
         f"h=0 view {detail_lag}; h=1 view {detail_tip}",
         problem="open problem 1",
     )
 
-    # G3, G4 and G5 depend on machinery this room version does not have:
-    # creator-majority finality, or a state-resolution breach boundary. They
-    # stay in pid_known_gaps.json and are reported as SPEC so they cannot
-    # silently drop out of the record.
+    # G3 and G4 depend on creator-majority finality; G5 depends on a
+    # device-revocation rule. They stay in pid_known_gaps.json and are reported
+    # as SPEC so they cannot silently drop out of the record.
     declared = {
         v["id"]
         for v in json.loads(
@@ -1573,10 +1572,10 @@ def run():
             "availability for no-backdating",
         ),
         (
-            "G5-custodian-notice-cannot-bound-a-branch",
-            "an honest custodian can propagate the newer tip and stop later "
-            "use of a compromised user key, but the notice carries no "
-            "observation time and cannot invalidate the branch by itself",
+            "G5-custodian-notice-cannot-revoke-a-device",
+            "an honest custodian can stop relaying for a compromised device, "
+            "but room version N has no device revocation event, so other "
+            "servers still accept its certificate",
         ),
     ]
     for vid, why in spec_gaps:

@@ -28,23 +28,23 @@
       "test_scope": "The harness signs the full event as the user device after constructing it from the old branch snapshot. It does not model the user's ability to independently check that the custodian supplied the current DAG tip, nor room state resolution at merge."
     },
     {
-      "id": "G2-disconnected-rooms-cannot-order-conflicting-presentations",
+      "id": "G2-disjoint-views-cannot-order-conflicting-tips",
       "status": "open_problem_1",
       "executable": true,
       "harness": "proposals/pid_pdu.py",
       "vectors": [
-        "G2 divergent tips accepted in two disjoint views, no local cross-check"
+        "G2 divergent tips accepted in two disjoint views of one chain, no cross-check"
       ],
       "preconditions": [
-        "Two rooms share no event DAG or relay path during the relevant interval.",
-        "The same principal or server is presented with different valid chain prefixes or branches in the two rooms."
+        "Two views share no event DAG or relay path during the relevant interval.",
+        "The same principal is presented with a different valid chain tip in each view."
       ],
       "attack": [
-        "Room A and Room B each validate the chain material available locally.",
-        "Neither room has evidence of what the other room had already received or resolved."
+        "Each view validates only the chain material available locally.",
+        "Neither view has evidence of what the other had already received or resolved."
       ],
-      "expected_current_behavior": "Neither room can establish a cross-room first-seen order from its local DAG. A conflict is detectable only after chain evidence is exchanged or relayed.",
-      "test_scope": "Executable as two disjoint views of one room: the h=0 view accepts events signed by K0 and the h=1 view accepts events signed by K1, and neither view holds any state that records the other. Federation and a first-seen witness model are still out of scope."
+      "expected_current_behavior": "Neither view can establish a first-seen order from its local DAG. The same limit applies across rooms, but this vector exercises it with two views of one chain.",
+      "test_scope": "Executable as two disjoint views of one chain in one room: the h=0 view accepts events signed by K0 and the h=1 view accepts events signed by K1, and neither view holds any state that records the other. Federation and a first-seen witness model are still out of scope."
     },
     {
       "id": "G3-finality-checkpoint-signed-by-retired-online-key",
@@ -76,21 +76,19 @@
       "test_scope": "Candidate mitigation tradeoff; not specified by MSC-00FC. Not executable until finality is modelled."
     },
     {
-      "id": "G5-custodian-notice-cannot-bound-a-branch",
-      "status": "custodian_attestation_limit",
+      "id": "G5-custodian-notice-cannot-revoke-a-device",
+      "status": "open_problem_3",
       "executable": false,
       "preconditions": [
         "A user is custodied by an honest custodian that holds the user's rotation key, as in the baseline custodial model.",
-        "The user's online signing key is compromised, and the custodian detects it.",
-        "The custodian publishes a signed compromise notice with the replacement epoch, and relays it to rooms."
+        "A device key certified under the user's master key is compromised, and the custodian detects it."
       ],
       "attack": [
-        "The notice reaches a room, which stops accepting the compromised key at its current state.",
-        "An event already signed by the compromised key on a branch forked from before the notice remains valid where it sits.",
-        "The notice carries no observation time and no first-seen order for that branch."
+        "The custodian refuses further events from that device and stops relaying for it.",
+        "Another room receives an event carrying the old certificate and has no revocation signal."
       ],
-      "expected_current_behavior": "Rooms that receive the notice can reject later events from the compromised key and relay the newer tip. The notice cannot establish when the backdated branch was created, and MSC-00FC defines no rule that makes it invalidate events already authorized on that branch.",
-      "test_scope": "Not executable: the harness has no attestation event type and no state-resolution boundary to apply it. Distinct from G3: G3 is a compromised server key endorsing its own finality checkpoint; G5 is an honest custodian's notice about a user's compromised key. Writing the invalidation rule is the breach-boundary work of open problem 2, not a property of the notice."
+      "expected_current_behavior": "The custodian can stop helping the compromised device, but room version N has no device revocation event. Other servers still accept the certificate and the device stays able to forge wherever a custodian will relay it.",
+      "test_scope": "Not executable: room version N defines no device revocation event, which is open problem 3. Distinct from G1 (placement) and G3 (a finality checkpoint signed by a retired key)."
     }
   ]
 }

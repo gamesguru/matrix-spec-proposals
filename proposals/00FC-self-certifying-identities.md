@@ -145,7 +145,10 @@ bytes, and:
 - `root` equals $P$'s `root`, or $D(P)$ if $P$ is genesis;
 - `prev` equals $D(P)$;
 - for a user link, `master_key` is identical to $P$'s `master_key`, including
-  when the field is absent;
+  when the field is absent. The link layer permits a user chain with no
+  `master_key` (the flag is `0x00`); room version N does not: §5.2.1 and §5.6
+  require one from genesis, and an event whose sender chain lacks it is
+  rejected;
 - the revealed key hashes to $P$'s `next_commit`;
 - the rotation signature verifies.
 
@@ -193,8 +196,14 @@ rotation key can sign. Who holds that key decides how portable the account is:
 **Client-supplied genesis commitment.** A client generates $K_{\text{rot},1}$,
 stores it in secret storage beside the cross-signing keys, and gives its server
 only $C_0$. The server builds the user's genesis link around $C_0$ and never
-sees a rotation key. Setting up a recovery key is what makes an account
-portable.
+sees a rotation key. Secret storage is account data hosted by the custodian, so
+it is not a backup: if that server is lost before the client has the secret
+locally, the ciphertext is gone with it. A client MUST keep the next rotation
+private key, the master private key and at least one device private key on a
+device the user controls, and SHOULD offer an export, as it does for the
+recovery key. Setting up a recovery key is what makes an account portable;
+keeping a local copy is what makes that portability survive the custodian's
+death.
 
 **Upgrading a custodial account.** The custodian signs a handover link whose
 `next_commit` is the client's commitment. The client then immediately signs the
@@ -389,7 +398,10 @@ custodian signature from §5.2 and a device signature, except `m.room.user_epoch
 events (active or burned) and `m.room.server_epoch` events. The chain links
 authorize epoch events and burns; the device signature MUST NOT replace those
 rules. `m.room.create` is co-signed by the device belonging to the user in
-`content.creator_links.user`.
+`content.creator_links.user`. Because a `leave` sent as a user is an ordinary
+user-sent event, a custodian cannot author one on the user's behalf, so it
+cannot pre-emptively remove a user who is about to move. It can still refuse to
+submit the user's events.
 
 The active user chain MUST contain a `master_key`. A user chain used in room
 version N MUST set it in genesis and repeat the same key in every successor
@@ -421,7 +433,7 @@ The self-signing certificate is the canonical JSON object
 `{"principal": sender, "purpose": "self_signing", "key": self_signing_key}`. The
 device certificate is
 `{"principal": sender, "device_id": device_id, "key": device_key}`. The master
-and self-signing signatures MUST verify under Ed25519 over the bytes
+and self-signing signatures MUST verify under the ZIP-215 rules over the bytes
 `matrix-pid-device-cert-v1\0` followed by the respective certificate's canonical
 JSON. The master key MUST equal the key in the sender's `user_epoch` within
 `auth_events` (or the create event's user chain). The master key MUST certify
@@ -431,16 +443,19 @@ An account MAY have multiple certified devices; each event carries the
 certificate for the one device that signed it.
 
 The device signature is stored in `signatures[sender]["ed25519:" + device_id]`.
-It MUST verify under `device_key` over `matrix-pid-device-event-v1\0` followed
-by the canonical room-version-N event signing object: the event after
-room-version-N redaction, with `event_id`, `signatures`, and `unsigned` removed.
-The signing object MUST include `device_certificate`. The room-version-N
-redaction algorithm MUST preserve this field, so the certificate and event
-reference hash remain available for verification. All other event fields,
-including `content`, `room_id`, `sender`, `state_key`, `prev_events`,
-`auth_events`, `depth`, and `origin_server_ts`, are covered by the device
-signature or by the signed content hash in that object. The custodian signature
-is then added in the ordinary server-principal entry of `signatures`.
+It MUST verify under `device_key`, using the ZIP-215 rules, over
+`matrix-pid-device-event-v1\0` followed by the canonical room-version-N event
+signing object: the event after room-version-N redaction, with `event_id`,
+`signatures`, and `unsigned` removed. The signing object MUST include
+`device_certificate`. The room-version-N redaction algorithm MUST preserve this
+field, so the certificate and event reference hash remain available for
+verification. All other event fields, including `content`, `room_id`, `sender`,
+`state_key`, `prev_events`, `auth_events`, `depth`, and `origin_server_ts`, are
+covered by the device signature or by the signed content hash in that object.
+The custodian signature is then added in the ordinary server-principal entry of
+`signatures`. These signatures decide authorization, so they use the same
+verification rules as links (§2.4): every implementation must accept exactly the
+same signatures.
 
 The device certificate travels with every signed event; receivers MUST NOT query
 `/keys/query` or use locally cached cross-signing data to authorize it. Unknown
@@ -759,21 +774,24 @@ again if its holder signs a link with a new `server_name`.
    - For a room with $M$ members across $S$ servers (e.g. 10,000 members across
      200 servers), server epoch introductions and advancements are shared per
      server ($2S \approx 400$ events). Each member requires a user epoch
-     introduction and a member join ($2M \approx 20,000$ events). The total
-     baseline cost is approximately $2M + 2S \approx 20,400$ state events, not
-     50,000.
-   - While below the naive 5-event-per-user estimate, 20,000 events remains a
-     heavy burst that can cause federation backlogs and state resolution spikes
-     during mass re-joins. Members on un-upgraded clients or offline devices
-     cannot be migrated by third parties. A server batch attestation cannot
-     substitute for a user's device signature.
+     introduction and a member join ($2M \approx 20,000$ events). The baseline
+     is approximately $2M + 2S \approx 20,400$ state events. It assumes every
+     migrating member starts at genesis; a member whose chain is already past
+     genesis also needs an advancement event, so this is a floor.
+   - 20,000 events remains a heavy burst that can cause federation backlogs and
+     state resolution spikes during mass re-joins. Members on un-upgraded
+     clients or offline devices cannot be migrated by third parties. A server
+     batch attestation cannot substitute for a user's device signature (item 4).
 
-4. _Proposed optimization (server batch attestation):_ A companion extension can
-   allow each participating server to emit a single signed batch attestation
-   certifying the genesis links and joins of all its local transitioning members
-   at once. This compresses the upgrade to $O(S)$ state events (~200 events for
-   200 servers), completely avoiding the event storm while retaining
-   self-certifying verifiability (see Open Problem 5).
+4. _Batch attestation is not compatible with this design._ A companion extension
+   could compress re-joins for accounts that do not require device co-signing,
+   by having each server attest to all of its local members' joins in one event.
+   Room version N requires a device signature on every user-authored event, and
+   an event's `signatures` object is keyed by sender, so one server-signed event
+   cannot carry the device signatures of many different users. This proposal
+   therefore does not include the optimization. A future room version that
+   defines a multi-sender attestation, or a different authorization mode, would
+   need its own rules.
 
 ### 8. Federation
 
@@ -914,7 +932,9 @@ DAG position.
 
 - `m.mentions.user_ids` contains principals.
 - The next rotation private key is stored in secret storage under the name
-  `m.pid.rotation_key`.
+  `m.pid.rotation_key` and is also kept locally on at least one device the user
+  controls. Secret storage is hosted by the custodian; a client that has only
+  the server copy loses the key with the server.
 
 ## Potential issues
 
@@ -947,19 +967,20 @@ DAG position.
 
 <!-- markdownlint-disable MD013 -->
 
-| Alternative                                                                                   | Why it is not used                                                                                                                                                             |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                       |
-| Merkle Mountain Range over links, with taint flags                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.         |
-| Online keys may sign routine rotations                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                              |
-| Custodian-only signatures for user events                                                     | Let a rogue custodian invent arbitrary user events. This room version requires a certified, non-escrowed device co-signature; clients, bridges and automation must support it. |
-| Hash principals everywhere, including the client-server API and server names                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                         |
-| Proof-of-work on links                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                             |
-| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                         |
-| Burns that need only a parent at the right height                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                          |
-| Witnesses that receipt each link, as in KERI                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                            |
-| Multi-link first introductions                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                                |
-| Epoch events signed only by the principal or its custodian                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                             |
+| Alternative                                                                                   | Why it is not used                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DNS-attested recovery: a domain owner may extend a chain whose key was lost, after a timelock | Brings back the domain-takeover trust the design exists to remove. A dead server is exactly the case where nobody contests the timelock.                                                                     |
+| Merkle Mountain Range over links, with taint flags                                            | Proves that intermediate links were committed to, not that they were valid; the tip signer builds the whole tree. A plain chain is short enough to check link by link.                                       |
+| Online keys may sign routine rotations                                                        | A stolen online key could then rotate, move or burn the identity.                                                                                                                                            |
+| Custodian-only signatures for user events                                                     | Let a rogue custodian invent arbitrary user events. This room version requires a certified, non-escrowed device co-signature; clients, bridges and automation must support it.                               |
+| Reusing Matrix cross-signing signatures for the device certificate                            | Would let existing cross-signatures carry over, but the certificate travels on every event, so the larger `DeviceKeys` object is repeated per event. The purpose-bound object keeps the per-event cost down. |
+| Hash principals everywhere, including the client-server API and server names                  | User IDs are global across room versions; changing them breaks every client, bridge, mention and link.                                                                                                       |
+| Proof-of-work on links                                                                        | A floor high enough to slow mass creation excludes small hardware; one low enough for small hardware stops nobody.                                                                                           |
+| Pass 0 that tests staleness against the highest height and tie-breaks forks by digest         | A holder of one stolen rotation key wins permanently (Appendix B, T2).                                                                                                                                       |
+| Burns that need only a parent at the right height                                             | A holder of a consumed key builds a private chain and forks it to kill the identity (Appendix B, T3).                                                                                                        |
+| Witnesses that receipt each link, as in KERI                                                  | Would close the lagging-room window (Security considerations). Left for a follow-up because it adds infrastructure outside the DAG.                                                                          |
+| Multi-link first introductions                                                                | Two concurrent introductions that fork share no event, so the fork resolves to nothing and no burn can anchor (Appendix B, T6).                                                                              |
+| Epoch events signed only by the principal or its custodian                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                                                           |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1056,8 +1077,20 @@ compromised device remains able to forge indefinitely. Preventing that requires
 creating a new principal and migrating, which loses identity continuity. Because
 the master key is immutable in room version N, this proposal also does not
 define master-key recovery; a user who loses or compromises the master key must
-create a new principal. The custodian cannot replace the master key on its own,
-and MUST NOT hold any private key in the master/self-signing/device hierarchy.
+create a new principal. The custodian cannot replace the master key on its own.
+This is a limit of a stateless, self-certifying design, not an oversight:
+revocation needs a key-rotation rule that a custodian holding only
+$K_{\text{rot}}$ cannot invoke, and this room version does not specify one. Open
+Problem 3 sets out the shape such a rule would need. Until then, clients SHOULD
+keep the number of certified devices small and rely on device-level locks; the
+cost of a stolen device is the identity.
+
+The master, self-signing and device private keys MUST NOT be held or escrowed by
+the custodian. That is a requirement on conforming implementations, not a
+property other servers can verify: a custodian that generates its users' device
+keys, or serves their client code, offers no protection against itself. The
+guarantee applies to users whose client and keys are outside the custodian's
+control.
 
 **Display spoofing.** A principal can claim any `server_name` in its own chain.
 Clients see a name as verified only after §8 verification, and colliding display
@@ -1096,21 +1129,53 @@ junk join today. Relays require a joined sender.
    historical branches. Telling a deliberately stale placement from a
    legitimately delayed event requires a breach boundary or room-checkpoint rule
    in state resolution; that rule would trade away some late events. G1 records
-   this remaining placement gap. G5 records the limit of propagation: an honest
-   custodian can relay a newer tip, but its notice carries no observation time
-   and invalidates nothing already accepted on the branch.
-3. **Pre-emptive leaves.** A hostile custodian that expects a user to leave can
-   remove them from invite-only rooms first. Re-entry needs a new invite.
+   this remaining placement gap.
+3. **Device revocation and key recovery.** A device certificate has no expiry
+   and room version N defines no revocation event, so a compromised device key
+   can sign as its user for the life of the principal. The master key is equally
+   fixed, and a user who loses it cannot rotate it within the principal. A fix
+   has to let the user revoke a device without letting a custodian that holds
+   only $K_{\text{rot}}$ substitute keys of its own. Master-key loss is the
+   stricter case: a rotation rule that does not need the lost key is also a rule
+   a thief holding that key could use, so requiring both signatures leaves that
+   case with a new principal.
+
+   One shape that meets the device-revocation constraint:
+   - commit the active self-signing key in every user link, not only in the
+     event certificate;
+   - allow a successor link to change the self-signing key, or the master key,
+     only when it carries both the ordinary rotation signature and a
+     co-signature by the parent master key over the new body. Neither signature
+     alone suffices, and there is no genesis flag that lets either key act
+     alone;
+   - require each certificate's `self_signing_key` to equal the tip's committed
+     key, so rotating it invalidates every certificate issued under the old one
+     and the user re-certifies the devices they still hold.
+
+   This changes the user-link body and trailer and needs its own vectors. It
+   preserves the property that matters: a custodian holding only
+   $K_{\text{rot}}$ cannot rotate either key, because it cannot produce the
+   parent-master-key co-signature; a user holding only the master key cannot
+   either, because it cannot produce the rotation signature. Device compromise
+   and self-signing rotation are recoverable by a user who holds both. A
+   custodial user needs the custodian's cooperation to rotate, because the
+   custodian holds $K_{\text{rot}}$; that is the custody tradeoff, not a new
+   lock. Rotating the master key also breaks cross-signing continuity, because
+   peers that verified the old key must verify the new one. Rotating only the
+   self-signing key avoids that.
+
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
    That is a separate proposal.
 5. **Room upgrades from room version 12.** Upgrading an existing room requires
    all members to hold principals and server epochs. The baseline Automated
-   Re-join Handshake (§7) costs $\approx 20,400$ state events for a room of
-   10,000 members across 200 servers, creating federation burst bottlenecks and
-   leaving members on offline or un-upgraded servers unmigrated. A fully
-   seamless migration requires standardizing the server-signed batch attestation
-   format outlined in §7.
+   Re-join Handshake (§7) costs at least $\approx 20,400$ state events for a
+   room of 10,000 members across 200 servers, creating federation burst
+   bottlenecks and leaving members on offline or un-upgraded servers unmigrated.
+   A seamless migration would require relaxing device co-signing for the
+   transition, or a multi-sender attestation format that this room version does
+   not define. Both change authorization, so neither is an optimization that can
+   be layered on afterwards.
 
 ## Stable and unstable identifiers
 
@@ -1454,15 +1519,15 @@ reproducing, the run fails and the vector should become a conformance check.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Vector                                                                   | Current outcome                                                               | Status                   |
-| --- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------ |
-| G1  | device co-signs a message on a custodian-selected pre-rotation branch    | accepted; device signature does not prove the custodian chose the current tip | KNOWN, open problem 2    |
-| G1  | device co-signs a state event on the same historical branch              | accepted; no checkpoint rule excludes the branch at merge                     | KNOWN, open problem 2    |
-| —   | G1 control: the same retired key is refused at the room's current tip    | rejected: not signed by the sender's custodian                                | PASS                     |
-| G2  | two disjoint views accept divergent tips of one identity, no cross-check | both accepted; neither view records the other                                 | KNOWN, open problem 1    |
-| G3  | finality checkpoint signed by a retired online key                       | irreversible checkpoint inherits the historical-branch problem                | SPEC, candidate hazard   |
-| G4  | finality rejects a legitimate late branch after a partition              | sealed history trades availability for no-backdating                          | SPEC, candidate tradeoff |
-| G5  | honest custodian publishes a compromise notice for a user's key          | stops later use of the key, cannot date or clear the old branch               | SPEC, open problem 2     |
+| #   | Vector                                                                | Current outcome                                                               | Status                   |
+| --- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------ |
+| G1  | device co-signs a message on a custodian-selected pre-rotation branch | accepted; device signature does not prove the custodian chose the current tip | KNOWN, open problem 2    |
+| G1  | device co-signs a state event on the same historical branch           | accepted; no checkpoint rule excludes the branch at merge                     | KNOWN, open problem 2    |
+| —   | G1 control: the same retired key is refused at the room's current tip | rejected: not signed by the sender's custodian                                | PASS                     |
+| G2  | two disjoint views accept divergent tips of one chain, no cross-check | both accepted; neither view records the other                                 | KNOWN, open problem 1    |
+| G3  | finality checkpoint signed by a retired online key                    | irreversible checkpoint inherits the historical-branch problem                | SPEC, candidate hazard   |
+| G4  | finality rejects a legitimate late branch after a partition           | sealed history trades availability for no-backdating                          | SPEC, candidate tradeoff |
+| G5  | honest custodian stops relaying a compromised device                  | other servers still accept the certificate; no revocation event               | SPEC, open problem 3     |
 
 <!-- markdownlint-enable MD013 -->
 

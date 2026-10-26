@@ -711,7 +711,7 @@
       "problem": "open problem 2"
     },
     {
-      "name": "G2 divergent tips accepted in two disjoint views, no local cross-check",
+      "name": "G2 divergent tips accepted in two disjoint views of one chain, no local cross-check",
       "reproduced": true,
       "detail": "h=0 view accepted: nothing ties the branch to the room's current tip; h=1 view accepted: nothing ties the branch to the room's current tip",
       "problem": "open problem 1"
@@ -727,9 +727,9 @@
       "detail": "sealed history rejects late branches and their state, trading availability for no-backdating"
     },
     {
-      "name": "G5-custodian-notice-cannot-bound-a-branch",
+      "name": "G5-custodian-notice-cannot-revoke-a-device",
       "reproduced": null,
-      "detail": "an honest custodian can propagate the newer tip and stop later use of a compromised user key, but the notice carries no observation time and cannot invalidate the branch by itself"
+      "detail": "an honest custodian can stop relaying for a compromised device, but room version N has no device revocation event, so other servers still accept its certificate"
     }
   ]
 }
