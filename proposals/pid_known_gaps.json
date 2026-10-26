@@ -111,7 +111,7 @@
       "status": "candidate_mitigation",
       "executable": false,
       "preconditions": [
-        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height}; only the server may send it, it is signed under an active m.room.server_epoch at height >= sealed_height, and each seal names the last unambiguous seal in previous_seal and includes it in its ancestry.",
+        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height, previous_seal}; only the server may send it, it is signed under an active m.room.server_epoch at height >= sealed_height, each seal names the last unambiguous seal in previous_seal and includes it in its ancestry, and a conflict excludes the branch-only ancestry of both rejected seals.",
         "Pass 0 walks upward, advances only on one valid seal per height, rejects a same-height pair as equivocation, and rejects a later seal that names or merges a rejected sibling; duplicate retransmissions are not conflicts."
       ],
       "attack": [
@@ -119,7 +119,7 @@
         "A later relay advancement replaces the epoch state and the seal is lost, or a same-height epoch tie-break drops the seal."
       ],
       "expected_current_behavior": "Room version N has no seal state. The retired-key event is accepted where the room has not otherwise rejected it, and epoch advancement does not carry the server's causal past.",
-      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and these checks: a post-seal K0 event outside the seal is rejected for messages and state; an honest K0 event in the seal's ancestry survives; a relay advancement at a higher epoch does not erase the seal; a seal signed under a lower epoch is rejected; a same-height pair falls back to the previous seal independent of input order; a duplicate event ID is idempotent; a seal naming or merging a rejected sibling is rejected; and a higher seal explicitly naming the last unambiguous seal recovers. The rule proves inclusion in the seal's causal past, not signing time."
+      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and these checks: a post-seal K0 event outside the seal is rejected for messages and state; an honest K0 event in the seal's ancestry survives; a relay advancement at a higher epoch does not erase the seal; a seal signed under a lower epoch is rejected; a same-height pair falls back to the previous seal independent of input order; a duplicate event ID is idempotent; a seal naming a rejected sibling, merging it, or merging only an event unique to its branch is rejected; and a higher seal explicitly naming the last unambiguous seal recovers. The rule proves inclusion in the seal's causal past, not signing time."
     }
   ]
 }

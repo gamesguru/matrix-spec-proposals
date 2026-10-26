@@ -7,7 +7,7 @@ the proposal would need with a separate m.room.server_seal state event:
   - only the server may send a seal, signed under an epoch at least as high;
   - a seal names the exact last unambiguous seal in `previous_seal`, and that
     event must be in its ancestry;
-  - a seal may not descend from, or merge, a rejected same-height sibling;
+  - a seal may not name or merge a rejected same-height sibling;
   - an event signed by that server below the seal's sealed_height contributes
     only if it is in the seal's causal past;
   - a relay advancement neither seals nor erases an existing seal;
@@ -30,7 +30,7 @@ class Event:
         signer_height: int,
         sealed_height: Optional[int] = None,
         seal: bool = False,
-        prev_seal: Optional[str] = None,
+        previous_seal: Optional[str] = None,
     ) -> None:
         self.eid = eid
         self.prev = prev
@@ -38,7 +38,7 @@ class Event:
         self.signer_height = signer_height
         self.sealed_height = sealed_height
         self.seal = seal
-        self.prev_seal = prev_seal
+        self.previous_seal = previous_seal
 
 
 def ancestors(eid: str, events: Dict[str, Event]) -> Set[str]:
@@ -61,27 +61,23 @@ def is_ancestor(ancestor: str, event: Event, events: Dict[str, Event]) -> bool:
 
 def seal_auth_ok(
     seal: Event,
-    prev_seal: Optional[Event],
-    events: Dict[str, Event],
+    current: Optional[Event],
     rejected: Set[str],
+    events: Dict[str, Event],
 ) -> bool:
     """Signed at or above its height, naming the exact last unambiguous seal."""
     if not seal.seal or seal.sealed_height is None:
         return False
     if seal.signer_height < seal.sealed_height:
         return False
-    if ancestors(seal.eid, events) & rejected:
+    anc = ancestors(seal.eid, events)
+    if anc & rejected:
         return False
-    if prev_seal is None:
-        return seal.prev_seal is None and seal.sealed_height >= 1
-    prev_height = prev_seal.sealed_height
-    if prev_height is None:
+    if current is None:
+        return seal.previous_seal is None and seal.sealed_height == 1
+    if current.sealed_height is None or seal.sealed_height <= current.sealed_height:
         return False
-    if seal.prev_seal != prev_seal.eid:
-        return False
-    if seal.sealed_height <= prev_height:
-        return False
-    return is_ancestor(prev_seal.eid, seal, events)
+    return seal.previous_seal == current.eid and current.eid in anc
 
 
 def resolve_seal(seals: Iterable[Event], events: Dict[str, Event]) -> Optional[Event]:
@@ -96,12 +92,17 @@ def resolve_seal(seals: Iterable[Event], events: Dict[str, Event]) -> Optional[E
         valid = [
             ev
             for ev in by_height[height].values()
-            if seal_auth_ok(ev, current, events, rejected)
+            if seal_auth_ok(ev, current, rejected, events)
         ]
         if len(valid) == 1:
             current = valid[0]
         elif len(valid) > 1:
-            rejected.update(ev.eid for ev in valid)
+            if current is None:
+                common = set.intersection(*(ancestors(ev.eid, events) for ev in valid))
+            else:
+                common = ancestors(current.eid, events)
+            for ev in valid:
+                rejected |= ancestors(ev.eid, events) - common
     return current
 
 
@@ -133,33 +134,72 @@ def generation_bump(previous: int, new: int) -> bool:
 def run() -> int:
     e0 = Event("$e0", (), "S", 0)
     m0 = Event("$m0", ("$e0",), "S", 0)
-    seal1 = Event("$seal1", ("$m0",), "S", 1, sealed_height=1, seal=True)
+    seal1 = Event(
+        "$seal1", ("$m0",), "S", 1, sealed_height=1, seal=True, previous_seal=None
+    )
     evil = Event("$evil", ("$e0",), "S", 0)
     other = Event("$other", ("$e0",), "T", 0)
     relay1 = Event("$relay1", ("$e0",), "R", 1)
     relay2 = Event("$relay2", ("$relay1",), "R", 2)
     seal2 = Event(
-        "$seal2", ("$seal1",), "S", 2, sealed_height=2, seal=True, prev_seal="$seal1"
+        "$seal2",
+        ("$seal1",),
+        "S",
+        2,
+        sealed_height=2,
+        seal=True,
+        previous_seal="$seal1",
     )
+    branch2b = Event("$b2b", ("$e0",), "S", 1)
     seal2b = Event(
-        "$seal2b", ("$seal1",), "S", 2, sealed_height=2, seal=True, prev_seal="$seal1"
+        "$seal2b",
+        ("$seal1", "$b2b"),
+        "S",
+        2,
+        sealed_height=2,
+        seal=True,
+        previous_seal="$seal1",
     )
-    seal3 = Event(
-        "$seal3", ("$seal1",), "S", 3, sealed_height=3, seal=True, prev_seal="$seal1"
-    )
-    seal3bad = Event(
-        "$seal3bad", ("$seal2",), "S", 3, sealed_height=3, seal=True, prev_seal="$seal2"
-    )
-    seal3merge = Event(
-        "$seal3merge",
-        ("$seal2",),
+    seal3_bad = Event(
+        "$seal3bad",
+        ("$seal2b",),
         "S",
         3,
         sealed_height=3,
         seal=True,
-        prev_seal="$seal1",
+        previous_seal="$seal2b",
     )
-    seal_low = Event("$seallow", ("$m0",), "S", 0, sealed_height=1, seal=True)
+    seal3_smuggle = Event(
+        "$seal3smuggle",
+        ("$seal1", "$seal2b"),
+        "S",
+        3,
+        sealed_height=3,
+        seal=True,
+        previous_seal="$seal1",
+    )
+    seal3_branch = Event(
+        "$seal3branch",
+        ("$seal1", "$b2b"),
+        "S",
+        3,
+        sealed_height=3,
+        seal=True,
+        previous_seal="$seal1",
+    )
+    m1_clean = Event("$m1clean", ("$seal1",), "S", 1)
+    seal3_clean = Event(
+        "$seal3clean",
+        ("$m1clean",),
+        "S",
+        3,
+        sealed_height=3,
+        seal=True,
+        previous_seal="$seal1",
+    )
+    seal_low = Event(
+        "$seallow", ("$m0",), "S", 0, sealed_height=1, seal=True, previous_seal=None
+    )
     events = {
         ev.eid: ev
         for ev in (
@@ -171,16 +211,23 @@ def run() -> int:
             relay1,
             relay2,
             seal2,
+            branch2b,
             seal2b,
-            seal3,
-            seal3bad,
-            seal3merge,
+            seal3_bad,
+            seal3_smuggle,
+            seal3_branch,
+            m1_clean,
+            seal3_clean,
             seal_low,
         )
     }
     newest = resolve_seal((seal1, seal2), events)
     conflict_a = resolve_seal((seal1, seal2, seal2b), events)
-    conflict_b = resolve_seal((seal2b, seal1, seal2), events)
+    conflict_b = resolve_seal((seal2b, seal2, seal1), events)
+    recovered = resolve_seal(
+        (seal1, seal2, seal2b, seal3_bad, seal3_smuggle, seal3_branch, seal3_clean),
+        events,
+    )
 
     checks = [
         (
@@ -205,8 +252,8 @@ def run() -> int:
             and not cutover_allows(evil, seal1, events),
         ),
         (
-            "a new seal names the previous seal",
-            seal2.prev_seal == seal1.eid and is_ancestor(seal1.eid, seal2, events),
+            "a new seal names and descends from the previous seal",
+            seal2.previous_seal == seal1.eid and is_ancestor(seal1.eid, seal2, events),
         ),
         (
             "the highest unambiguous seal wins",
@@ -214,31 +261,41 @@ def run() -> int:
         ),
         (
             "a seal under a lower epoch is rejected",
-            not seal_auth_ok(seal_low, None, events, set()),
+            not seal_auth_ok(seal_low, None, set(), events),
         ),
         (
             "a same-height conflict retains the previous seal",
-            conflict_a is seal1 and conflict_b is seal1,
+            conflict_a is seal1,
         ),
         (
             "conflict resolution is order-independent",
             conflict_a is conflict_b,
         ),
         (
-            "a duplicate retransmission is not a conflict",
+            "duplicate seal event IDs are idempotent",
             resolve_seal((seal1, seal2, seal2), events) is seal2,
         ),
         (
             "a later seal may advance from the last unambiguous seal",
-            resolve_seal((seal1, seal2, seal2b, seal3), events) is seal3,
+            resolve_seal((seal1, seal2, seal2b, seal3_clean), events) is seal3_clean,
         ),
         (
             "a seal naming a rejected predecessor is rejected",
-            resolve_seal((seal1, seal2, seal2b, seal3bad), events) is seal1,
+            resolve_seal((seal1, seal2, seal2b, seal3_bad), events) is seal1,
         ),
         (
             "a seal merging a rejected branch is rejected",
-            resolve_seal((seal1, seal2, seal2b, seal3merge), events) is seal1,
+            resolve_seal((seal1, seal2, seal2b, seal3_smuggle), events) is seal1,
+        ),
+        (
+            "a seal merging only a rejected branch event is rejected",
+            resolve_seal((seal1, seal2, seal2b, seal3_branch), events) is seal1,
+        ),
+        (
+            "a higher seal extending the last unambiguous seal recovers cleanly",
+            recovered is seal3_clean
+            and cutover_allows(m1_clean, recovered, events)
+            and not cutover_allows(branch2b, recovered, events),
         ),
         (
             "an old certificate is rejected at the new generation",
