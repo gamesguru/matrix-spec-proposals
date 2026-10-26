@@ -943,22 +943,22 @@ room-specific envelope; offline clients may prepare content, but cannot pre-sign
 its eventual DAG position.
 
 **Client draft floor.** A client MUST retain, per `(user, device_id)` and room,
-the event ID of the last event the homeserver returned from `send_signed` (or
-that the client observed as its own via `/sync`). Before signing, the client
-MUST verify that the draft's `prev_events` list contains that event ID, and MUST
-refuse a draft that does not; the homeserver MUST include it when building the
-draft. Direct inclusion is enough: the client does not need the DAG, which
-`/sync` may not supply in full. The floor advances only after `send_signed`
-confirms the event, so an abandoned or rejected draft never becomes the head. If
-a confirmed event later proves unavailable, the client MAY fall back to its
-previous confirmed head and report the loss. A custodian that falsely
-acknowledges an event and then drops it can still deny service; this rule
-prevents the client from wedging itself, not the custodian from censoring. The
-floor is per device; one device's head says nothing about another's. The draft
-carries one redundant `prev_events` edge, using one of the 20 slots. The client
-SHOULD also refuse a draft whose `auth_events` cite older epochs than the newest
-it has observed for those principals; that check depends on `/sync`, which the
-custodian supplies, so it is a heuristic, not a protocol guarantee.
+the event ID of the last event the homeserver returned from `send_signed`.
+Before signing, the client MUST verify that the draft's `prev_events` list
+contains that event ID, and MUST refuse a draft that does not; the homeserver
+MUST include it when building the draft. Direct inclusion is enough: the client
+does not need the DAG, which `/sync` may not supply in full. The floor advances
+only after `send_signed` confirms the event, so an abandoned or rejected draft
+never becomes the head. If a confirmed event later proves unavailable, the
+client MUST refuse to sign from an earlier floor and report the loss; it MAY
+fall back only with the user's explicit consent. A custodian that falsely
+acknowledges an event and then drops it can still deny service; the client must
+not silently roll back. The floor is per device; one device's head says nothing
+about another's. The draft carries one redundant `prev_events` edge, using one
+of the 20 slots. The client SHOULD also refuse a draft whose `auth_events` cite
+older epochs than the newest it has observed for those principals; that check
+depends on `/sync`, which the custodian supplies, so it is a heuristic, not a
+protocol guarantee.
 
 - In room version N rooms, events and state carry principals. Clients render a
   user from the room's `m.room.user_epoch` for them: `display_user_id`, with
@@ -1049,6 +1049,17 @@ user event also remains possible if the device itself signs an event envelope
 whose references point to an old branch (open problem 2). A retired server key
 can still be used to present a server prefix in a room that has never seen the
 newer tip (below).
+
+If self-sealing rotation is adopted, a thief holding the current online key can
+also publish a seal before the honest server does. The seal excludes that
+server's lower-height events outside its causal past, including user events it
+countersigned. The epoch-height bound limits the damage to events outside the
+seal's causal past; such events may have been signed earlier but not merged
+before sealing. The honest server can recover by publishing a conflicting seal
+at the same height (which leaves the prior unambiguous seal active) or by
+rotating and sealing at a higher height. Operators should seal promptly after
+rotation, preferably in the same transaction as their own epoch advancement
+where the event rules permit it.
 
 **Prefix replay.** Every prefix of a valid chain is itself a valid chain, so an
 introduction can carry a principal's state as it was at some earlier height.
@@ -1215,27 +1226,29 @@ junk join today. Relays require a joined sender.
    MUST be signed under that server's active `m.room.server_epoch` at a height
    at least `sealed_height`; a retired key at a lower height cannot forge a
    higher seal. Each seal MUST name the last unambiguous seal in `previous_seal`
-   and include that event in its ancestry; descent alone is not enough, because
-   a seal that descends through a rejected sibling also descends from the
-   earlier seal. Pass 0 walks seals upward from genesis: a height with one valid
-   seal advances the resolved seal; a height with two or more distinct valid
-   seals is equivocation, and the resolved seal stays at the last unambiguous
-   seal. A later seal may advance from that seal after the conflict, but MUST
-   NOT name either rejected sibling, and its ancestry MUST NOT include any event
-   unique to a rejected branch. On a conflict, the branch-only ancestry of each
-   rejected seal — its ancestors minus the last unambiguous seal's ancestors —
-   is excluded, but only for events signed by that server; ordinary traffic from
-   other servers is never tainted. Never choose by `event_id`; a retransmission
-   of the same event is a duplicate, not a conflict. An event signed by the
-   server at height `j` fails authorization, at receipt and in iterative auth,
-   if the resolved seal has `sealed_height > j` and the event is not an ancestor
-   of that seal. Before publishing a seal, the server MUST persist its
-   old-height sends and choose `prev_events` so every event it signed in the
-   room is an ancestor, merging forward extremities first. The cost falls only
-   on that server's own unmerged events. Rooms without the seal still accept the
-   old height, and the rule proves inclusion in the seal's causal past, not
-   signing time. The graph predicates are prototyped in `pid_cutover.py`; that
-   script is not room-version authorization.
+   and include that event in its ancestry; its `sealed_height` MUST be greater
+   than the previous seal's `sealed_height`. Descent alone is not enough,
+   because a seal that descends through a rejected sibling also descends from
+   the earlier seal. Pass 0 walks seals upward from genesis: a height with one
+   valid seal advances the resolved seal; a height with two or more distinct
+   valid seals is equivocation, and the resolved seal stays at the last
+   unambiguous seal. A later seal may advance from that seal after the conflict,
+   but MUST NOT name either rejected sibling, and its ancestry MUST NOT include
+   any event unique to a rejected branch. On a conflict, the branch-only
+   ancestry of each rejected seal — its ancestors minus the last unambiguous
+   seal's ancestors — is excluded, but only for events signed by that server;
+   ordinary traffic from other servers is never tainted. Never choose by
+   `event_id`; a retransmission of the same event is a duplicate, not a
+   conflict. An event signed by the server at height `j` fails authorization, at
+   receipt and in iterative auth, if the resolved seal has `sealed_height > j`
+   and the event is not an ancestor of that seal. Before publishing a seal, the
+   server MUST persist its old-height sends and choose `prev_events` so every
+   event it signed in the room is an ancestor, merging forward extremities
+   first. The cost falls only on that server's own unmerged events. Rooms
+   without the seal still accept the old height, and the rule proves inclusion
+   in the seal's causal past, not signing time. The graph predicates are
+   prototyped in `pid_cutover.py`; that script is not room-version
+   authorization.
 
    A fork proves equivocation when both successors are observed; it does not
    decide which branch survives. The room still has to choose, and one choice is
@@ -1311,8 +1324,10 @@ junk join today. Relays require a joined sender.
    When `m.room.user_epoch` advances to a higher height $h'$ (a link advance
    signed with $K_{\text{rot}}$), the first root at $(h', 1)$ may name the last
    unambiguous root from a lower height as `previous_root`; that is the
-   re-anchor. The root's `user_epoch_height` MUST equal the room's resolved user
-   epoch height, so a root cannot open a new epoch on its own.
+   re-anchor. The root's `user_epoch_height` MUST NOT exceed the room's resolved
+   user epoch height, so a root cannot open a new epoch on its own. A user may
+   first publish a root at genesis height `0`, or at any later resolved height;
+   the first root at that height has `generation: 1`.
 
    A same-generation conflict therefore freezes the device root at the last
    unambiguous root. Because `generation` advances by exactly one, a new root
@@ -1333,8 +1348,8 @@ junk join today. Relays require a joined sender.
    chain to the committed self-signing key. This revokes old certificates at the
    tip without touching §2, but still shares G1's stale-room limit: a branch
    that has not seen the update accepts the old certificate. The prototype's
-   `generation_bump` encodes the strict `+ 1`; the root resolver is the next
-   extension.
+   `resolve_root` encodes the strict `+ 1`, the epoch-height bound, the freeze
+   on a same-generation conflict, and the re-anchor after an epoch advance.
 
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
@@ -1717,37 +1732,45 @@ reproducing, the run fails and the vector should become a conformance check.
 
 ### B.4 Cutover prototype (`pid_cutover.py`)
 
-The prototype models only the graph predicates from Open Problem 2. It does not
-run event auth, and these rows are not room-version conformance.
+The prototype models the graph predicates from Open Problems 2 and 3, plus the
+certificate generation check. It does not run event auth, and these rows are not
+room-version conformance.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Check                                                              | Outcome |
-| --- | ------------------------------------------------------------------ | ------- |
-| 1   | sealed rotation rejects an old-height sibling                      | PASS    |
-| 2   | honest old-height ancestor survives                                | PASS    |
-| 3   | other signers are not filtered by this seal                        | PASS    |
-| 4   | a relay advancement does not seal                                  | PASS    |
-| 5   | a later relay does not erase the seal                              | PASS    |
-| 6   | a new seal names and descends from the previous seal               | PASS    |
-| 7   | the highest unambiguous seal wins                                  | PASS    |
-| 8   | a seal under a lower epoch is rejected                             | PASS    |
-| 9   | a same-height conflict retains the previous seal                   | PASS    |
-| 10  | conflict resolution is order-independent                           | PASS    |
-| 11  | duplicate seal event IDs are idempotent                            | PASS    |
-| 12  | a later seal may advance from the last unambiguous seal            | PASS    |
-| 13  | a seal naming a rejected predecessor is rejected                   | PASS    |
-| 14  | a seal merging a rejected branch is rejected                       | PASS    |
-| 15  | a seal merging only a rejected branch event is rejected            | PASS    |
-| 16  | a higher seal extending the last unambiguous seal recovers cleanly | PASS    |
-| 17  | innocent third-party events do not poison recovery                 | PASS    |
-| 18  | a same-generation root conflict freezes at the previous root       | PASS    |
-| 19  | a root cannot skip a frozen generation at the same epoch height    | PASS    |
-| 20  | a user-epoch advance re-anchors a frozen root                      | PASS    |
-| 21  | a master-key thief can freeze the re-anchored epoch too            | PASS    |
-| 22  | an old certificate is rejected at the new generation               | PASS    |
-| 23  | the current certificate is accepted                                | PASS    |
-| 24  | a generation bump advances by exactly one                          | PASS    |
+| #   | Check                                                                    | Outcome |
+| --- | ------------------------------------------------------------------------ | ------- |
+| 1   | sealed rotation rejects an old-height sibling                            | PASS    |
+| 2   | honest old-height ancestor survives                                      | PASS    |
+| 3   | other signers are not filtered by this seal                              | PASS    |
+| 4   | a relay advancement does not seal                                        | PASS    |
+| 5   | a later relay does not erase the seal                                    | PASS    |
+| 6   | a new seal names and descends from the previous seal                     | PASS    |
+| 7   | a later seal at the same height is rejected                              | PASS    |
+| 8   | the highest unambiguous seal wins                                        | PASS    |
+| 9   | a seal under a lower epoch is rejected                                   | PASS    |
+| 10  | a same-height conflict retains the previous seal                         | PASS    |
+| 11  | conflict resolution is order-independent                                 | PASS    |
+| 12  | duplicate seal event IDs are idempotent                                  | PASS    |
+| 13  | a later seal may advance from the last unambiguous seal                  | PASS    |
+| 14  | a seal naming a rejected predecessor is rejected                         | PASS    |
+| 15  | a seal merging a rejected branch is rejected                             | PASS    |
+| 16  | a seal merging only a rejected branch event is rejected                  | PASS    |
+| 17  | a higher seal extending the last unambiguous seal recovers cleanly       | PASS    |
+| 18  | innocent third-party events do not poison recovery                       | PASS    |
+| 19  | a countersigned user event is tainted by the server signature            | PASS    |
+| 20  | an initial device root is valid at genesis height zero                   | PASS    |
+| 21  | an initial device root may first appear at a later resolved epoch        | PASS    |
+| 22  | an initial-root conflict can re-anchor without merging rejected branches | PASS    |
+| 23  | an initial root cannot re-anchor through a rejected branch               | PASS    |
+| 24  | a same-generation root conflict freezes at the previous root             | PASS    |
+| 25  | a root cannot skip a frozen generation at the same epoch height          | PASS    |
+| 26  | a user-epoch advance re-anchors a frozen root                            | PASS    |
+| 27  | a device root cannot claim an epoch above resolved room state            | PASS    |
+| 28  | a master-key thief can freeze the re-anchored epoch too                  | PASS    |
+| 29  | an old certificate is rejected at the new generation                     | PASS    |
+| 30  | the current certificate is accepted                                      | PASS    |
+| 31  | a generation bump advances by exactly one                                | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 

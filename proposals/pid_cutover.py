@@ -36,6 +36,7 @@ class Event:
         user_epoch_height: Optional[int] = None,
         generation: Optional[int] = None,
         previous_root: Optional[str] = None,
+        signatures: Optional[Iterable[str]] = None,
     ) -> None:
         self.eid = eid
         self.prev = prev
@@ -47,6 +48,9 @@ class Event:
         self.user_epoch_height = user_epoch_height
         self.generation = generation
         self.previous_root = previous_root
+        self.signatures = (
+            frozenset(signatures) if signatures is not None else frozenset({signer})
+        )
 
 
 def ancestors(eid: str, events: Dict[str, Event]) -> Set[str]:
@@ -115,16 +119,24 @@ def resolve_seal(seals: Iterable[Event], events: Dict[str, Event]) -> Optional[E
                     aid
                     for aid in branch_only
                     if aid == ev.eid
-                    or (aid in events and events[aid].signer == ev.signer)
+                    or (aid in events and ev.signer in events[aid].signatures)
                 }
     return current
 
 
-def resolve_root(roots: Iterable[Event], events: Dict[str, Event]) -> Optional[Event]:
+def resolve_root(
+    roots: Iterable[Event],
+    events: Dict[str, Event],
+    max_user_epoch_height: int,
+) -> Optional[Event]:
     """Generation advances by one; a conflict freezes until a user-epoch advance."""
     by_epoch: Dict[int, Dict[int, Dict[str, Event]]] = {}
     for ev in roots:
-        if ev.user_epoch_height is not None and ev.generation is not None:
+        if (
+            ev.user_epoch_height is not None
+            and ev.generation is not None
+            and ev.user_epoch_height <= max_user_epoch_height
+        ):
             by_epoch.setdefault(ev.user_epoch_height, {}).setdefault(ev.generation, {})[
                 ev.eid
             ] = ev
@@ -135,8 +147,10 @@ def resolve_root(roots: Iterable[Event], events: Dict[str, Event]) -> Optional[E
         for generation in sorted(by_epoch[epoch_height]):
             valid: List[Event] = []
             for ev in by_epoch[epoch_height][generation].values():
+                if ancestors(ev.eid, events) & rejected:
+                    continue
                 if ev.previous_root is None:
-                    if current is None and epoch_height == 1 and generation == 1:
+                    if current is None and epoch_height >= 0 and generation == 1:
                         valid.append(ev)
                     continue
                 if current is None or ev.previous_root != current.eid:
@@ -149,8 +163,6 @@ def resolve_root(roots: Iterable[Event], events: Dict[str, Event]) -> Optional[E
                 if generation != expected:
                     continue
                 if not is_ancestor(current.eid, ev, events):
-                    continue
-                if ancestors(ev.eid, events) & rejected:
                     continue
                 valid.append(ev)
             if len(valid) == 1:
@@ -166,7 +178,7 @@ def resolve_root(roots: Iterable[Event], events: Dict[str, Event]) -> Optional[E
                         aid
                         for aid in branch_only
                         if aid == ev.eid
-                        or (aid in events and events[aid].signer == ev.signer)
+                        or (aid in events and ev.signer in events[aid].signatures)
                     }
     return current
 
@@ -217,9 +229,10 @@ def run() -> int:
     )
     branch2b = Event("$b2b", ("$e0",), "S", 1)
     otherpost = Event("$otherpost", ("$e0",), "T", 0)
+    alice_msg = Event("$alicemsg", ("$e0",), "U", 0, signatures=("U", "S"))
     seal2b = Event(
         "$seal2b",
-        ("$seal1", "$b2b", "$otherpost"),
+        ("$seal1", "$b2b", "$otherpost", "$alicemsg"),
         "S",
         2,
         sealed_height=2,
@@ -263,6 +276,24 @@ def run() -> int:
         seal=True,
         previous_seal="$seal1",
     )
+    seal2_sameheight = Event(
+        "$seal2same",
+        ("$seal2",),
+        "S",
+        2,
+        sealed_height=2,
+        seal=True,
+        previous_seal="$seal2",
+    )
+    seal3_alice = Event(
+        "$seal3alice",
+        ("$m1clean", "$alicemsg"),
+        "S",
+        3,
+        sealed_height=3,
+        seal=True,
+        previous_seal="$seal1",
+    )
     root1 = Event(
         "$root1",
         ("$m0",),
@@ -270,6 +301,20 @@ def run() -> int:
         0,
         user_epoch_height=1,
         generation=1,
+    )
+    root0 = Event("$root0", ("$m0",), "U", 0, user_epoch_height=0, generation=1)
+    root0a = Event("$root0a", ("$m0",), "U", 0, user_epoch_height=0, generation=1)
+    root0b = Event(
+        "$root0b", ("$m0", "$otherpost"), "U", 0, user_epoch_height=0, generation=1
+    )
+    root1_after_initial_conflict = Event(
+        "$root1afterconflict", ("$m0",), "U", 0, user_epoch_height=1, generation=1
+    )
+    root1_bad_reanchor = Event(
+        "$root1bad", ("$root0a",), "U", 0, user_epoch_height=1, generation=1
+    )
+    root2_initial = Event(
+        "$root2initial", ("$m0",), "U", 0, user_epoch_height=2, generation=1
     )
     root2a = Event(
         "$root2a",
@@ -332,14 +377,23 @@ def run() -> int:
             seal2,
             branch2b,
             otherpost,
+            alice_msg,
             seal2b,
+            seal2_sameheight,
             seal3_bad,
             seal3_smuggle,
             seal3_branch,
             m1_clean,
             seal3_clean,
+            seal3_alice,
             seal_low,
             root1,
+            root0,
+            root0a,
+            root0b,
+            root1_after_initial_conflict,
+            root1_bad_reanchor,
+            root2_initial,
             root2a,
             root2b,
             root3skip,
@@ -380,6 +434,11 @@ def run() -> int:
         (
             "a new seal names and descends from the previous seal",
             seal2.previous_seal == seal1.eid and is_ancestor(seal1.eid, seal2, events),
+        ),
+        (
+            "a later seal at the same height is rejected",
+            resolve_seal((seal1, seal2, seal2_sameheight), events) is seal2
+            and not seal_auth_ok(seal2_sameheight, seal2, set(), events),
         ),
         (
             "the highest unambiguous seal wins",
@@ -428,20 +487,46 @@ def run() -> int:
             resolve_seal((seal1, seal2, seal2b, seal3_clean), events) is seal3_clean,
         ),
         (
+            "a countersigned user event is tainted by the server signature",
+            resolve_seal((seal1, seal2, seal2b, seal3_alice), events) is seal1,
+        ),
+        (
+            "an initial device root is valid at genesis height zero",
+            resolve_root((root0,), events, 0) is root0,
+        ),
+        (
+            "an initial device root may first appear at a later resolved epoch",
+            resolve_root((root2_initial,), events, 2) is root2_initial,
+        ),
+        (
+            "an initial-root conflict can re-anchor without merging rejected branches",
+            resolve_root((root0a, root0b, root1_after_initial_conflict), events, 1)
+            is root1_after_initial_conflict,
+        ),
+        (
+            "an initial root cannot re-anchor through a rejected branch",
+            resolve_root((root0a, root0b, root1_bad_reanchor), events, 1) is None,
+        ),
+        (
             "a same-generation root conflict freezes at the previous root",
-            resolve_root((root1, root2a, root2b), events) is root1,
+            resolve_root((root1, root2a, root2b), events, 2) is root1,
         ),
         (
             "a root cannot skip a frozen generation at the same epoch height",
-            resolve_root((root1, root2a, root2b, root3skip), events) is root1,
+            resolve_root((root1, root2a, root2b, root3skip), events, 2) is root1,
         ),
         (
             "a user-epoch advance re-anchors a frozen root",
-            resolve_root((root1, root2a, root2b, root2at2), events) is root2at2,
+            resolve_root((root1, root2a, root2b, root2at2), events, 2) is root2at2,
+        ),
+        (
+            "a device root cannot claim an epoch above resolved room state",
+            resolve_root((root1, root2at2), events, 1) is root1,
         ),
         (
             "a master-key thief can freeze the re-anchored epoch too",
-            resolve_root((root1, root2a, root2b, root2at2, root2at2b), events) is root1,
+            resolve_root((root1, root2a, root2b, root2at2, root2at2b), events, 2)
+            is root1,
         ),
         (
             "an old certificate is rejected at the new generation",
