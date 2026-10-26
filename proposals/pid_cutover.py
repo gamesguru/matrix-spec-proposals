@@ -90,7 +90,7 @@ def cert_allows(
 
 
 def generation_bump(previous: int, new: int) -> bool:
-    return new > previous
+    return new == previous + 1
 
 
 def run() -> int:
@@ -142,8 +142,10 @@ def run() -> int:
             cert_allows(2, "ssk2", 2, "ssk2"),
         ),
         (
-            "a generation bump is monotonic",
-            generation_bump(1, 2) and not generation_bump(2, 2),
+            "a generation bump advances by exactly one",
+            generation_bump(1, 2)
+            and not generation_bump(2, 2)
+            and not generation_bump(1, 3),
         ),
     ]
     failed = 0

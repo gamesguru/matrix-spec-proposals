@@ -1276,13 +1276,17 @@ junk join today. Relays require a joined sender.
    **Generation variant, without changing the link.** A cheaper form puts
    `{self_signing_key, generation, master_signature}` in `m.room.user_epoch`
    content, verifies the master signature against the link's master key,
-   requires the generation not to decrease, and allows an epoch event with no
+   requires the generation to increase by one, and allows an epoch event with no
    new links when it only raises the generation. Device certificates must chain
-   to the committed self-signing key. The master key alone may authorize the
-   bump: the custodian does not hold it, and a thief who does can already
-   certify devices, so the rule only adds the ability to revoke the real ones.
-   This revokes old certificates at the tip without touching §2. It still shares
-   G1's stale-room limit: a branch citing the old epoch accepts the old
+   to the committed self-signing key. Because the generation is a static-key
+   counter, it needs its own fork rule: two epoch events with the same
+   generation and different self-signing keys cannot be burned the way a
+   one-time rotation key can, so a same-generation conflict must either freeze
+   in Pass 0 or be excluded by a `next_ssk` commitment. The master key alone may
+   authorize the bump: the custodian does not hold it, and a thief who does can
+   already certify devices, so the rule only adds the ability to revoke the real
+   ones. This revokes old certificates at the tip without touching §2. It still
+   shares G1's stale-room limit: a branch citing the old epoch accepts the old
    certificate until the room sees the bump. The generation predicate is in the
    same prototype.
 
@@ -1683,7 +1687,7 @@ run event auth, and these rows are not room-version conformance.
 | 7   | the seal rejects the same sibling after a relay      | PASS    |
 | 8   | an old certificate is rejected at the new generation | PASS    |
 | 9   | the current certificate is accepted                  | PASS    |
-| 10  | a generation bump is monotonic                       | PASS    |
+| 10  | a generation bump advances by exactly one            | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 
