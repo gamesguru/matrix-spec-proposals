@@ -752,9 +752,29 @@ def server_signing_height(
     """Resolve the server signing height from the event's authorization view."""
     if not ev.get("signatures", {}).get(server):
         return None
+
+    def chain_height(raw_links) -> Optional[int]:
+        if not isinstance(raw_links, list) or not raw_links:
+            return None
+        links = [p.parse_link(unb64(raw)) for raw in raw_links]
+        return links[-1].height
+
+    content = ev.get("content", {})
+    if ev.get("type") == "m.room.create":
+        creator_links = content.get("creator_links", {})
+        return chain_height(creator_links.get("server"))
+
     if ev.get("type") == SERVER_EPOCH and ev.get("state_key") == server:
-        height = ev.get("content", {}).get("height")
-        return height if type(height) is int else None
+        active_epoch_in_auth = any(
+            (auth_ev := events.get(aid)) is not None
+            and auth_ev.get("type") == SERVER_EPOCH
+            and auth_ev.get("state_key") == server
+            and auth_ev.get("content", {}).get("status") == "active"
+            for aid in ev.get("auth_events", [])
+        )
+        if active_epoch_in_auth:
+            return chain_height(content.get("links"))
+
     for aid in ev.get("auth_events", []):
         auth_ev = events.get(aid)
         if (
@@ -765,7 +785,9 @@ def server_signing_height(
         ):
             height = auth_ev["content"].get("height")
             return height if type(height) is int else None
-    return None
+    # Section 5.2's introduction fallback signs with the tip in signer_links;
+    # the event's own subject chain may be at a different height.
+    return chain_height(content.get("signer_links"))
 
 
 def candidate_g7_merge(
@@ -806,6 +828,13 @@ def candidate_g7_merge(
     epoch = auth_state.get((SERVER_EPOCH, server))
     if epoch is None or epoch["content"].get("status") != "active":
         raise Invalid("seal lacks an active server epoch")
+    sender_epoch = auth_state.get((USER_EPOCH, seal.get("sender")))
+    if (
+        sender_epoch is None
+        or sender_epoch["content"].get("status") != "active"
+        or sender_epoch["content"].get("custodian") != server
+    ):
+        raise Invalid("seal sender is not custodied by the subject server")
     if epoch["content"].get("height", -1) < seal_height:
         raise Invalid("seal height exceeds its signing epoch")
     if not verifier.signed_by(seal, auth_state, server):
@@ -1718,9 +1747,29 @@ def run():
         [seal_main, seal_late], seal_pdu, SA, seal_main
     )
     C.expect(
+        "G7 merge: create and signer_links use the actual server signing height",
+        server_signing_height(vector_steps[0][1], SA, R.events) == 1
+        and server_signing_height(vector_steps[2][1], SA, R.events) == 1
+        and server_signing_height(
+            seal_late.events[late_message_id], SA, seal_late.events
+        )
+        == 0,
+        "creator links and signer_links may be ahead of an introduced subject chain",
+    )
+    C.expect(
         "G7 merge: seal signature verifies under the active epoch",
         event_id(seal_pdu) not in seal_rejected,
         "candidate seal signed by server A at height 1",
+    )
+    unrelated_sender_seal = copy.deepcopy(seal_pdu)
+    unrelated_sender_seal["sender"] = outsider
+    C.rejects(
+        "G7 merge: seal sender must be custodied by the subject server",
+        candidate_g7_merge,
+        [seal_main, seal_late],
+        unrelated_sender_seal,
+        SA,
+        seal_main,
     )
     C.expect(
         "G7 merge: honest old-height ancestor survives",

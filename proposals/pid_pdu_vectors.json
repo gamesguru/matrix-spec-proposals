@@ -667,9 +667,19 @@
       "detail": "rejected: not signed by the sender's custodian"
     },
     {
+      "name": "G7 merge: create and signer_links use the actual server signing height",
+      "pass": true,
+      "detail": "creator links and signer_links may be ahead of an introduced subject chain"
+    },
+    {
       "name": "G7 merge: seal signature verifies under the active epoch",
       "pass": true,
       "detail": "candidate seal signed by server A at height 1"
+    },
+    {
+      "name": "G7 merge: seal sender must be custodied by the subject server",
+      "pass": true,
+      "detail": "rejected: seal sender is not custodied by the subject server"
     },
     {
       "name": "G7 merge: honest old-height ancestor survives",

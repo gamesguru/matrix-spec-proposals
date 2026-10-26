@@ -1785,12 +1785,14 @@ room-version conformance.
 
 <!-- markdownlint-disable MD013 -->
 
-| Check                                                       | Outcome |
-| ----------------------------------------------------------- | ------- |
-| seal signature verifies under the active epoch              | PASS    |
-| honest old-height ancestor survives                         | PASS    |
-| historical-branch message is excluded by the resolved seal  | PASS    |
-| historical-branch state event is excluded before resolution | PASS    |
+| Check                                                            | Outcome |
+| ---------------------------------------------------------------- | ------- |
+| creator links and signer links resolve the actual signing height | PASS    |
+| seal signature verifies under the active epoch                   | PASS    |
+| seal sender is custodied by the subject server                   | PASS    |
+| honest old-height ancestor survives                              | PASS    |
+| historical-branch message is excluded by the resolved seal       | PASS    |
+| historical-branch state event is excluded before resolution      | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 
