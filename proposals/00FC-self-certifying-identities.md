@@ -1167,30 +1167,34 @@ junk join today. Relays require a joined sender.
    this remaining placement gap.
 
    **Per-author event chains (candidate).** Give each signer a linear chain of
-   the events it signs in a room: a device for a user, the server for its own
-   events. Every event cites the signer's previous event in that room, and the
-   signature covers the pointer. This preserves that signer's causal order and
-   turns two events citing the same predecessor into in-DAG fork evidence, but
-   only when both successors are observed.
+   the events it signs in a room: a device for a user, and the server for every
+   event it signs, including user-authored events where it is the custodian.
+   Every event cites the signer's previous event in that room, and the signature
+   covers the pointer. This preserves that signer's causal order and turns two
+   events citing the same predecessor into in-DAG fork evidence, but only when
+   both successors are observed.
 
    Two narrower properties follow, both conditional:
-   - **Device floor.** Once a device has signed above a rotation or checkpoint,
-     every later event it signs cites that head, so a custodian cannot steer it
-     back below the rotation. This does not help a device that never saw the
-     rotation: if the custodian hides it, the device extends its own stale head.
+   - **Device floor.** Once the device's head descends from a room event that
+     establishes the newer epoch, every later event it signs cites that head, so
+     a custodian cannot steer it back below the epoch. A device that has not
+     observed or anchored that epoch can still be shown a stale tip.
    - **Server rotation boundary.** If the advancing epoch event commits to the
-     server's per-room chain head, an event signed later with the retired key
-     must either fork the server's chain below that head or descend from the
-     rotation. The first is in-DAG equivocation evidence; the second is the
-     ancestry rule. Neither is automatic: the epoch event must carry the head,
-     and room auth must require later events to descend from the rotation.
+     server's per-room signer-chain head, an event the server signs later with
+     the retired key must either fork that chain below the head or descend from
+     the rotation. Events it signs on behalf of users count here: the chain is
+     over signatures, not senders. The first case is equivocation evidence; the
+     second is the ancestry rule. Neither is automatic: the epoch event must
+     carry the head, and room auth must require later events to descend from the
+     rotation.
 
-   A fork is evidence, not a revocation rule. The room still has to decide what
-   to do with the branches; one choice is to tombstone that
-   `(principal, device_id)` and drop both successors, which costs the honest
-   branch's event and does not help against a stolen device used alone.
-   Withholding a whole chain and delivering it later still gives no first-seen
-   time. G6 records the fork and the control; it is not specified here.
+   A fork proves equivocation when both successors are observed; it does not
+   decide which branch survives. The room still has to choose, and one choice is
+   to tombstone that `(principal, device_id)` and drop both successors, which
+   costs the honest branch's event and does not help against a stolen device
+   used alone. Withholding a whole chain and delivering it later still gives no
+   first-seen time. G6 records the fork and the control; it is not specified
+   here.
 
 3. **Device revocation and key recovery.** A device certificate has no expiry
    and room version N defines no revocation event, so a compromised device key
