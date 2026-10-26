@@ -711,7 +711,7 @@
       "problem": "open problem 2"
     },
     {
-      "name": "G2 divergent tips accepted in two disjoint views of one chain, no local cross-check",
+      "name": "G2 lagging and advanced tips accepted in two disjoint views of one chain, no local cross-check",
       "reproduced": true,
       "detail": "h=0 view accepted: nothing ties the branch to the room's current tip; h=1 view accepted: nothing ties the branch to the room's current tip",
       "problem": "open problem 1"
@@ -729,7 +729,7 @@
     {
       "name": "G5-custodian-notice-cannot-revoke-a-device",
       "reproduced": null,
-      "detail": "an honest custodian can stop relaying for a compromised device, but room version N has no device revocation event, so other servers still accept its certificate"
+      "detail": "an honest current custodian can refuse to sign for a compromised device, but the refusal is local and a former or colluding custodian can still make its certificate count"
     }
   ]
 }

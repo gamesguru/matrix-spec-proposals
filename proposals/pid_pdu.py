@@ -1518,8 +1518,9 @@ def run():
         False,
     )
 
-    # G2: two disjoint views of the same identity, each accepting its own tip,
-    # with no local check that can compare them. Open problem 1.
+    # G2: two disjoint views of the same identity, one lagging at h=0 and one
+    # advanced at h=1, each accepting its own tip, with no local check that can
+    # compare them. Open problem 1.
     behind = G.branch_at(before)
     ok_lag, detail_lag = exploit(
         behind,
@@ -1544,7 +1545,7 @@ def run():
         ),
     )
     C.gap(
-        "G2 divergent tips accepted in two disjoint views of one chain, no local cross-check",
+        "G2 lagging and advanced tips accepted in two disjoint views of one chain, no local cross-check",
         ok_lag and ok_tip,
         f"h=0 view {detail_lag}; h=1 view {detail_tip}",
         problem="open problem 1",
@@ -1573,9 +1574,9 @@ def run():
         ),
         (
             "G5-custodian-notice-cannot-revoke-a-device",
-            "an honest custodian can stop relaying for a compromised device, "
-            "but room version N has no device revocation event, so other "
-            "servers still accept its certificate",
+            "an honest current custodian can refuse to sign for a compromised "
+            "device, but the refusal is local and a former or colluding "
+            "custodian can still make its certificate count",
         ),
     ]
     for vid, why in spec_gaps:

@@ -1,7 +1,7 @@
 {
   "proposal": "00FC",
   "kind": "known_gap_vectors",
-  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3, G4 and G5 depend on mechanisms this room version does not have (creator-majority finality, or a state-resolution breach boundary); they are printed as SPEC and are guarded by a check that they remain declared here.",
+  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3 and G4 depend on creator-majority finality; G5 depends on a device-revocation rule. They are printed as SPEC and are guarded by a check that they remain declared here.",
   "vectors": [
     {
       "id": "G1-retired-online-key-historical-branch",
@@ -33,7 +33,7 @@
       "executable": true,
       "harness": "proposals/pid_pdu.py",
       "vectors": [
-        "G2 divergent tips accepted in two disjoint views of one chain, no cross-check"
+        "G2 lagging and advanced tips accepted in two disjoint views of one chain, no local cross-check"
       ],
       "preconditions": [
         "Two views share no event DAG or relay path during the relevant interval.",
@@ -43,8 +43,8 @@
         "Each view validates only the chain material available locally.",
         "Neither view has evidence of what the other had already received or resolved."
       ],
-      "expected_current_behavior": "Neither view can establish a first-seen order from its local DAG. The same limit applies across rooms, but this vector exercises it with two views of one chain.",
-      "test_scope": "Executable as two disjoint views of one chain in one room: the h=0 view accepts events signed by K0 and the h=1 view accepts events signed by K1, and neither view holds any state that records the other. Federation and a first-seen witness model are still out of scope."
+      "expected_current_behavior": "Neither view can establish a first-seen order from its local DAG. The views hold a lagging prefix (h=0) and an advanced tip (h=1) of one linear chain, not two sibling links, so this is lag, not a fork. The same limit applies across rooms.",
+      "test_scope": "Executable as two disjoint views of one chain in one room: the h=0 view accepts events signed by K0 and the h=1 view accepts events signed by K1, and neither view holds any state that records the other. Lagging versus advanced, not divergent siblings. Federation and a first-seen witness model are still out of scope."
     },
     {
       "id": "G3-finality-checkpoint-signed-by-retired-online-key",
@@ -81,14 +81,15 @@
       "executable": false,
       "preconditions": [
         "A user is custodied by an honest custodian that holds the user's rotation key, as in the baseline custodial model.",
-        "A device key certified under the user's master key is compromised, and the custodian detects it."
+        "A device key certified under the user's master key is compromised, and the custodian detects it and refuses to sign for that device ID."
       ],
       "attack": [
-        "The custodian refuses further events from that device and stops relaying for it.",
-        "Another room receives an event carrying the old certificate and has no revocation signal."
+        "The current custodian's refusal is local to its own submission path.",
+        "A former custodian replays an old prefix into a room that has not seen the move, and signs a user event carrying the old certificate.",
+        "A room that has seen neither a newer epoch nor the revocation still accepts a signature from a custodian it knows."
       ],
-      "expected_current_behavior": "The custodian can stop helping the compromised device, but room version N has no device revocation event. Other servers still accept the certificate and the device stays able to forge wherever a custodian will relay it.",
-      "test_scope": "Not executable: room version N defines no device revocation event, which is open problem 3. Distinct from G1 (placement) and G3 (a finality checkpoint signed by a retired key)."
+      "expected_current_behavior": "An accepted event still needs the custodian named in the room's user epoch to sign, so an honest current custodian can stop the device at its own tip. Room version N has no device revocation event, so the refusal is not propagated and a former custodian, a stale room, or a colluding custodian can still make the old certificate count.",
+      "test_scope": "Not executable: room version N defines no device revocation event, which is open problem 3. The current-custodian refusal is a local §9 control; the remaining exposure reduces to prefix replay (open problem 1) or a cooperating custodian. Distinct from G1 (placement) and G3 (a finality checkpoint signed by a retired key)."
     }
   ]
 }
