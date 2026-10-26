@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Prototype of the causal cutover rule in Open Problem 2.
+"""Prototype of the causal cutover predicates in Open Problem 2.
 
 This is not room-version N authorization. It models only the graph predicates
-the proposal would need:
+the proposal would need with a separate m.room.server_seal state event:
 
-  - a self-signed epoch advance at height h seals the height it leaves;
-  - an event signed by that signer at height < h contributes only if it is an
-    ancestor of the seal;
-  - a relayed advance does not seal;
-  - a self-signed seal-only event at the already reached height is allowed;
-  - a master-signed generation bump rejects certificates below it.
+  - only the server may send a seal, and each seal descends from the previous;
+  - an event signed by that server below the seal's sealed_height contributes
+    only if it is in the seal's causal past;
+  - a relay advancement neither seals nor erases an existing seal;
+  - Pass 0 resolves seals by the highest sealed_height;
+  - a separate device root's generation bump invalidates old certificates.
 
 Running the file checks those predicates. It does not model event auth, state
 resolution, or signatures.
@@ -25,14 +25,14 @@ class Event:
         prev: Tuple[str, ...],
         signer: str,
         signer_height: int,
-        epoch_height: int,
+        sealed_height: Optional[int] = None,
         seal: bool = False,
     ) -> None:
         self.eid = eid
         self.prev = prev
         self.signer = signer
         self.signer_height = signer_height
-        self.epoch_height = epoch_height
+        self.sealed_height = sealed_height
         self.seal = seal
 
 
@@ -55,28 +55,25 @@ def is_ancestor(ancestor: str, event: Event, events: Dict[str, Event]) -> bool:
 
 
 def latest_seal(signer: str, events: Iterable[Event]) -> Optional[Event]:
-    seals = [ev for ev in events if ev.signer == signer and ev.seal]
+    seals = [
+        ev
+        for ev in events
+        if ev.signer == signer and ev.seal and ev.sealed_height is not None
+    ]
     if not seals:
         return None
-    return max(seals, key=lambda ev: ev.epoch_height)
+    return max(seals, key=lambda ev: ev.sealed_height or 0)
 
 
 def cutover_allows(ev: Event, seal: Optional[Event], events: Dict[str, Event]) -> bool:
     """Whether `ev` may contribute once `seal` is accepted in the room."""
-    if seal is None:
+    if seal is None or seal.sealed_height is None:
         return True
     if ev.signer != seal.signer:
         return True
-    if ev.signer_height >= seal.epoch_height:
+    if ev.signer_height >= seal.sealed_height:
         return True
     return is_ancestor(ev.eid, seal, events)
-
-
-def height_allows(current_height: int, ev: Event) -> bool:
-    """A normal advance raises the height; a seal-only event may repeat it."""
-    if ev.epoch_height == current_height + 1:
-        return True
-    return ev.epoch_height == current_height and ev.seal
 
 
 def cert_allows(
@@ -85,7 +82,7 @@ def cert_allows(
     epoch_generation: int,
     epoch_ssk: str,
 ) -> bool:
-    """A certificate is valid only at the epoch that committed its key."""
+    """A certificate is valid only at the device root that committed its key."""
     return cert_generation == epoch_generation and cert_ssk == epoch_ssk
 
 
@@ -94,44 +91,47 @@ def generation_bump(previous: int, new: int) -> bool:
 
 
 def run() -> int:
-    e0 = Event("$e0", (), "S", 0, 0)
-    m0 = Event("$m0", ("$e0",), "S", 0, 0)
-    seal = Event("$seal", ("$m0",), "S", 1, 1, seal=True)
-    evil = Event("$evil", ("$e0",), "S", 0, 0)
-    other = Event("$other", ("$e0",), "T", 0, 0)
-    relay = Event("$relay", ("$e0",), "R", 0, 1)
-    self_seal = Event("$selfseal", ("$relay", "$m0"), "S", 1, 1, seal=True)
-    same_height = Event("$same", ("$m0",), "S", 1, 1)
-    events = {ev.eid: ev for ev in (e0, m0, seal, evil, other, relay, self_seal)}
+    e0 = Event("$e0", (), "S", 0)
+    m0 = Event("$m0", ("$e0",), "S", 0)
+    seal1 = Event("$seal1", ("$m0",), "S", 1, sealed_height=1, seal=True)
+    evil = Event("$evil", ("$e0",), "S", 0)
+    other = Event("$other", ("$e0",), "T", 0)
+    relay1 = Event("$relay1", ("$e0",), "R", 1)
+    relay2 = Event("$relay2", ("$relay1",), "R", 2)
+    seal2 = Event("$seal2", ("$seal1",), "S", 2, sealed_height=2, seal=True)
+    events = {ev.eid: ev for ev in (e0, m0, seal1, evil, other, relay1, relay2, seal2)}
+    newest = latest_seal("S", events.values())
 
     checks = [
         (
             "sealed rotation rejects an old-height sibling",
-            not cutover_allows(evil, seal, events),
+            not cutover_allows(evil, seal1, events),
         ),
         (
             "honest old-height ancestor survives",
-            cutover_allows(m0, seal, events),
+            cutover_allows(m0, seal1, events),
         ),
         (
             "other signers are not filtered by this seal",
-            cutover_allows(other, seal, events),
+            cutover_allows(other, seal1, events),
         ),
         (
-            "a relayed advance does not seal",
-            cutover_allows(evil, relay, events),
+            "a relay advancement does not seal",
+            cutover_allows(evil, relay1, events),
         ),
         (
-            "a self-seal at the relayed height is allowed",
-            height_allows(1, self_seal),
+            "a later relay does not erase the seal",
+            newest is not None
+            and newest.eid == "$seal2"
+            and not cutover_allows(evil, newest, events),
         ),
         (
-            "a same-height event without a seal is not an advance",
-            not height_allows(1, same_height),
+            "a new seal descends from the previous seal",
+            is_ancestor(seal1.eid, seal2, events),
         ),
         (
-            "the seal rejects the same old-height sibling after a relay",
-            not cutover_allows(evil, self_seal, events),
+            "the latest seal resolves by sealed_height",
+            newest is not None and newest.eid == "$seal2",
         ),
         (
             "an old certificate is rejected at the new generation",

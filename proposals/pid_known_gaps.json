@@ -88,8 +88,8 @@
         "A former custodian replays an old prefix into a room that has not seen the move, and signs a user event carrying the old certificate.",
         "A room that has seen neither a newer epoch nor the revocation still accepts a signature from a custodian it knows."
       ],
-      "expected_current_behavior": "An accepted event still needs the custodian named in the room's user epoch to sign, so an honest current custodian can stop the device at its own tip. Room version N has no device revocation event, so the refusal is not propagated and a former custodian, a stale room, or a colluding custodian can still make the old certificate count.",
-      "test_scope": "Not executable: room version N defines no device revocation event, which is open problem 3. The current-custodian refusal is a local §9 control; the remaining exposure reduces to prefix replay (open problem 1) or a cooperating custodian. Distinct from G1 (placement) and G3 (a finality checkpoint signed by a retired key)."
+      "expected_current_behavior": "An accepted event still needs the custodian named in the room's user epoch to sign, so an honest current custodian can stop the device at its own tip. Room version N defines no device-root state, so the refusal is not propagated and a former custodian, a stale room, or a colluding custodian can still make the old certificate count.",
+      "test_scope": "Not executable: room version N defines no device revocation state; the candidate m.room.device_root is described in open problem 3. The current-custodian refusal is a local §9 control; the remaining exposure reduces to prefix replay (open problem 1) or a cooperating custodian. Distinct from G1 (placement) and G3 (a finality checkpoint signed by a retired key)."
     },
     {
       "id": "G6-per-device-event-chain-fork",
@@ -111,15 +111,15 @@
       "status": "candidate_mitigation",
       "executable": false,
       "preconditions": [
-        "The room version defines a seal: a self-signed m.room.server_epoch advancement at height h makes events signed by that server at height < h valid only if they are ancestors of the seal.",
-        "A relay may have advanced the epoch first, so the server can publish a seal-only event at the same height."
+        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height}; only the server may send it, and each seal descends from the previous seal.",
+        "Pass 0 resolves seals by the highest sealed_height."
       ],
       "attack": [
-        "A holder of retired key K0 signs an event after the rotation and attaches it to a branch outside the seal's causal past.",
-        "A relayed advancement is mistaken for a seal, or a self-seal is rejected because a relay already advanced the height."
+        "A holder of retired key K0 signs an event after a seal at height h and attaches it to a branch outside the seal's causal past.",
+        "A later relay advancement replaces the epoch state and the seal is lost, or a same-height epoch tie-break drops the seal."
       ],
-      "expected_current_behavior": "Room version N has no seal rule. The retired-key event is accepted where the room has not otherwise rejected it, and a relayed advancement does not distinguish the server's own causal past.",
-      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and four checks: a post-rotation K0 event outside the seal is rejected; an honest K0 event in the seal's ancestry survives; a relayed advancement does not seal; and a self-sent seal-only epoch at the current height is accepted. The rule proves inclusion in the seal's causal past, not signing time."
+      "expected_current_behavior": "Room version N has no seal state. The retired-key event is accepted where the room has not otherwise rejected it, and epoch advancement does not carry the server's causal past.",
+      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and four checks: a post-seal K0 event outside the seal is rejected for messages and state; an honest K0 event in the seal's ancestry survives; a relay advancement at a higher epoch does not erase the seal; and a competing seal resolves by the highest sealed_height, not the smallest event ID. The rule proves inclusion in the seal's causal past, not signing time."
     }
   ]
 }
