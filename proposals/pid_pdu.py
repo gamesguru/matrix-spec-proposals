@@ -1552,14 +1552,11 @@ def run():
     )
 
     # G3 and G4 depend on creator-majority finality; G5 depends on a
-    # device-revocation rule. They stay in pid_known_gaps.json and are reported
-    # as SPEC so they cannot silently drop out of the record.
-    declared = {
-        v["id"]
-        for v in json.loads(
-            Path(__file__).with_name("pid_known_gaps.json").read_text()
-        )["vectors"]
-    }
+    # device-revocation rule; G6 depends on a per-signer event chain. They stay
+    # in pid_known_gaps.json and are reported as SPEC so they cannot silently
+    # drop out of the record.
+    gaps_doc = json.loads(Path(__file__).with_name("pid_known_gaps.json").read_text())
+    declared = {v["id"] for v in gaps_doc["vectors"]}
     spec_gaps = [
         (
             "G3-finality-checkpoint-signed-by-retired-online-key",
@@ -1578,12 +1575,32 @@ def run():
             "device, but the refusal is local and a former or colluding "
             "custodian can still make its certificate count",
         ),
+        (
+            "G6-per-device-event-chain-fork",
+            "a per-signer event chain would turn a cloned-device fork into "
+            "in-DAG evidence, but room version N does not define the chain",
+        ),
     ]
     for vid, why in spec_gaps:
         C.gap(vid, None, why)
     missing = [vid for vid, _ in spec_gaps if vid not in declared]
     if missing:
         raise RuntimeError(f"pid_known_gaps.json is missing SPEC vectors: {missing}")
+
+    # Executable vector names must match the records this run made, so a rename
+    # cannot drift between pid_known_gaps.json and the check text. G1's control
+    # row is a PASS, not a gap, so it is excluded.
+    exec_names = [
+        name
+        for v in gaps_doc["vectors"]
+        if v["executable"]
+        for name in v["vectors"]
+        if not name.startswith("G1 control")
+    ]
+    recorded = {g["name"] for g in C.gaps}
+    drift = [name for name in exec_names if name not in recorded]
+    if drift:
+        raise RuntimeError(f"executable gap names not recorded: {drift}")
 
     # --- P6: redaction keeps what auth needs -------------------------------
     for label, (_, ev) in (

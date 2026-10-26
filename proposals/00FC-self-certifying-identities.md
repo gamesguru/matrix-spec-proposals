@@ -177,14 +177,16 @@ envelope. The custodian still chooses the proposed DAG tip, so this prevents
 invention and post-signature re-anchoring, not placement chosen before the
 device signs. Deactivation can stop future submissions but cannot author a leave
 event as the user. Removing a deactivated user from room state therefore needs
-either a device-signed leave before deactivation or a moderator kick. Erasure of
-message content does not depend on this: a server can withhold content without
-sending a redaction as the user. Auto-joins and profile fan-out that emit
-user-authored events require a client-held device key; bridges and bots require
-their own non-escrowed device keys. Homeservers MUST NOT hold the private device
-signing key. Custody changes only through a user link, which only the user's
-next rotation key can sign. Who holds that key decides how portable the account
-is:
+either a device-signed leave before deactivation or a moderator kick. A
+custodian-signed leave is not defined: it would weaken the rule that every user
+event carries both signatures, and the same cleanup is available from a
+moderator. Erasure of message content does not depend on this: a server can
+withhold content without sending a redaction as the user. Auto-joins and profile
+fan-out that emit user-authored events require a client-held device key; bridges
+and bots require their own non-escrowed device keys. Homeservers MUST NOT hold
+the private device signing key. Custody changes only through a user link, which
+only the user's next rotation key can sign. Who holds that key decides how
+portable the account is:
 
 <!-- markdownlint-disable MD013 -->
 
@@ -730,7 +732,10 @@ rotation, and rotations are rare.
 
    ```http
    POST /_matrix/client/unstable/tk.nutra.pid/principal/import
-   { "links": ["<base64url L_h>"] }
+   {
+     "links": ["<base64url L_h>"],
+     "revoked_device_ids": ["<device_id>", "…"]
+   }
    ```
 
 3. For each room the user is in, the new server sends:
@@ -739,6 +744,10 @@ rotation, and rotations are rare.
    - its own `m.room.server_epoch` introduction (and advancement), if it is new
      to the room, with the user as sender;
    - a rebinding join.
+
+The request carries the device IDs the user has revoked so the new custodian
+starts with the same refusal list (§9); otherwise a move forgets the revocation.
+The client MUST retain that list locally, beside its keys.
 
 The old server takes no part. For custodial accounts, the old server signs the
 link instead.
@@ -921,7 +930,8 @@ The homeserver MUST verify the device certificate and signature, add its
 custodian signature, and then perform ordinary event authorization and
 federation. It MUST also refuse to sign for a device ID its user has revoked
 through the client-server device management API, even when the certificate
-verifies. That refusal is a local control, not a room-level revocation (see
+verifies. The client MUST retain the revoked device IDs and present them on
+import (§7). That refusal is a local control, not a room-level revocation (see
 Security considerations). It MUST reject a changed signing object. Retrying a
 transaction with the same `transaction_id` and signing object MUST return the
 same event; reusing the transaction ID with different signed material MUST fail.
@@ -1153,6 +1163,21 @@ junk join today. Relays require a joined sender.
    legitimately delayed event requires a breach boundary or room-checkpoint rule
    in state resolution; that rule would trade away some late events. G1 records
    this remaining placement gap.
+
+   **Per-author event chains (candidate).** Give each signer a linear chain of
+   the events it signs in a room: a device for a user, the server for its own
+   events. Every event cites the signer's previous event in that room, and the
+   signature covers the pointer. This preserves that signer's causal order and
+   turns two events citing the same predecessor into in-DAG fork evidence, so a
+   cloned device or a server using a retired key can be detected. It does not by
+   itself close G1: the chain says nothing about the room's epoch, so a
+   custodian can hide a rotation and show the device an old tip, and the device
+   then extends its own last event on the stale branch. Closing that needs the
+   chain to commit to the relevant epoch or checkpoint, plus a room rule that
+   rejects events outside the committed history. It also gives no first-seen
+   time for an event withheld together with its successor. G6 records the fork
+   scenario; it is not specified here.
+
 3. **Device revocation and key recovery.** A device certificate has no expiry
    and room version N defines no revocation event, so a compromised device key
    can produce a valid user signature for the life of the principal, and that
@@ -1566,15 +1591,16 @@ reproducing, the run fails and the vector should become a conformance check.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Vector                                                                | Current outcome                                                               | Status                   |
-| --- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------ |
-| G1  | device co-signs a message on a custodian-selected pre-rotation branch | accepted; device signature does not prove the custodian chose the current tip | KNOWN, open problem 2    |
-| G1  | device co-signs a state event on the same historical branch           | accepted; no checkpoint rule excludes the branch at merge                     | KNOWN, open problem 2    |
-| —   | G1 control: the same retired key is refused at the room's current tip | rejected: not signed by the sender's custodian                                | PASS                     |
-| G2  | two disjoint views accept lagging and advanced tips of one chain      | both accepted; neither view records the other                                 | KNOWN, open problem 1    |
-| G3  | finality checkpoint signed by a retired online key                    | irreversible checkpoint inherits the historical-branch problem                | SPEC, candidate hazard   |
-| G4  | finality rejects a legitimate late branch after a partition           | sealed history trades availability for no-backdating                          | SPEC, candidate tradeoff |
-| G5  | honest current custodian refuses to sign for a revoked device         | refusal is local; a former or colluding custodian still counts                | SPEC, open problem 3     |
+| #   | Vector                                                                | Current outcome                                                               | Status                     |
+| --- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------- |
+| G1  | device co-signs a message on a custodian-selected pre-rotation branch | accepted; device signature does not prove the custodian chose the current tip | KNOWN, open problem 2      |
+| G1  | device co-signs a state event on the same historical branch           | accepted; no checkpoint rule excludes the branch at merge                     | KNOWN, open problem 2      |
+| —   | G1 control: the same retired key is refused at the room's current tip | rejected: not signed by the sender's custodian                                | PASS                       |
+| G2  | two disjoint views accept lagging and advanced tips of one chain      | both accepted; neither view records the other                                 | KNOWN, open problem 1      |
+| G3  | finality checkpoint signed by a retired online key                    | irreversible checkpoint inherits the historical-branch problem                | SPEC, candidate hazard     |
+| G4  | finality rejects a legitimate late branch after a partition           | sealed history trades availability for no-backdating                          | SPEC, candidate tradeoff   |
+| G5  | honest current custodian refuses to sign for a revoked device         | refusal is local; a former or colluding custodian still counts                | SPEC, open problem 3       |
+| G6  | cloned device signs two events citing the same predecessor            | no per-signer chain, so the fork is not detectable from events alone          | SPEC, candidate mitigation |
 
 <!-- markdownlint-enable MD013 -->
 
