@@ -69,7 +69,7 @@ def is_ancestor(ancestor: str, event: Event, events: Dict[str, Event]) -> bool:
 
 
 def seal_auth_ok(seal: Event, events: Dict[str, Event]) -> bool:
-    """Signed at or above its height and descending from a lower seal."""
+    """Signed at or above its height and descending from a lower same-server seal."""
     if (
         not seal.seal
         or seal.sealed_height is None
@@ -84,6 +84,7 @@ def seal_auth_ok(seal: Event, events: Dict[str, Event]) -> bool:
         if (
             prev is not None
             and prev.seal
+            and prev.signer == seal.signer
             and prev.sealed_height is not None
             and 1 <= prev.sealed_height < seal.sealed_height
             and prev.signer_height >= prev.sealed_height
@@ -93,15 +94,23 @@ def seal_auth_ok(seal: Event, events: Dict[str, Event]) -> bool:
 
 
 def resolve_seal(seals: Iterable[Event], events: Dict[str, Event]) -> Optional[Event]:
-    """Top-down: the highest unambiguous valid height wins; no tainting."""
+    """Top-down; a conflict falls back only through common ancestry."""
     by_height: Dict[int, Dict[str, Event]] = {}
     for ev in seals:
         if ev.seal and ev.sealed_height is not None:
             by_height.setdefault(ev.sealed_height, {})[ev.eid] = ev
+    allowed: Optional[Set[str]] = None
     for height in sorted(by_height, reverse=True):
-        valid = [ev for ev in by_height[height].values() if seal_auth_ok(ev, events)]
+        valid = [
+            ev
+            for ev in by_height[height].values()
+            if seal_auth_ok(ev, events) and (allowed is None or ev.eid in allowed)
+        ]
         if len(valid) == 1:
             return valid[0]
+        if len(valid) > 1:
+            common = set.intersection(*(ancestors(ev.eid, events) for ev in valid))
+            allowed = common if allowed is None else (allowed & common)
     return None
 
 
@@ -109,20 +118,23 @@ def resolve_root(
     roots: Iterable[Event],
     events: Dict[str, Event],
     max_user_epoch_height: int,
+    allowed: Optional[Set[str]] = None,
 ) -> Optional[Event]:
     """Top-down by epoch; within an epoch, generation advances by exactly one."""
+    roots = tuple(roots)
     by_epoch: Dict[int, Dict[int, Dict[str, Event]]] = {}
     for ev in roots:
         if (
             ev.user_epoch_height is not None
             and ev.generation is not None
             and 0 <= ev.user_epoch_height <= max_user_epoch_height
+            and (allowed is None or ev.eid in allowed)
         ):
             by_epoch.setdefault(ev.user_epoch_height, {}).setdefault(ev.generation, {})[
                 ev.eid
             ] = ev
 
-    def parent_is_unambiguous(root_id: str, visiting: Set[str]) -> bool:
+    def root_is_unambiguous(root_id: str, visiting: Set[str]) -> bool:
         root = events.get(root_id)
         if root is None or root.user_epoch_height is None or root.generation is None:
             return False
@@ -132,12 +144,23 @@ def resolve_root(
         if root.previous_root is None:
             return root.generation == 1
         parent = events.get(root.previous_root)
-        if parent is None or parent.user_epoch_height is None:
+        if (
+            parent is None
+            or parent.user_epoch_height is None
+            or parent.generation is None
+        ):
             return False
+        if root.generation == 1:
+            parent_step = parent.user_epoch_height < root.user_epoch_height
+        else:
+            parent_step = (
+                parent.user_epoch_height == root.user_epoch_height
+                and parent.generation == root.generation - 1
+            )
         return (
-            parent.user_epoch_height < root.user_epoch_height
+            parent_step
             and is_ancestor(parent.eid, root, events)
-            and parent_is_unambiguous(parent.eid, visiting | {root_id})
+            and root_is_unambiguous(parent.eid, visiting | {root_id})
         )
 
     for epoch_height in sorted(by_epoch, reverse=True):
@@ -159,7 +182,7 @@ def resolve_root(
                         and parent.user_epoch_height is not None
                         and parent.user_epoch_height < epoch_height
                         and is_ancestor(parent.eid, ev, events)
-                        and parent_is_unambiguous(parent.eid, set())
+                        and root_is_unambiguous(parent.eid, set())
                     ):
                         valid.append(ev)
                 elif (
@@ -170,6 +193,11 @@ def resolve_root(
                     valid.append(ev)
             if len(valid) == 1:
                 current = valid[0]
+            elif len(valid) > 1 and generation == 1:
+                common = set.intersection(*(ancestors(ev.eid, events) for ev in valid))
+                if allowed is not None:
+                    common &= allowed
+                return resolve_root(roots, events, epoch_height - 1, common)
             else:
                 break
         if current is not None:
@@ -263,6 +291,15 @@ def run() -> int:
         seal=True,
     )
     seal1_late = Event("$seal1late", ("$e0",), "S", 1, sealed_height=1, seal=True)
+    seal2_late = Event(
+        "$seal2late", ("$seal1", "$evil"), "S", 2, sealed_height=2, seal=True
+    )
+    seal3_conflict_a = Event(
+        "$seal3conflicta", ("$seal1", "$m1clean"), "S", 3, sealed_height=3, seal=True
+    )
+    seal3_conflict_b = Event(
+        "$seal3conflictb", ("$seal1", "$b2b"), "S", 3, sealed_height=3, seal=True
+    )
     seal_low = Event("$seallow", ("$m0",), "S", 0, sealed_height=1, seal=True)
 
     root1 = Event("$root1", ("$m0",), "U", 0, user_epoch_height=1, generation=1)
@@ -359,6 +396,24 @@ def run() -> int:
         generation=1,
         previous_root="$root1",
     )
+    root3a = Event(
+        "$root3a",
+        ("$root1",),
+        "U",
+        0,
+        user_epoch_height=3,
+        generation=1,
+        previous_root="$root1",
+    )
+    root3b = Event(
+        "$root3b",
+        ("$root1", "$otherpost"),
+        "U",
+        0,
+        user_epoch_height=3,
+        generation=1,
+        previous_root="$root1",
+    )
 
     events = {
         ev.eid: ev
@@ -384,6 +439,9 @@ def run() -> int:
             seal3_alice,
             seal3_recover,
             seal1_late,
+            seal2_late,
+            seal3_conflict_a,
+            seal3_conflict_b,
             seal_low,
             root0,
             root0a,
@@ -399,6 +457,8 @@ def run() -> int:
             root2at2b,
             root1gen2late,
             root3at3,
+            root3a,
+            root3b,
         )
     }
 
@@ -495,6 +555,13 @@ def run() -> int:
             resolve_seal((seal1_late, seal2), events) is seal2,
         ),
         (
+            "seal conflict falls back only to a seal in every candidate's ancestry",
+            resolve_seal(
+                (seal1, seal2_late, seal3_conflict_a, seal3_conflict_b), events
+            )
+            is seal1,
+        ),
+        (
             "an initial device root is valid at genesis height zero",
             resolve_root((root0,), events, 0) is root0,
         ),
@@ -535,6 +602,10 @@ def run() -> int:
         (
             "an old-epoch insertion does not displace a higher re-anchor",
             resolve_root((root1, root1gen2late, root3at3), events, 3) is root3at3,
+        ),
+        (
+            "root conflict falls back only to a root in every candidate's ancestry",
+            resolve_root((root1, root1gen2late, root3a, root3b), events, 3) is root1,
         ),
         (
             "an old certificate is rejected at the new generation",
