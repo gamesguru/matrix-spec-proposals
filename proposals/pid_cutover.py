@@ -10,8 +10,8 @@ the proposal would need with a separate m.room.server_seal state event:
   - an event signed by that server below the seal's sealed_height contributes
     only if it is in the seal's causal past;
   - a relay advancement neither seals nor erases an existing seal;
-  - device roots are eligible only at the resolved user-epoch height and the
-    highest unambiguous generation wins; a conflict retains its named parent.
+  - device roots resolve at the highest user epoch height first, then by
+    generation; a same-generation conflict retains the last unambiguous parent.
 
 Running the file checks those predicates. It does not model event auth, state
 resolution, or signatures.
@@ -68,10 +68,8 @@ def is_ancestor(ancestor: str, event: Event, events: Dict[str, Event]) -> bool:
     return ancestor in ancestors(event.eid, events)
 
 
-def seal_auth_ok(
-    seal: Event, previous: Optional[Event], events: Dict[str, Event]
-) -> bool:
-    """A seal is signed at/above its height and descends from a lower seal."""
+def seal_auth_ok(seal: Event, events: Dict[str, Event]) -> bool:
+    """Signed at or above its height and descending from a lower seal."""
     if (
         not seal.seal
         or seal.sealed_height is None
@@ -79,138 +77,104 @@ def seal_auth_ok(
         or seal.signer_height < seal.sealed_height
     ):
         return False
-    if seal.previous_seal is None:
-        return previous is None
-    if (
-        previous is None
-        or not previous.seal
-        or previous.signer != seal.signer
-        or previous.sealed_height is None
-        or previous.sealed_height >= seal.sealed_height
-        or seal.previous_seal != previous.eid
-    ):
-        return False
-    return is_ancestor(previous.eid, seal, events)
+    if seal.sealed_height == 1:
+        return True
+    for aid in ancestors(seal.eid, events):
+        prev = events.get(aid)
+        if (
+            prev is not None
+            and prev.seal
+            and prev.sealed_height is not None
+            and 1 <= prev.sealed_height < seal.sealed_height
+            and prev.signer_height >= prev.sealed_height
+        ):
+            return True
+    return False
 
 
 def resolve_seal(seals: Iterable[Event], events: Dict[str, Event]) -> Optional[Event]:
-    """Choose the highest unambiguous valid height; conflicts taint no history."""
-    by_id = {ev.eid: ev for ev in seals if ev.seal and ev.sealed_height is not None}
+    """Top-down: the highest unambiguous valid height wins; no tainting."""
     by_height: Dict[int, Dict[str, Event]] = {}
-    valid_cache: Dict[str, bool] = {}
-
-    def valid(ev: Event, visiting: Set[str]) -> bool:
-        if ev.eid in valid_cache:
-            return valid_cache[ev.eid]
-        if ev.eid in visiting:
-            return False
-        if ev.previous_seal is None:
-            ok = seal_auth_ok(ev, None, events)
-        else:
-            previous = by_id.get(ev.previous_seal)
-            ok = (
-                previous is not None
-                and seal_auth_ok(ev, previous, events)
-                and valid(previous, visiting | {ev.eid})
-            )
-        valid_cache[ev.eid] = ok
-        return ok
-
-    for ev in by_id.values():
-        if ev.sealed_height is not None and valid(ev, set()):
+    for ev in seals:
+        if ev.seal and ev.sealed_height is not None:
             by_height.setdefault(ev.sealed_height, {})[ev.eid] = ev
     for height in sorted(by_height, reverse=True):
-        candidates = list(by_height[height].values())
-        if len(candidates) == 1:
-            return candidates[0]
-        # Multiple distinct seals at this height are equivocation. Ignore this
-        # slot and continue to the next lower unambiguous height.
+        valid = [ev for ev in by_height[height].values() if seal_auth_ok(ev, events)]
+        if len(valid) == 1:
+            return valid[0]
     return None
 
 
 def resolve_root(
     roots: Iterable[Event],
     events: Dict[str, Event],
-    resolved_user_epoch_height: int,
+    max_user_epoch_height: int,
 ) -> Optional[Event]:
-    """Resolve current-epoch roots highest-first, without tainting room events."""
-    roots_by_id = {ev.eid: ev for ev in roots}
-    roots_by_slot: Dict[Tuple[int, int], Dict[str, Event]] = {}
-    current_epoch: Dict[int, Dict[str, Event]] = {}
-    for ev in roots_by_id.values():
-        if ev.user_epoch_height is None or ev.generation is None:
-            continue
-        roots_by_slot.setdefault((ev.user_epoch_height, ev.generation), {})[ev.eid] = ev
-        if ev.user_epoch_height == resolved_user_epoch_height:
-            current_epoch.setdefault(ev.generation, {})[ev.eid] = ev
+    """Top-down by epoch; within an epoch, generation advances by exactly one."""
+    by_epoch: Dict[int, Dict[int, Dict[str, Event]]] = {}
+    for ev in roots:
+        if (
+            ev.user_epoch_height is not None
+            and ev.generation is not None
+            and 0 <= ev.user_epoch_height <= max_user_epoch_height
+        ):
+            by_epoch.setdefault(ev.user_epoch_height, {}).setdefault(ev.generation, {})[
+                ev.eid
+            ] = ev
 
     def parent_is_unambiguous(root_id: str, visiting: Set[str]) -> bool:
-        root = roots_by_id.get(root_id)
+        root = events.get(root_id)
         if root is None or root.user_epoch_height is None or root.generation is None:
             return False
-        slot = roots_by_slot.get((root.user_epoch_height, root.generation), {})
+        slot = by_epoch.get(root.user_epoch_height, {}).get(root.generation, {})
         if len(slot) != 1 or root_id in visiting:
             return False
         if root.previous_root is None:
             return root.generation == 1
-        parent = roots_by_id.get(root.previous_root)
-        if (
-            parent is None
-            or parent.user_epoch_height is None
-            or parent.generation is None
-            or not is_ancestor(parent.eid, root, events)
-        ):
+        parent = events.get(root.previous_root)
+        if parent is None or parent.user_epoch_height is None:
             return False
-        if root.generation == 1:
-            relation_ok = parent.user_epoch_height < root.user_epoch_height
-        else:
-            relation_ok = (
-                parent.user_epoch_height == root.user_epoch_height
-                and parent.generation == root.generation - 1
-            )
-        return relation_ok and parent_is_unambiguous(parent.eid, visiting | {root_id})
+        return (
+            parent.user_epoch_height < root.user_epoch_height
+            and is_ancestor(parent.eid, root, events)
+            and parent_is_unambiguous(parent.eid, visiting | {root_id})
+        )
 
-    # A generation-1 re-anchor may retain the previous root if competing
-    # statements at this epoch's first generation conflict.
-    first_generation = current_epoch.get(1, {})
-    parent_ids = {ev.previous_root for ev in first_generation.values()}
-    fallback: Optional[Event] = None
-    if len(parent_ids) == 1:
-        parent_id = next(iter(parent_ids))
-        if parent_id is not None and parent_is_unambiguous(parent_id, set()):
-            fallback = roots_by_id[parent_id]
-
-    current = fallback
-    for generation in sorted(current_epoch):
-        valid: List[Event] = []
-        for ev in current_epoch[generation].values():
-            if generation == 1:
-                if ev.previous_root is None:
-                    if fallback is None and parent_is_unambiguous(ev.eid, set()):
+    for epoch_height in sorted(by_epoch, reverse=True):
+        current: Optional[Event] = None
+        for generation in sorted(by_epoch[epoch_height]):
+            if current is None and generation != 1:
+                break
+            if current is not None and generation != (current.generation or 0) + 1:
+                break
+            valid: List[Event] = []
+            for ev in by_epoch[epoch_height][generation].values():
+                if generation == 1:
+                    if ev.previous_root is None:
+                        valid.append(ev)
+                        continue
+                    parent = events.get(ev.previous_root)
+                    if (
+                        parent is not None
+                        and parent.user_epoch_height is not None
+                        and parent.user_epoch_height < epoch_height
+                        and is_ancestor(parent.eid, ev, events)
+                        and parent_is_unambiguous(parent.eid, set())
+                    ):
                         valid.append(ev)
                 elif (
-                    fallback is not None
-                    and ev.previous_root == fallback.eid
-                    and is_ancestor(fallback.eid, ev, events)
-                    and parent_is_unambiguous(fallback.eid, set())
+                    current is not None
+                    and ev.previous_root == current.eid
+                    and is_ancestor(current.eid, ev, events)
                 ):
                     valid.append(ev)
-                continue
-            if (
-                current is None
-                or current.user_epoch_height != resolved_user_epoch_height
-            ):
-                continue
-            if (
-                ev.generation == (current.generation or 0) + 1
-                and ev.previous_root == current.eid
-                and is_ancestor(current.eid, ev, events)
-            ):
-                valid.append(ev)
-        if len(valid) == 1:
-            current = valid[0]
-        # A conflict retains `current`, the last unambiguous parent.
-    return current
+            if len(valid) == 1:
+                current = valid[0]
+            else:
+                break
+        if current is not None:
+            return current
+    return None
 
 
 def cutover_allows(ev: Event, seal: Optional[Event], events: Dict[str, Event]) -> bool:
@@ -241,23 +205,13 @@ def generation_bump(previous: int, new: int) -> bool:
 def run() -> int:
     e0 = Event("$e0", (), "S", 0)
     m0 = Event("$m0", ("$e0",), "S", 0)
-    seal1 = Event(
-        "$seal1", ("$m0",), "S", 1, sealed_height=1, seal=True, previous_seal=None
-    )
+    seal1 = Event("$seal1", ("$m0",), "S", 1, sealed_height=1, seal=True)
     m1_clean = Event("$m1clean", ("$seal1",), "S", 1)
     evil = Event("$evil", ("$e0",), "S", 0)
     other = Event("$other", ("$e0",), "T", 0)
     relay1 = Event("$relay1", ("$e0",), "R", 1)
     relay2 = Event("$relay2", ("$relay1",), "R", 2)
-    seal2 = Event(
-        "$seal2",
-        ("$m1clean",),
-        "S",
-        2,
-        sealed_height=2,
-        seal=True,
-        previous_seal="$seal1",
-    )
+    seal2 = Event("$seal2", ("$m1clean",), "S", 2, sealed_height=2, seal=True)
     branch2b = Event("$b2b", ("$e0",), "S", 1)
     otherpost = Event("$otherpost", ("$e0",), "T", 0)
     alice_msg = Event("$alicemsg", ("$e0",), "U", 0, signatures=("U", "S"))
@@ -268,17 +222,11 @@ def run() -> int:
         2,
         sealed_height=2,
         seal=True,
-        previous_seal="$seal1",
     )
-    seal3_bad = Event(
-        "$seal3bad",
-        ("$seal2b",),
-        "S",
-        3,
-        sealed_height=3,
-        seal=True,
-        previous_seal="$seal2b",
+    seal2_sameheight = Event(
+        "$seal2same", ("$seal2",), "S", 2, sealed_height=2, seal=True
     )
+    seal3_bad = Event("$seal3bad", ("$seal2b",), "S", 3, sealed_height=3, seal=True)
     seal3_smuggle = Event(
         "$seal3smuggle",
         ("$seal1", "$seal2b"),
@@ -286,16 +234,9 @@ def run() -> int:
         3,
         sealed_height=3,
         seal=True,
-        previous_seal="$seal1",
     )
     seal3_branch = Event(
-        "$seal3branch",
-        ("$seal1", "$b2b"),
-        "S",
-        3,
-        sealed_height=3,
-        seal=True,
-        previous_seal="$seal1",
+        "$seal3branch", ("$seal1", "$b2b"), "S", 3, sealed_height=3, seal=True
     )
     seal3_clean = Event(
         "$seal3clean",
@@ -304,16 +245,6 @@ def run() -> int:
         3,
         sealed_height=3,
         seal=True,
-        previous_seal="$seal1",
-    )
-    seal2_sameheight = Event(
-        "$seal2same",
-        ("$seal2",),
-        "S",
-        2,
-        sealed_height=2,
-        seal=True,
-        previous_seal="$seal2",
     )
     seal3_alice = Event(
         "$seal3alice",
@@ -322,30 +253,48 @@ def run() -> int:
         3,
         sealed_height=3,
         seal=True,
-        previous_seal="$seal1",
+    )
+    seal3_recover = Event(
+        "$seal3recover",
+        ("$seal2", "$m1clean"),
+        "S",
+        3,
+        sealed_height=3,
+        seal=True,
     )
     seal1_late = Event("$seal1late", ("$e0",), "S", 1, sealed_height=1, seal=True)
-    root1 = Event(
-        "$root1",
-        ("$m0",),
-        "U",
-        0,
-        user_epoch_height=1,
-        generation=1,
-    )
+    seal_low = Event("$seallow", ("$m0",), "S", 0, sealed_height=1, seal=True)
+
+    root1 = Event("$root1", ("$m0",), "U", 0, user_epoch_height=1, generation=1)
     root0 = Event("$root0", ("$m0",), "U", 0, user_epoch_height=0, generation=1)
     root0a = Event("$root0a", ("$m0",), "U", 0, user_epoch_height=0, generation=1)
     root0b = Event(
         "$root0b", ("$m0", "$otherpost"), "U", 0, user_epoch_height=0, generation=1
     )
     root1_after_initial_conflict = Event(
-        "$root1afterconflict", ("$m0",), "U", 0, user_epoch_height=1, generation=1
+        "$root1afterconflict",
+        ("$m0",),
+        "U",
+        0,
+        user_epoch_height=1,
+        generation=1,
     )
     root1_bad_reanchor = Event(
-        "$root1bad", ("$root0a",), "U", 0, user_epoch_height=1, generation=1
+        "$root1bad",
+        ("$root0a",),
+        "U",
+        0,
+        user_epoch_height=1,
+        generation=1,
+        previous_root="$root0a",
     )
     root2_initial = Event(
-        "$root2initial", ("$m0",), "U", 0, user_epoch_height=2, generation=1
+        "$root2initial",
+        ("$m0",),
+        "U",
+        0,
+        user_epoch_height=2,
+        generation=1,
     )
     root2a = Event(
         "$root2a",
@@ -410,9 +359,7 @@ def run() -> int:
         generation=1,
         previous_root="$root1",
     )
-    seal_low = Event(
-        "$seallow", ("$m0",), "S", 0, sealed_height=1, seal=True, previous_seal=None
-    )
+
     events = {
         ev.eid: ev
         for ev in (
@@ -425,7 +372,6 @@ def run() -> int:
             relay1,
             relay2,
             seal2,
-            seal1_late,
             branch2b,
             otherpost,
             alice_msg,
@@ -434,14 +380,15 @@ def run() -> int:
             seal3_bad,
             seal3_smuggle,
             seal3_branch,
-            m1_clean,
             seal3_clean,
             seal3_alice,
+            seal3_recover,
+            seal1_late,
             seal_low,
-            root1,
             root0,
             root0a,
             root0b,
+            root1,
             root1_after_initial_conflict,
             root1_bad_reanchor,
             root2_initial,
@@ -454,13 +401,6 @@ def run() -> int:
             root3at3,
         )
     }
-    newest = resolve_seal((seal1, seal2), events)
-    conflict_a = resolve_seal((seal1, seal2, seal2b), events)
-    conflict_b = resolve_seal((seal2b, seal2, seal1), events)
-    recovered = resolve_seal(
-        (seal1, seal2, seal2b, seal3_clean),
-        events,
-    )
 
     checks = [
         (
@@ -485,37 +425,29 @@ def run() -> int:
             and not cutover_allows(evil, seal1, events),
         ),
         (
-            "a higher seal names and descends from a lower seal",
-            seal2.previous_seal == seal1.eid and is_ancestor(seal1.eid, seal2, events),
+            "a new seal descends from a lower seal",
+            is_ancestor(seal1.eid, seal2, events),
         ),
         (
-            "a seal cannot advance at the same height as its predecessor",
-            resolve_seal((seal1, seal2, seal2_sameheight), events) is seal2
-            and not seal_auth_ok(seal2_sameheight, seal2, events),
+            "two seals at one height conflict and fall back",
+            resolve_seal((seal1, seal2, seal2_sameheight), events) is seal1,
         ),
         (
             "the highest unambiguous seal wins",
-            newest is not None and newest.eid == "$seal2",
+            resolve_seal((seal1, seal2), events) is seal2,
         ),
         (
             "a seal under a lower epoch is rejected",
-            not seal_auth_ok(seal_low, None, events),
+            not seal_auth_ok(seal_low, events),
         ),
         (
             "a same-height conflict retains the previous seal",
-            conflict_a is seal1,
-        ),
-        (
-            "same-height siblings preserve their shared honest signed tip",
-            conflict_a is seal1 and cutover_allows(m1_clean, conflict_a, events),
-        ),
-        (
-            "a late retired-key seal cannot override a higher seal",
-            resolve_seal((seal1, seal2, seal1_late), events) is seal2,
+            resolve_seal((seal1, seal2, seal2b), events) is seal1,
         ),
         (
             "conflict resolution is order-independent",
-            conflict_a is conflict_b,
+            resolve_seal((seal1, seal2, seal2b), events)
+            is resolve_seal((seal2b, seal2, seal1), events),
         ),
         (
             "duplicate seal event IDs are idempotent",
@@ -526,33 +458,41 @@ def run() -> int:
             resolve_seal((seal1, seal2, seal2b, seal3_clean), events) is seal3_clean,
         ),
         (
-            "a higher-key seal wins over a lower-height conflict",
-            resolve_seal((seal1, seal2, seal2b, seal3_bad), events) is seal3_bad,
+            "a later seal may descend through a conflicted lower height",
+            resolve_seal((seal1, seal2b, seal3_bad), events) is seal3_bad,
         ),
         (
-            "a higher seal may explicitly select one conflicted branch",
-            resolve_seal((seal1, seal2, seal2b, seal3_smuggle), events)
-            is seal3_smuggle,
+            "a later seal may merge a lower conflict",
+            resolve_seal((seal1, seal2b, seal3_smuggle), events) is seal3_smuggle,
         ),
         (
             "a higher seal's ancestry determines which old events survive",
-            resolve_seal((seal1, seal2, seal2b, seal3_branch), events) is seal3_branch
-            and not cutover_allows(branch2b, seal3_branch, events),
+            resolve_seal((seal1, seal2b, seal3_branch), events) is seal3_branch
+            and cutover_allows(branch2b, seal3_branch, events)
+            and not cutover_allows(m1_clean, seal3_branch, events),
         ),
         (
-            "a higher seal extending the last unambiguous seal recovers cleanly",
-            recovered is seal3_clean
-            and cutover_allows(m1_clean, recovered, events)
-            and not cutover_allows(branch2b, recovered, events),
+            "a countersigned user event survives a lower conflict",
+            resolve_seal((seal1, seal2b, seal3_alice), events) is seal3_alice,
         ),
         (
-            "innocent third-party events do not poison recovery",
-            resolve_seal((seal1, seal2, seal2b, seal3_clean), events) is seal3_clean,
+            "a higher seal recovers without tainting honest events",
+            resolve_seal((seal1, seal2, seal2b, seal3_clean), events) is seal3_clean
+            and cutover_allows(m1_clean, seal3_clean, events)
+            and not cutover_allows(branch2b, seal3_clean, events),
         ),
         (
-            "a higher seal may retain a countersigned user event in its ancestry",
-            resolve_seal((seal1, seal2, seal2b, seal3_alice), events) is seal3_alice
-            and cutover_allows(alice_msg, seal3_alice, events),
+            "third-party events do not poison recovery",
+            cutover_allows(otherpost, seal3_clean, events),
+        ),
+        (
+            "siblings citing the honest tip do not erase it",
+            resolve_seal((seal1, seal2, seal2b, seal3_recover), events) is seal3_recover
+            and cutover_allows(m1_clean, seal3_recover, events),
+        ),
+        (
+            "a retired seal at a lower height does not displace the current seal",
+            resolve_seal((seal1_late, seal2), events) is seal2,
         ),
         (
             "an initial device root is valid at genesis height zero",
@@ -563,7 +503,7 @@ def run() -> int:
             resolve_root((root2_initial,), events, 2) is root2_initial,
         ),
         (
-            "an initial-root conflict can re-anchor at a higher user epoch",
+            "an initial-root conflict can re-anchor later",
             resolve_root((root0a, root0b, root1_after_initial_conflict), events, 1)
             is root1_after_initial_conflict,
         ),
@@ -573,19 +513,15 @@ def run() -> int:
         ),
         (
             "a same-generation root conflict freezes at the previous root",
-            resolve_root((root1, root2a, root2b), events, 1) is root1,
+            resolve_root((root1, root2a, root2b), events, 2) is root1,
         ),
         (
             "a root cannot skip a frozen generation at the same epoch height",
-            resolve_root((root1, root2a, root2b, root3skip), events, 1) is root1,
+            resolve_root((root1, root2a, root2b, root3skip), events, 2) is root1,
         ),
         (
             "a user-epoch advance re-anchors a frozen root",
             resolve_root((root1, root2a, root2b, root2at2), events, 2) is root2at2,
-        ),
-        (
-            "a late old-epoch root cannot invalidate a higher-epoch re-anchor",
-            resolve_root((root1, root1gen2late, root3at3), events, 3) is root3at3,
         ),
         (
             "a device root cannot claim an epoch above resolved room state",
@@ -595,6 +531,10 @@ def run() -> int:
             "a master-key thief can freeze the re-anchored epoch too",
             resolve_root((root1, root2a, root2b, root2at2, root2at2b), events, 2)
             is root1,
+        ),
+        (
+            "an old-epoch insertion does not displace a higher re-anchor",
+            resolve_root((root1, root1gen2late, root3at3), events, 3) is root3at3,
         ),
         (
             "an old certificate is rejected at the new generation",

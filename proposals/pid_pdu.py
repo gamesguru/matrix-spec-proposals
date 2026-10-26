@@ -753,10 +753,14 @@ def server_signing_height(
     if not ev.get("signatures", {}).get(server):
         return None
 
+    target = principal_digest(server)
+
     def chain_height(raw_links) -> Optional[int]:
         if not isinstance(raw_links, list) or not raw_links:
             return None
         links = [p.parse_link(unb64(raw)) for raw in raw_links]
+        if links[0].digest != target:
+            return None
         return links[-1].height
 
     content = ev.get("content", {})
@@ -773,7 +777,8 @@ def server_signing_height(
             for aid in ev.get("auth_events", [])
         )
         if active_epoch_in_auth:
-            return chain_height(content.get("links"))
+            height = content.get("height")
+            return height if type(height) is int else None
 
     for aid in ev.get("auth_events", []):
         auth_ev = events.get(aid)
@@ -835,6 +840,9 @@ def candidate_g7_merge(
         or sender_epoch["content"].get("custodian") != server
     ):
         raise Invalid("seal sender is not custodied by the subject server")
+    sender_member = auth_state.get(("m.room.member", seal.get("sender")))
+    if sender_member is None or sender_member["content"].get("membership") != "join":
+        raise Invalid("seal sender is not joined")
     if epoch["content"].get("height", -1) < seal_height:
         raise Invalid("seal height exceeds its signing epoch")
     if not verifier.signed_by(seal, auth_state, server):
@@ -844,15 +852,14 @@ def candidate_g7_merge(
     accepted: Set[str] = set()
     rejected: Set[str] = set()
     for eid, ev in graph.items():
-        signer_height = server_signing_height(ev, server, graph)
-        if (
-            signer_height is not None
-            and signer_height < seal_height
-            and eid not in seal_ancestry
-        ):
-            rejected.add(eid)
-        else:
-            accepted.add(eid)
+        if ev.get("signatures", {}).get(server):
+            signer_height = server_signing_height(ev, server, graph)
+            if signer_height is None:
+                raise Invalid("cannot resolve signing height for server signature")
+            if signer_height < seal_height and eid not in seal_ancestry:
+                rejected.add(eid)
+                continue
+        accepted.add(eid)
     return accepted, rejected
 
 
@@ -1756,6 +1763,13 @@ def run():
         == 0,
         "creator links and signer_links may be ahead of an introduced subject chain",
     )
+    foreign_create = copy.deepcopy(vector_steps[0][1])
+    foreign_create["signatures"][SB] = copy.deepcopy(foreign_create["signatures"][SA])
+    C.expect(
+        "G7 merge: creator and signer chains are bound to the subject server",
+        server_signing_height(foreign_create, SB, R.events) is None,
+        "a chain beginning at another server cannot supply this server's height",
+    )
     C.expect(
         "G7 merge: seal signature verifies under the active epoch",
         event_id(seal_pdu) not in seal_rejected,
@@ -1768,6 +1782,65 @@ def run():
         candidate_g7_merge,
         [seal_main, seal_late],
         unrelated_sender_seal,
+        SA,
+        seal_main,
+    )
+
+    class _Branch:
+        def __init__(self, events):
+            self.events = events
+
+    bob_epoch_id = "$bobuser"
+    bob_member_id = "$bobmember"
+    bob_graph = dict(seal_main.events)
+    bob_graph[bob_epoch_id] = {
+        "type": USER_EPOCH,
+        "state_key": bob,
+        "sender": bob,
+        "content": {"status": "active", "custodian": SB},
+        "auth_events": [],
+        "prev_events": [],
+        "signatures": {},
+    }
+    bob_graph[bob_member_id] = {
+        "type": "m.room.member",
+        "state_key": bob,
+        "sender": bob,
+        "content": {"membership": "join", "custodian": SB},
+        "auth_events": [],
+        "prev_events": [],
+        "signatures": {},
+    }
+    bob_sender_seal = copy.deepcopy(seal_pdu)
+    bob_sender_seal["sender"] = bob
+    bob_sender_seal["auth_events"] = list(bob_sender_seal["auth_events"]) + [
+        bob_epoch_id,
+        bob_member_id,
+    ]
+    C.rejects(
+        "G7 merge: a sender custodied by another server is rejected",
+        candidate_g7_merge,
+        [_Branch(bob_graph)],
+        bob_sender_seal,
+        SA,
+        seal_main,
+    )
+
+    left_graph = dict(bob_graph)
+    left_graph[bob_epoch_id] = {
+        **left_graph[bob_epoch_id],
+        "content": {"status": "active", "custodian": SA},
+    }
+    left_graph[bob_member_id] = {
+        **left_graph[bob_member_id],
+        "content": {"membership": "leave", "custodian": SA},
+    }
+    left_sender_seal = copy.deepcopy(bob_sender_seal)
+    C.rejects(
+        "G7 merge: a non-joined seal sender is rejected",
+        candidate_g7_merge,
+        [_Branch(left_graph)],
+        left_sender_seal,
         SA,
         seal_main,
     )

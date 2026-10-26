@@ -672,6 +672,11 @@
       "detail": "creator links and signer_links may be ahead of an introduced subject chain"
     },
     {
+      "name": "G7 merge: creator and signer chains are bound to the subject server",
+      "pass": true,
+      "detail": "a chain beginning at another server cannot supply this server's height"
+    },
+    {
       "name": "G7 merge: seal signature verifies under the active epoch",
       "pass": true,
       "detail": "candidate seal signed by server A at height 1"
@@ -680,6 +685,16 @@
       "name": "G7 merge: seal sender must be custodied by the subject server",
       "pass": true,
       "detail": "rejected: seal sender is not custodied by the subject server"
+    },
+    {
+      "name": "G7 merge: a sender custodied by another server is rejected",
+      "pass": true,
+      "detail": "rejected: seal sender is not custodied by the subject server"
+    },
+    {
+      "name": "G7 merge: a non-joined seal sender is rejected",
+      "pass": true,
+      "detail": "rejected: seal sender is not joined"
     },
     {
       "name": "G7 merge: honest old-height ancestor survives",
