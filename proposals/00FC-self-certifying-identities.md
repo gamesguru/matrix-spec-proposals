@@ -173,20 +173,20 @@ object. The user-principal signature is made by a certified device key (§5.2.1)
 A custodian signs ordinary events its users send with its current online key.
 For a user-authored event to be accepted, a device key certified under the
 user's non-escrowed cross-signing master key must also sign the full event
-envelope. The custodian still chooses the proposed DAG tip, so this prevents
-invention and post-signature re-anchoring, not placement chosen before the
-device signs. Deactivation can stop future submissions but cannot author a leave
-event as the user. Removing a deactivated user from room state therefore needs
-either a device-signed leave before deactivation or a moderator kick. A
-custodian-signed leave is not defined: it would weaken the rule that every user
-event carries both signatures, and the same cleanup is available from a
-moderator. Erasure of message content does not depend on this: a server can
-withhold content without sending a redaction as the user. Auto-joins and profile
-fan-out that emit user-authored events require a client-held device key; bridges
-and bots require their own non-escrowed device keys. Homeservers MUST NOT hold
-the private device signing key. Custody changes only through a user link, which
-only the user's next rotation key can sign. Who holds that key decides how
-portable the account is:
+envelope. The device chooses its own DAG placement (§5.2.1), so this prevents
+invention and post-signature re-anchoring. The custodian still supplies the
+device's view and can withhold or stall it. Deactivation can stop future
+submissions but cannot author a leave event as the user. Removing a deactivated
+user from room state therefore needs either a device-signed leave before
+deactivation or a moderator kick. A custodian-signed leave is not defined: it
+would weaken the rule that every user event carries both signatures, and the
+same cleanup is available from a moderator. Erasure of message content does not
+depend on this: a server can withhold content without sending a redaction as the
+user. Auto-joins and profile fan-out that emit user-authored events require a
+client-held device key; bridges and bots require their own non-escrowed device
+keys. Homeservers MUST NOT hold the private device signing key. Custody changes
+only through a user link, which only the user's next rotation key can sign. Who
+holds that key decides how portable the account is:
 
 <!-- markdownlint-disable MD013 -->
 
@@ -1157,8 +1157,9 @@ room but cannot keep it. Closing this window needs witnesses (open problem 1).
 
 **Custodians.** A custodian can refuse service and controls the chain for users
 whose rotation key it holds. For ordinary events, it cannot forge user
-authorship without the non-escrowed device key. It can still choose the proposed
-event tip before asking the device to sign and can censor the event entirely. A
+authorship without the non-escrowed device key. It supplies the device's view,
+so it can serve a stale tip or censor the event entirely; it cannot choose the
+tip the device signs when the device builds its own envelope (§5.2.1). A
 custodian holding the rotation key can also advance the user chain to a
 cooperating custodian; the old membership then requires a device-signed rebind.
 This can strand the user in a room, but does not let the new custodian forge
@@ -1215,8 +1216,9 @@ junk join today. Relays require a joined sender.
      and can fork or advance their chains at will. Device co-signing prevents it
      from inventing ordinary user events only when the user's master,
      self-signing and device private keys remain outside the custodian's
-     control. It does not prevent censorship or a custodian from choosing the
-     event tip before requesting a device signature.
+     control. It also supplies the device's view of the room, so it can censor
+     events and serve a stale tip, but it no longer chooses the tip when the
+     device builds its own envelope (§5.2.1).
    - _Scope of the DAG:_ The room DAG acts as a ledger/witness only within rooms
      that have already received the honest chain. Two servers or rooms that
      share no common room can be presented with divergent chains without
