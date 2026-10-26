@@ -890,7 +890,10 @@ junk join today. Relays require a joined sender.
    needs a breach boundary in state resolution. That belongs with the companion
    work on state resolution, not here. Appendix B.3 carries the auth half as
    known-gap vector G1: `pid_pdu.py` builds the branch, and the retired key is
-   accepted.
+   accepted. G5 records the limit of the other obvious remedy: an honest
+   custodian can propagate the newer tip and stop later use of a compromised
+   key, but its notice carries no observation time and invalidates nothing
+   already accepted on the branch.
 3. **Pre-emptive leaves.** A hostile custodian that expects a user to leave can
    remove them from invite-only rooms first. Re-entry needs a new invite.
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
@@ -1143,8 +1146,9 @@ where they can be exercised, in `pid_pdu.py` itself. They are expected current
 limitations, not conformance failures: `Checks.gap` prints a reproduction as
 `KNOWN` and does not fail the run, and it fails the run if the behaviour ever
 stops reproducing, so the vector is promoted to a conformance check rather than
-quietly relied on. G1 and G2 are executable; G3 and G4 depend on a finality
-mechanism this room version does not have and are printed as `SPEC`.
+quietly relied on. G1 and G2 are executable; G3–G5 depend on a finality
+mechanism or a state-resolution breach boundary that this room version does not
+have, and are printed as `SPEC`.
 
 ### B.1 Links, burns and Pass 0 (`pid_ref.py`)
 
@@ -1234,14 +1238,15 @@ reproducing, the run fails and the vector should become a conformance check.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Vector                                                                   | Current outcome                                                | Status                   |
-| --- | ------------------------------------------------------------------------ | -------------------------------------------------------------- | ------------------------ |
-| G1  | retired online key signs a message on a pre-rotation branch              | accepted; nothing ties the branch to the room's current tip    | KNOWN, open problem 2    |
-| G1  | retired online key signs a state event on the same branch                | accepted; no rule drops it from state resolution at merge      | KNOWN, open problem 2    |
-| —   | control: the same retired key at the room's current tip                  | rejected: not signed by the sender's custodian                 | PASS                     |
-| G2  | two disjoint views accept divergent tips of one identity, no cross-check | both accepted; neither view records the other                  | KNOWN, open problem 1    |
-| G3  | finality checkpoint signed by a retired online key                       | irreversible checkpoint inherits the historical-branch problem | SPEC, candidate hazard   |
-| G4  | finality rejects a legitimate late branch after a partition              | sealed history trades availability for no-backdating           | SPEC, candidate tradeoff |
+| #   | Vector                                                                   | Current outcome                                                 | Status                   |
+| --- | ------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------ |
+| G1  | retired online key signs a message on a pre-rotation branch              | accepted; nothing ties the branch to the room's current tip     | KNOWN, open problem 2    |
+| G1  | retired online key signs a state event on the same branch                | accepted; no rule drops it from state resolution at merge       | KNOWN, open problem 2    |
+| —   | control: the same retired key at the room's current tip                  | rejected: not signed by the sender's custodian                  | PASS                     |
+| G2  | two disjoint views accept divergent tips of one identity, no cross-check | both accepted; neither view records the other                   | KNOWN, open problem 1    |
+| G3  | finality checkpoint signed by a retired online key                       | irreversible checkpoint inherits the historical-branch problem  | SPEC, candidate hazard   |
+| G4  | finality rejects a legitimate late branch after a partition              | sealed history trades availability for no-backdating            | SPEC, candidate tradeoff |
+| G5  | honest custodian publishes a compromise notice for a user's key          | stops later use of the key, cannot date or clear the old branch | SPEC, open problem 2     |
 
 <!-- markdownlint-enable MD013 -->
 

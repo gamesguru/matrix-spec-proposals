@@ -1,7 +1,7 @@
 {
   "proposal": "00FC",
   "kind": "known_gap_vectors",
-  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3 and G4 depend on a finality mechanism this room version does not have; they are printed as SPEC and are guarded by a check that they remain declared here.",
+  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3, G4 and G5 depend on mechanisms this room version does not have (creator-majority finality, or a state-resolution breach boundary); they are printed as SPEC and are guarded by a check that they remain declared here.",
   "vectors": [
     {
       "id": "G1-retired-online-key-historical-branch",
@@ -73,6 +73,23 @@
       ],
       "expected_current_behavior": "The finality proposal's ancestry rule permits ancestors for backfill but rejects a competing fork that is neither a descendant nor an ancestor of H. Such a branch cannot contribute new post-checkpoint state under that rule; the availability cost is loss of late-branch state merging.",
       "test_scope": "Candidate mitigation tradeoff; not specified by MSC-00FC. Not executable until finality is modelled."
+    },
+    {
+      "id": "G5-custodian-notice-cannot-bound-a-branch",
+      "status": "custodian_attestation_limit",
+      "executable": false,
+      "preconditions": [
+        "A user is custodied by an honest custodian that holds the user's rotation key, as in the baseline custodial model.",
+        "The user's online signing key is compromised, and the custodian detects it.",
+        "The custodian publishes a signed compromise notice with the replacement epoch, and relays it to rooms."
+      ],
+      "attack": [
+        "The notice reaches a room, which stops accepting the compromised key at its current state.",
+        "An event already signed by the compromised key on a branch forked from before the notice remains valid where it sits.",
+        "The notice carries no observation time and no first-seen order for that branch."
+      ],
+      "expected_current_behavior": "Rooms that receive the notice can reject later events from the compromised key and relay the newer tip. The notice cannot establish when the backdated branch was created, and MSC-00FC defines no rule that makes it invalidate events already authorized on that branch.",
+      "test_scope": "Not executable: the harness has no attestation event type and no state-resolution boundary to apply it. Distinct from G3: G3 is a compromised server key endorsing its own finality checkpoint; G5 is an honest custodian's notice about a user's compromised key. Writing the invalidation rule is the breach-boundary work of open problem 2, not a property of the notice."
     }
   ]
 }

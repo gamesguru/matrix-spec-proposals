@@ -570,7 +570,7 @@
       "detail": "rejected: not signed by the sender's custodian"
     },
     {
-      "name": "G3/G4 are still declared in pid_known_gaps.json",
+      "name": "SPEC gaps are still declared in pid_known_gaps.json",
       "pass": true,
       "detail": ""
     },
@@ -618,6 +618,11 @@
       "name": "G4-finality-tradeoff-for-late-branches",
       "reproduced": null,
       "detail": "sealed history rejects late branches and their state, trading availability for no-backdating"
+    },
+    {
+      "name": "G5-custodian-notice-cannot-bound-a-branch",
+      "reproduced": null,
+      "detail": "an honest custodian can propagate the newer tip and stop later use of a compromised user key, but the notice carries no observation time and cannot invalidate the branch by itself"
     }
   ]
 }

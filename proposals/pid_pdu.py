@@ -1308,8 +1308,9 @@ def run():
         problem="open problem 1",
     )
 
-    # G3 and G4 depend on a finality mechanism this room version does not have.
-    # They stay in pid_known_gaps.json and are reported as SPEC so they cannot
+    # G3, G4 and G5 depend on machinery this room version does not have:
+    # creator-majority finality, or a state-resolution breach boundary. They
+    # stay in pid_known_gaps.json and are reported as SPEC so they cannot
     # silently drop out of the record.
     declared = {
         v["id"]
@@ -1329,11 +1330,17 @@ def run():
             "sealed history rejects late branches and their state, trading "
             "availability for no-backdating",
         ),
+        (
+            "G5-custodian-notice-cannot-bound-a-branch",
+            "an honest custodian can propagate the newer tip and stop later "
+            "use of a compromised user key, but the notice carries no "
+            "observation time and cannot invalidate the branch by itself",
+        ),
     ]
     for vid, why in spec_gaps:
         C.gap(vid, None, why)
     C.expect(
-        "G3/G4 are still declared in pid_known_gaps.json",
+        "SPEC gaps are still declared in pid_known_gaps.json",
         all(vid in declared for vid, _ in spec_gaps),
     )
 
