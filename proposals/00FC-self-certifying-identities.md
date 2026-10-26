@@ -719,6 +719,22 @@ from elsewhere, from that one too. Then:
 - if it receives links that conflict with the room's chain at or above the tip,
   it SHOULD send a burn.
 
+**Soft failure.** Matrix federation's existing soft-fail handling applies when
+an incoming event passes authorization against its historical state but fails
+authorization against the receiving server's current state. Such an event is
+kept for history and backfill, but is not relayed to clients or referenced by
+new local events. It may still participate in state resolution if a later event
+references it. This does not address G1 (Appendix B.3): §5.2 selects the signing
+key from the event's `auth_events`, and §5.5 reads the custodian from the same
+state. The draft gives no rule by which a plain online-key rotation makes an
+event citing the superseded epoch fail current-state authorization, so that
+event is not soft-failable on this basis. Soft failure does apply when the
+custodian changes and §5.5 against current state names a different signer; §6
+already handles that case at merge. Where it applies, soft failure remains
+local, says nothing about when the event was created, and is not a breach
+boundary. For users, a server may not know a newer epoch at all (open problem
+1).
+
 **Transport.** Request authentication (`X-Matrix`) is unchanged. A receiving
 server maps the request origin to a principal through the verified name binding.
 This MSC removes notaries from event verification, not from transport.
@@ -1242,7 +1258,7 @@ reproducing, the run fails and the vector should become a conformance check.
 | --- | ------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------ |
 | G1  | retired online key signs a message on a pre-rotation branch              | accepted; nothing ties the branch to the room's current tip     | KNOWN, open problem 2    |
 | G1  | retired online key signs a state event on the same branch                | accepted; no rule drops it from state resolution at merge       | KNOWN, open problem 2    |
-| —   | control: the same retired key at the room's current tip                  | rejected: not signed by the sender's custodian                  | PASS                     |
+| —   | G1 control: the same retired key is refused at the room's current tip    | rejected: not signed by the sender's custodian                  | PASS                     |
 | G2  | two disjoint views accept divergent tips of one identity, no cross-check | both accepted; neither view records the other                   | KNOWN, open problem 1    |
 | G3  | finality checkpoint signed by a retired online key                       | irreversible checkpoint inherits the historical-branch problem  | SPEC, candidate hazard   |
 | G4  | finality rejects a legitimate late branch after a partition              | sealed history trades availability for no-backdating            | SPEC, candidate tradeoff |
