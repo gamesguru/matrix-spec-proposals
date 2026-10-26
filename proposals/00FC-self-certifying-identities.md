@@ -747,7 +747,9 @@ rotation, and rotations are rare.
 
 The request carries the device IDs the user has revoked so the new custodian
 starts with the same refusal list (§9); otherwise a move forgets the revocation.
-The client MUST retain that list locally, beside its keys.
+This is authenticated client data for the new custodian's local policy. It does
+not reach rooms, former custodians, or other servers. The client MUST retain
+that list locally, beside its keys.
 
 The old server takes no part. For custodial accounts, the old server signs the
 link instead.
@@ -1168,15 +1170,21 @@ junk join today. Relays require a joined sender.
    the events it signs in a room: a device for a user, the server for its own
    events. Every event cites the signer's previous event in that room, and the
    signature covers the pointer. This preserves that signer's causal order and
-   turns two events citing the same predecessor into in-DAG fork evidence, so a
-   cloned device or a server using a retired key can be detected. It does not by
-   itself close G1: the chain says nothing about the room's epoch, so a
-   custodian can hide a rotation and show the device an old tip, and the device
-   then extends its own last event on the stale branch. Closing that needs the
-   chain to commit to the relevant epoch or checkpoint, plus a room rule that
-   rejects events outside the committed history. It also gives no first-seen
-   time for an event withheld together with its successor. G6 records the fork
-   scenario; it is not specified here.
+   turns two events citing the same predecessor into in-DAG fork evidence, but
+   only when both successors are observed: a stolen device used alone may never
+   fork. A fork is evidence, not a revocation rule; the protocol still has to
+   say which branch, if either, survives.
+
+   The chain does not close G1 on its own. It says nothing about the room's
+   epoch, so a custodian can hide a rotation and show the device an old tip, and
+   the device extends its own last event on the stale branch. For the
+   retired-key case, a rotation event could commit to the author's per-room
+   chain head, and room auth could require later events to descend from that
+   head; that is a concrete breach-boundary design to investigate. It needs a
+   rule for how the head is committed and how rooms treat late branches, which
+   is more than a pointer per event. Chaining also gives no first-seen time for
+   a chain withheld and delivered later, so it is not full replay resistance. G6
+   records the fork scenario; it is not specified here.
 
 3. **Device revocation and key recovery.** A device certificate has no expiry
    and room version N defines no revocation event, so a compromised device key

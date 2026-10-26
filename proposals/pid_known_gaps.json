@@ -97,14 +97,14 @@
       "executable": false,
       "preconditions": [
         "The room version defines a per-signer event chain: each event cites the signer's previous event in the room, and the signature covers the pointer.",
-        "A cloned or compromised device signs two events that cite the same predecessor."
+        "A cloned or compromised device signs two events that cite the same predecessor, and a room observes both successors."
       ],
       "attack": [
         "The clone signs event E1 and the real device signs E2, both citing the same device-chain predecessor.",
         "A room receiving both has two valid device signatures over conflicting successors."
       ],
       "expected_current_behavior": "Room version N has no per-signer event chain, so it cannot detect the fork from the events alone. Both are ordinary events with valid device and custodian signatures.",
-      "test_scope": "Not executable until the per-signer chain is specified. The intended control is an honest chain, where each event cites the previous one and no predecessor has two successors, surviving. The fork is in-DAG evidence for clone detection and causal order, but without an epoch commitment it does not close stale-epoch placement (G1)."
+      "test_scope": "Not executable until the per-signer chain is specified. The intended control is an honest chain, where each event cites the previous one and no predecessor has two successors, surviving. The fork is in-DAG evidence for clone detection and causal order only when both branches are observed: a stolen device used alone may never fork, and a fork is not a revocation rule. Without an epoch commitment it does not close stale-epoch placement (G1), and withholding a whole chain still gives no first-seen time."
     }
   ]
 }
