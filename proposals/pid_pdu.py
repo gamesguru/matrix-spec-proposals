@@ -6,10 +6,12 @@ content hashes, reference hashes, event and room IDs, PDU signing, signer resolu
 (section 5.2), epoch event auth including relay (5.3), burns (5.4), and the custodian
 binding and rebinding rules for all other events (5.5).
 
-The harness models one linear room at a time: an event's auth events must be the current
-state for their keys, which stands in for the state-before check. Standard v12 auth
-(power levels, join rules for ordinary joins) is assumed and not re-implemented; every
-check here is one this MSC adds.
+Most scenarios model one linear room at a time: an event's auth events must be the
+current state for their keys, which stands in for the state-before check. The G7
+candidate scenario merges two accepted branches and applies the proposed seal filter;
+it is not full Matrix state resolution. Standard v12 auth (power levels, join rules
+for ordinary joins) is assumed and not re-implemented; every check here is one this
+MSC adds or a documented candidate rule.
 
 Running the file checks the flows from the MSC and writes pid_pdu_vectors.json.
 """
@@ -19,7 +21,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, TypedDict, TypeVar
+from typing import Dict, List, Optional, Set, Tuple, TypedDict, TypeVar
 
 import pid_ref as p
 from pid_ref import Invalid
@@ -27,6 +29,7 @@ from pid_ref import Invalid
 ROOM_VERSION = "tk.nutra.pid.12"
 SERVER_EPOCH = "m.room.server_epoch"
 USER_EPOCH = "m.room.user_epoch"
+SERVER_SEAL = "m.room.server_seal"
 EPOCHS = (SERVER_EPOCH, USER_EPOCH)
 DEVICE_CERT_TAG = b"matrix-pid-device-cert-v1\x00"
 DEVICE_EVENT_TAG = b"matrix-pid-device-event-v1\x00"
@@ -57,7 +60,7 @@ KEEP_TOP = {
     "origin_server_ts",
     "device_certificate",
 }
-FULL_CONTENT = {"m.room.create", SERVER_EPOCH, USER_EPOCH}
+FULL_CONTENT = {"m.room.create", SERVER_EPOCH, USER_EPOCH, SERVER_SEAL}
 KEEP_CONTENT = {
     "m.room.member": {
         "membership",
@@ -726,6 +729,102 @@ class Room:
         if "state_key" in ev:
             self.state[(t, ev["state_key"])] = eid
         return eid
+
+
+def pdu_ancestors(ev: dict, events: Dict[str, dict]) -> Set[str]:
+    """Return the transitive prev_events ancestry of a PDU."""
+    seen: Set[str] = set()
+    stack = list(ev.get("prev_events", []))
+    while stack:
+        eid = stack.pop()
+        if eid in seen:
+            continue
+        seen.add(eid)
+        parent = events.get(eid)
+        if parent is not None:
+            stack.extend(parent.get("prev_events", []))
+    return seen
+
+
+def server_signing_height(
+    ev: dict, server: str, events: Dict[str, dict]
+) -> Optional[int]:
+    """Resolve the server signing height from the event's authorization view."""
+    if not ev.get("signatures", {}).get(server):
+        return None
+    if ev.get("type") == SERVER_EPOCH and ev.get("state_key") == server:
+        height = ev.get("content", {}).get("height")
+        return height if type(height) is int else None
+    for aid in ev.get("auth_events", []):
+        auth_ev = events.get(aid)
+        if (
+            auth_ev is not None
+            and auth_ev.get("type") == SERVER_EPOCH
+            and auth_ev.get("state_key") == server
+            and auth_ev.get("content", {}).get("status") == "active"
+        ):
+            height = auth_ev["content"].get("height")
+            return height if type(height) is int else None
+    return None
+
+
+def candidate_g7_merge(
+    branches: List[Room], seal: dict, server: str, verifier: Room
+) -> Tuple[Set[str], Set[str]]:
+    """Merge branch events under the proposed seal ancestry rule.
+
+    Branch events were individually accepted by Room.submit, which validates
+    their ordinary event and device signatures against their branch state. This
+    merge pass rechecks the candidate G7 rule against the merged DAG and the
+    active server epoch used to sign the seal. It is not full Matrix state
+    resolution or normative room-version authorization.
+    """
+    seal_height = seal.get("content", {}).get("sealed_height")
+    state_key = seal.get("state_key")
+    if (
+        seal.get("type") != SERVER_SEAL
+        or state_key != server
+        or type(seal_height) is not int
+    ):
+        raise Invalid("malformed candidate server seal")
+
+    graph: Dict[str, dict] = {}
+    for branch in branches:
+        for eid, ev in branch.events.items():
+            prior = graph.get(eid)
+            if prior is not None and prior != ev:
+                raise Invalid("branches disagree on an event ID")
+            graph[eid] = ev
+    graph[event_id(seal)] = seal
+
+    auth_state = {}
+    for aid in seal.get("auth_events", []):
+        auth_ev = graph.get(aid)
+        if auth_ev is None or "state_key" not in auth_ev:
+            raise Invalid("seal has an unknown or non-state auth event")
+        auth_state[(auth_ev["type"], auth_ev["state_key"])] = auth_ev
+    epoch = auth_state.get((SERVER_EPOCH, server))
+    if epoch is None or epoch["content"].get("status") != "active":
+        raise Invalid("seal lacks an active server epoch")
+    if epoch["content"].get("height", -1) < seal_height:
+        raise Invalid("seal height exceeds its signing epoch")
+    if not verifier.signed_by(seal, auth_state, server):
+        raise Invalid("seal is not signed by the subject server")
+
+    seal_ancestry = pdu_ancestors(seal, graph)
+    accepted: Set[str] = set()
+    rejected: Set[str] = set()
+    for eid, ev in graph.items():
+        signer_height = server_signing_height(ev, server, graph)
+        if (
+            signer_height is not None
+            and signer_height < seal_height
+            and eid not in seal_ancestry
+        ):
+            rejected.add(eid)
+        else:
+            accepted.add(eid)
+    return accepted, rejected
 
 
 # --------------------------------------------------------------------------- content builders
@@ -1549,6 +1648,94 @@ def run():
         ok_lag and ok_tip,
         f"h=0 view {detail_lag}; h=1 view {detail_tip}",
         problem="open problem 1",
+    )
+
+    # G7 candidate merge path. Each branch first accepts its own events under
+    # the ordinary PDU/device rules. The merge then applies the proposed seal
+    # ancestry rule against the union DAG and resolved seal.
+    seal_base, seal_before = retired_key_room("G7")
+    seal_main = seal_base.branch_at(seal_before)
+    honest_old_id = seal_main.submit(
+        seal_main.build(
+            "m.room.message",
+            alice,
+            {"msgtype": "m.text", "body": "honest pre-rotation event"},
+            SA,
+            0,
+            on0,
+        )
+    )
+    seal_main.submit(
+        seal_main.build(
+            SERVER_EPOCH,
+            alice,
+            server_epoch_content([A1]),
+            SA,
+            1,
+            on1,
+            state_key=SA,
+        )
+    )
+    seal_content = {"sealed_height": 1, "previous_seal": None}
+    seal_auth = seal_main.select_auth(SERVER_SEAL, alice, SA, seal_content)
+    seal_pdu = {
+        "type": SERVER_SEAL,
+        "sender": alice,
+        "state_key": SA,
+        "room_id": seal_main.room_id,
+        "content": seal_content,
+        "origin_server_ts": seal_main.ts + 1,
+        "depth": len(seal_main.order) + 1,
+        "prev_events": seal_main.order[-1:],
+        "auth_events": seal_auth,
+    }
+    seal_pdu = sign(seal_pdu, SA, 1, on1)
+
+    seal_late = seal_base.branch_at(seal_before)
+    late_message_id = seal_late.submit(
+        seal_late.build(
+            "m.room.message",
+            alice,
+            {"msgtype": "m.text", "body": "valid on historical branch"},
+            SA,
+            0,
+            on0,
+        )
+    )
+    late_power_id = seal_late.submit(
+        seal_late.build(
+            "m.room.power_levels",
+            alice,
+            {"users": {alice: 100}, "users_default": 100},
+            SA,
+            0,
+            on0,
+            state_key="",
+        )
+    )
+    power_before_seal = seal_main.state[("m.room.power_levels", "")]
+    seal_accepted, seal_rejected = candidate_g7_merge(
+        [seal_main, seal_late], seal_pdu, SA, seal_main
+    )
+    C.expect(
+        "G7 merge: seal signature verifies under the active epoch",
+        event_id(seal_pdu) not in seal_rejected,
+        "candidate seal signed by server A at height 1",
+    )
+    C.expect(
+        "G7 merge: honest old-height ancestor survives",
+        honest_old_id in seal_accepted,
+        "the event is in the seal's prev_events ancestry",
+    )
+    C.expect(
+        "G7 merge: historical-branch message is excluded by the resolved seal",
+        late_message_id in seal_rejected,
+        "old-height server signature is outside the resolved seal's causal past",
+    )
+    C.expect(
+        "G7 merge: historical-branch state event is excluded before state resolution",
+        late_power_id in seal_rejected and power_before_seal in seal_accepted,
+        "the event was valid on its branch but is outside the merged seal's ancestry",
     )
 
     # G3 and G4 depend on creator-majority finality; G5 depends on a

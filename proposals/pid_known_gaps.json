@@ -116,10 +116,10 @@
       ],
       "attack": [
         "A holder of retired key K0 signs an event after a seal at height h and attaches it to a branch outside the seal's causal past.",
-        "A later relay advancement replaces the epoch state and the seal is lost, or a same-height epoch tie-break drops the seal."
+        "The room receives the newer epoch but has no seal rule tying old-height events to its causal past, so the stale branch remains eligible."
       ],
       "expected_current_behavior": "Room version N has no seal state. The retired-key event is accepted where the room has not otherwise rejected it, and epoch advancement does not carry the server's causal past.",
-      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and these checks: a post-seal K0 event outside the seal is rejected for messages and state; an honest K0 event in the seal's ancestry survives; a relay advancement at a higher epoch does not erase the seal; a seal signed under a lower epoch is rejected; a same-height pair falls back to the previous seal independent of input order; a duplicate event ID is idempotent; a seal naming a rejected sibling, merging it, or merging only an event unique to its branch is rejected; and a higher seal explicitly naming the last unambiguous seal recovers. The rule proves inclusion in the seal's causal past, not signing time."
+      "test_scope": "The current room version has no seal authorization rule, so G7 remains SPEC. pid_pdu.py now has a candidate merge path: it unions real PDUs previously accepted on separate branches, verifies the candidate seal under the active server epoch, and applies the seal ancestry filter before candidate events contribute. It checks that a post-seal K0 event outside the seal is excluded as both a message and state event, and an honest K0 ancestor survives. pid_cutover.py separately checks relay persistence, lower-epoch seal rejection, same-height conflicts, duplicate IDs, rejected-branch exclusion, and recovery. These are prototype checks, not room-version conformance or full Matrix state resolution; the rule proves inclusion in the seal's causal past, not signing time."
     }
   ]
 }

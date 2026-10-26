@@ -667,6 +667,26 @@
       "detail": "rejected: not signed by the sender's custodian"
     },
     {
+      "name": "G7 merge: seal signature verifies under the active epoch",
+      "pass": true,
+      "detail": "candidate seal signed by server A at height 1"
+    },
+    {
+      "name": "G7 merge: honest old-height ancestor survives",
+      "pass": true,
+      "detail": "the event is in the seal's prev_events ancestry"
+    },
+    {
+      "name": "G7 merge: historical-branch message is excluded by the resolved seal",
+      "pass": true,
+      "detail": "old-height server signature is outside the resolved seal's causal past"
+    },
+    {
+      "name": "G7 merge: historical-branch state event is excluded before state resolution",
+      "pass": true,
+      "detail": "the event was valid on its branch but is outside the merged seal's ancestry"
+    },
+    {
       "name": "P6 redacted server ACL keeps allow, deny",
       "pass": true,
       "detail": ""
