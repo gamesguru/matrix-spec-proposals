@@ -1204,12 +1204,12 @@ junk join today. Relays require a joined sender.
    contribute to state only if they are ancestors of the seal. A relayed
    advancement does not seal, because its `prev_events` need not cover the
    server's own events; the server may publish a seal-only epoch event at its
-   current height after a relay. When it advances itself, it MUST choose
-   `prev_events` so every event it signed in the room is an ancestor, merging
-   forward extremities first if it exceeds the limit. The cost falls only on
-   that server's own unmerged events. Rooms that have not received the seal
-   still accept the old height, and the rule proves inclusion in the seal's
-   causal past, not the real time an event was signed.
+   current height after a relay. When it advances itself, it MUST first persist
+   its old-height sends and choose `prev_events` so every event it signed in the
+   room is an ancestor, merging forward extremities first if it exceeds the
+   limit. The cost falls only on that server's own unmerged events. Rooms that
+   have not received the seal still accept the old height, and the rule proves
+   inclusion in the seal's causal past, not the real time an event was signed.
 
    A fork proves equivocation when both successors are observed; it does not
    decide which branch survives. The room still has to choose, and one choice is
