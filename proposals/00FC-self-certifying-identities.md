@@ -317,10 +317,10 @@ room's tip to `parent` when the fork is above the tip.
 The whole `content` of `m.room.server_epoch` and `m.room.user_epoch` survives
 redaction. `custodian` in `m.room.member` content survives redaction. `allow`,
 `deny` and `allow_ip_literals` in `m.room.server_acl` survive redaction, because
-§5.5 now reads them during authorization. The top-level
-`tk.nutra.device_certificate` field also survives redaction in full, so
-receivers can verify the in-band certificate and device signature. The content
-of `m.room.create` already survives in full.
+§5.5 now reads them during authorization. The top-level `device_certificate`
+field also survives redaction in full, so receivers can verify the in-band
+certificate and device signature. The content of `m.room.create` already
+survives in full.
 
 ### 5. Authorization rules
 
@@ -398,9 +398,11 @@ the chain. Losing or compromising the master key therefore requires a new user
 principal; recovery is not defined here. The master, self-signing and device
 private keys MUST NOT be held or escrowed by the custodian.
 
-The event carries the device certificate in the top-level
-`tk.nutra.device_certificate` object. This object MUST contain exactly:
+The event carries the device certificate in the top-level `device_certificate`
+object. It MUST contain:
 
+- `version`: the integer `1`, the certificate format version. A JSON `true` or
+  `1.0` MUST be rejected; the value is not coerced;
 - `device_id`: an ASCII identifier matching `[A-Za-z0-9._-]{1,255}`;
 - `device_key`: the unpadded base64url Ed25519 public key of the device;
 - `self_signing_key`: the unpadded base64url Ed25519 public key of the user's
@@ -409,6 +411,11 @@ The event carries the device certificate in the top-level
   certificate defined below;
 - `device_key_signature`: the self-signing key's signature over the device key
   certificate defined below.
+
+A receiver MUST reject a certificate whose `version` it does not implement, and
+MUST ignore unknown fields when the version is `1`, so a future field can be
+added without a room version change. The device signature covers the whole
+certificate object, so a server cannot add or alter a field.
 
 The self-signing certificate is the canonical JSON object
 `{"principal": sender, "purpose": "self_signing", "key": self_signing_key}`. The
@@ -427,10 +434,10 @@ The device signature is stored in `signatures[sender]["ed25519:" + device_id]`.
 It MUST verify under `device_key` over `matrix-pid-device-event-v1\0` followed
 by the canonical room-version-N event signing object: the event after
 room-version-N redaction, with `event_id`, `signatures`, and `unsigned` removed.
-The signing object MUST include `tk.nutra.device_certificate`. The
-room-version-N redaction algorithm MUST preserve this field, so the certificate
-and event reference hash remain available for verification. All other event
-fields, including `content`, `room_id`, `sender`, `state_key`, `prev_events`,
+The signing object MUST include `device_certificate`. The room-version-N
+redaction algorithm MUST preserve this field, so the certificate and event
+reference hash remain available for verification. All other event fields,
+including `content`, `room_id`, `sender`, `state_key`, `prev_events`,
 `auth_events`, `depth`, and `origin_server_ts`, are covered by the device
 signature or by the signed content hash in that object. The custodian signature
 is then added in the ordinary server-principal entry of `signatures`.
@@ -446,8 +453,8 @@ send an event, but MUST NOT substitute its own signature for the required device
 signature.
 
 The certificate is repeated on every user event. In the example its compact JSON
-is 372 bytes, its signature entry 156, and the top-level field name 30, so
-co-signing adds about 560 bytes per user event: 72% over the same message
+is 384 bytes, its signature entry 156, and the top-level field name 21, so
+co-signing adds about 560 bytes per user event: 73% over the same message
 without it. This allows verification without a local device-key cache, at the
 cost of that repeated federation data, which weighs more on short events. The
 stable device key and identifier also let observers correlate use of that device
@@ -857,21 +864,21 @@ POST /_matrix/client/unstable/tk.nutra.pid/event_draft
 ```
 
 The request body contains `room_id` when applicable, `type`, `content`, an
-optional `state_key`, `transaction_id` and `tk.nutra.device_certificate`. The
-response is `{"event": <event signing object>}`. The returned event contains the
-sender, room fields, DAG references, content hash and certificate, but no
-`event_id`, `signatures` or `unsigned` field in the signing object.
+optional `state_key`, `transaction_id` and `device_certificate`. The response is
+`{"event": <event signing object>}`. The returned event contains the sender,
+room fields, DAG references, content hash and certificate, but no `event_id`,
+`signatures` or `unsigned` field in the signing object.
 
 The homeserver chooses `room_id`, `sender`, `origin_server_ts`, `depth`,
 `prev_events` and `auth_events`, computes `hashes`, and returns the complete
-event signing object with `tk.nutra.device_certificate` included. For room
-creation, `room_id`, `prev_events` and `auth_events` are absent as specified by
-the room version. The client MUST verify that the returned room (when
-applicable), sender, event type, state key and content match the request it
-retained, and MUST verify the returned content hash. It MUST display or
-otherwise authorize that content under its normal UI policy before signing. It
-then signs the exact event signing object as in §5.2.1 and submits the unchanged
-object and signature to:
+event signing object with `device_certificate` included. For room creation,
+`room_id`, `prev_events` and `auth_events` are absent as specified by the room
+version. The client MUST verify that the returned room (when applicable),
+sender, event type, state key and content match the request it retained, and
+MUST verify the returned content hash. It MUST display or otherwise authorize
+that content under its normal UI policy before signing. It then signs the exact
+event signing object as in §5.2.1 and submits the unchanged object and signature
+to:
 
 ```http
 PUT /_matrix/client/unstable/tk.nutra.pid/send_signed/{transaction_id}
@@ -907,7 +914,7 @@ DAG position.
 
 - `m.mentions.user_ids` contains principals.
 - The next rotation private key is stored in secret storage under the name
-  `tk.nutra.pid.rotation_key`.
+  `m.pid.rotation_key`.
 
 ## Potential issues
 
@@ -1105,22 +1112,25 @@ junk join today. Relays require a joined sender.
    seamless migration requires standardizing the server-signed batch attestation
    format outlined in §7.
 
-## Unstable prefix
+## Stable and unstable identifiers
 
 <!-- markdownlint-disable MD013 -->
 
-| Stable                                       | Unstable                                                        |
+| Stable (room version N)                      | Unstable (room version 12)                                      |
 | -------------------------------------------- | --------------------------------------------------------------- |
-| Room version `N`                             | `tk.nutra.pid.1` (based on room version 12)                     |
-| `m.room.server_epoch`                        | `tk.nutra.server_epoch`                                         |
-| `m.room.user_epoch`                          | `tk.nutra.user_epoch`                                           |
-| `creator_links` (in `m.room.create`)         | `tk.nutra.creator_links`                                        |
-| `custodian` (in `m.room.member`)             | `tk.nutra.custodian`                                            |
+| Room version `N`                             | `tk.nutra.pid.12` (unstable protocol identifier)                |
+| `m.room.server_epoch`                        | (same event type)                                               |
+| `m.room.user_epoch`                          | (same event type)                                               |
+| `creator_links` (in `m.room.create`)         | (same field)                                                    |
+| `custodian` (in `m.room.member`)             | (same field)                                                    |
 | `/_matrix/{client,federation}/v1/principal…` | `/_matrix/{client,federation}/unstable/tk.nutra.pid/principal…` |
-| `unsigned.name_verified`                     | `unsigned["tk.nutra.name_verified"]`                            |
-| Secret `m.pid.rotation_key`                  | `tk.nutra.pid.rotation_key`                                     |
+| `unsigned.name_verified`                     | (same field)                                                    |
+| Secret `m.pid.rotation_key`                  | (same secret name)                                              |
 
 <!-- markdownlint-enable MD013 -->
+
+Only the room-version identifier and the HTTP endpoint prefix differ between the
+two. The event types, event fields and secret name are unchanged.
 
 Servers advertise support with `"tk.nutra.pid": true` in `unstable_features` of
 `GET /_matrix/federation/v1/version`.
@@ -1398,7 +1408,7 @@ stands in for the state-before check.
 
 | #   | Scenario                                                                       | Outcome                                                              |
 | --- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI                    |
+| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !8r1w-oOmrShLkDD8jMl1nLKmH8O_jRWbZEedcqhd6_E                    |
 | 2   | P1 create signed with the server's retired key is rejected                     | rejected: create not signed by creating server's current key         |
 | 3   | P1 a second genesis introduction for server A is rejected (already introduced) | rejected: genesis cannot have a parent                               |
 | 3a  | P1 malformed device certificate is rejected                                    | rejected: invalid base64url encoding                                 |
@@ -1429,6 +1439,9 @@ stands in for the state-before check.
 | 27  | P6 redacted server ACL keeps allow, deny                                       | as expected                                                          |
 | 28  | P6 redacted rebinding member keeps membership, custodian                       | as expected                                                          |
 | 29  | P6 redacted user epoch keeps all content                                       | as expected                                                          |
+| 30  | P7 unknown device-certificate fields are ignored at version 1                  | accepted                                                             |
+| 31  | P7 unsupported device-certificate version is rejected                          | rejected: device certificate version must be the integer 1           |
+| 32  | P7 non-integer device-certificate version (`true`) is rejected                 | rejected: device certificate version must be the integer 1           |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1460,24 +1473,24 @@ content hashes, redaction and reference hashes follow room version 12, with the
 redaction additions of §4.3. `origin_server_ts` values are fixed so the vectors
 are reproducible. The full PDUs are in `pid_pdu_vectors.json`.
 
-Room ID: `!1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI`
+Room ID: `!8r1w-oOmrShLkDD8jMl1nLKmH8O_jRWbZEedcqhd6_E`
 
 <!-- markdownlint-disable MD013 -->
 
 | #   | Step                                                | Type                  | Event ID                                       |
 | --- | --------------------------------------------------- | --------------------- | ---------------------------------------------- |
-| 1   | create                                              | `m.room.create`       | `$1TBVrk9YInmGLzzFCbYuj7EaXHUEmZDeSUvcXOElHSI` |
-| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$jXgFP3ZyPbDeMyml1n6fl_b4hBOEvh5ws3RnY2px_II` |
-| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$LYwmuoqHnesybLj7EyiPjLHHLBP29C5Ky4jmnNM-qhQ` |
-| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$w1MtJEBoiD1w058poWg-1ssd5h64YUGFqW-vY-RkVBI` |
-| 5   | alice joins                                         | `m.room.member`       | `$PBkFiPSIwwxlQTWACajnkHDKUunRwPmXyFVaXNWX3zI` |
-| 6   | join rules                                          | `m.room.join_rules`   | `$iioYgPJM13F7_MmXRCbVdBAL01eE5uFj-Y-LBoZj1c0` |
-| 7   | server ACL                                          | `m.room.server_acl`   | `$XsDL-VzOFu9uUle2H50bbfIZHHC3rZbpYpSmsQcT3jw` |
-| 8   | message via A                                       | `m.room.message`      | `$jx5pDNbVyNRSIUMP-RloqO6mzUm0rj3F_wVOi5Okuuw` |
-| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$tRWH4zHzbWK8IC8qTXuCoR0epq0hj4Iq7z-cfRTANwI` |
-| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$AgAAI-DYz_EQvchu6DKLi2gwnsF3ouhsqr6lbMraDDg` |
-| 11  | alice rebinds to B                                  | `m.room.member`       | `$mkPIvuaNKA7O83EbpsIGWiNi-t2H6-adNhUZvn0RUgE` |
-| 12  | message via B                                       | `m.room.message`      | `$gw1rQDjc6AjJ9EAjK4hTDrvtZJGQ-9ZW1IST_Q-CkFk` |
+| 1   | create                                              | `m.room.create`       | `$8r1w-oOmrShLkDD8jMl1nLKmH8O_jRWbZEedcqhd6_E` |
+| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$Aw2X4NNtITZwM_UbfzKXMBKrJhqRGOdl5Ao5A5vOOKA` |
+| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$sK9RPcvE0TwUfqX4vUtuorzS_TSlBAGxAJ2C6okX9L0` |
+| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$z4p5aiKa9xML7hrHQgBs6JQyY4q11UVZXssGSQWXAZ8` |
+| 5   | alice joins                                         | `m.room.member`       | `$ZSRvkA0wzYh_PCl_ExXNQSK9vP7D3qwHVm5PYIATCYg` |
+| 6   | join rules                                          | `m.room.join_rules`   | `$pfuNJMr49cvQZESoeI4HYNoC1DPu-bYeGM68IRizpkM` |
+| 7   | server ACL                                          | `m.room.server_acl`   | `$GCwOpbsNP4pSqpgFIHKpMhSLGnOLK6KKiafgwK6vTyY` |
+| 8   | message via A                                       | `m.room.message`      | `$bwsWZCgx9xdJPNiI_VLMc25HakEQXMRXdm-RxnWaG28` |
+| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$ARdk5iFYa40VBKAm-nm_8oAuf2wIBDmEcyIj1dBFXfA` |
+| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$XQGSrDnd-KJW5-hLUfSQeLiEW3KgdT5lF1TdC6fRNfQ` |
+| 11  | alice rebinds to B                                  | `m.room.member`       | `$h1oXlyZzdV77rJYuHCkgaCRJs66hxdVRKzmOwre5m9E` |
+| 12  | message via B                                       | `m.room.message`      | `$AjD87ZcR3dDZmJTK-5p6R8HztEmLlwCYmhMY8jcOEx4` |
 
 <!-- markdownlint-enable MD013 -->
 

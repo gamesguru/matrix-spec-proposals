@@ -21,6 +21,7 @@ import json
 import random
 import re
 import struct
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, TypedDict
@@ -60,6 +61,26 @@ def sha256(b: bytes) -> bytes:
 
 def b64u(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def write_prettier_json(filename: str, value: object) -> None:
+    """Write generated JSON using the repository's Prettier settings."""
+    with open(filename, "w") as fh:
+        json.dump(value, fh, indent=2)
+        fh.write("\n")
+    subprocess.run(
+        [
+            "prettier",
+            "--prose-wrap",
+            "always",
+            "--print-width",
+            "80",
+            "--write",
+            "--",
+            filename,
+        ],
+        check=True,
+    )
 
 
 def sk_from_seed(seed: bytes) -> Ed25519PrivateKey:
@@ -1085,8 +1106,7 @@ def main():
     ]
     if checks.gaps:
         fixtures["known_gaps"] = checks.gaps
-    with open("pid_vectors.json", "w") as fh:
-        json.dump(fixtures, fh, indent=2)
+    write_prettier_json("pid_vectors.json", fixtures)
     sys.exit(report(checks))
 
 

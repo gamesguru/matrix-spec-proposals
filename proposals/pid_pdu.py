@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDU layer and event-auth harness for MSCxxxx (room version tk.nutra.pid.1).
+"""PDU layer and event-auth harness for MSCxxxx (room version tk.nutra.pid.12).
 
 Implements: canonical JSON, room v12 redaction plus this MSC's additions (section 4.3),
 content hashes, reference hashes, event and room IDs, PDU signing, signer resolution
@@ -24,7 +24,7 @@ from typing import Dict, List, Optional, Tuple, TypedDict, TypeVar
 import pid_ref as p
 from pid_ref import Invalid
 
-ROOM_VERSION = "tk.nutra.pid.1"
+ROOM_VERSION = "tk.nutra.pid.12"
 SERVER_EPOCH = "m.room.server_epoch"
 USER_EPOCH = "m.room.user_epoch"
 EPOCHS = (SERVER_EPOCH, USER_EPOCH)
@@ -55,7 +55,7 @@ KEEP_TOP = {
     "prev_events",
     "auth_events",
     "origin_server_ts",
-    "tk.nutra.device_certificate",
+    "device_certificate",
 }
 FULL_CONTENT = {"m.room.create", SERVER_EPOCH, USER_EPOCH}
 KEEP_CONTENT = {
@@ -167,6 +167,7 @@ def device_bundle(principal: str, master_sk, self_signing_sk, device_sk, device_
         "key": device_key,
     }
     return {
+        "version": 1,
         "device_id": device_id,
         "device_key": device_key,
         "self_signing_key": self_signing_key,
@@ -181,7 +182,7 @@ def device_bundle(principal: str, master_sk, self_signing_sk, device_sk, device_
 
 def add_device_signature(ev: dict, principal: str, credentials: dict) -> dict:
     e = copy.deepcopy(ev)
-    e["tk.nutra.device_certificate"] = device_bundle(
+    e["device_certificate"] = device_bundle(
         principal,
         credentials["master"],
         credentials["self_signing"],
@@ -381,15 +382,20 @@ class Room:
         return any(p.verify_sig(pk, signing_input(ev), unb64(s)) for s in sigs.values())
 
     def auth_device_signature(self, ev: dict, principal: str, master_key: bytes):
-        cert = ev.get("tk.nutra.device_certificate")
-        if not isinstance(cert, dict) or set(cert) != {
+        cert = ev.get("device_certificate")
+        required = {
+            "version",
             "device_id",
             "device_key",
             "self_signing_key",
             "self_signing_signature",
             "device_key_signature",
-        }:
+        }
+        if not isinstance(cert, dict) or not required <= set(cert):
             raise Invalid("missing or malformed device certificate")
+        version = cert["version"]
+        if type(version) is not int or version != 1:
+            raise Invalid("device certificate version must be the integer 1")
         device_id = cert["device_id"]
         if not isinstance(device_id, str) or not re.fullmatch(
             r"[A-Za-z0-9._-]{1,255}", device_id
@@ -966,7 +972,7 @@ def run():
         1,
         on1,
     )
-    malformed_cert["tk.nutra.device_certificate"]["device_key"] = "!"
+    malformed_cert["device_certificate"]["device_key"] = "!"
     malformed_cert = sign(malformed_cert, SA, 1, on1)
     attempt(
         R,
@@ -1598,6 +1604,50 @@ def run():
         "P6 redacted user epoch keeps all content",
         redact(epoch)["content"] == epoch["content"],
     )
+
+    # --- P7: device certificate schema version -----------------------------
+    def resign_after_mutation(ev, principal, server, height, sk_):
+        """Re-sign a hand-edited event as its device, then as its custodian."""
+        creds = DEVICE_CREDENTIALS[principal]
+        ev["hashes"] = {"sha256": content_hash(ev)}
+        ev["signatures"][principal] = {
+            f"ed25519:{creds['device_id']}": p.b64u(
+                creds["device"].sign(DEVICE_EVENT_TAG + signing_input(ev))
+            )
+        }
+        return sign(ev, server, height, sk_)
+
+    future = G.build(
+        "m.room.message", alice, {"msgtype": "m.text", "body": "future"}, SA, 1, on1
+    )
+    future["device_certificate"]["future_field"] = "ignored"
+    attempt(
+        G,
+        "P7 unknown device-certificate fields are ignored at version 1",
+        resign_after_mutation(future, alice, SA, 1, on1),
+    )
+
+    v2 = G.build(
+        "m.room.message", alice, {"msgtype": "m.text", "body": "v2"}, SA, 1, on1
+    )
+    v2["device_certificate"]["version"] = 2
+    attempt(
+        G,
+        "P7 unsupported device-certificate version is rejected",
+        resign_after_mutation(v2, alice, SA, 1, on1),
+        False,
+    )
+
+    boolver = G.build(
+        "m.room.message", alice, {"msgtype": "m.text", "body": "bool"}, SA, 1, on1
+    )
+    boolver["device_certificate"]["version"] = True
+    attempt(
+        G,
+        "P7 non-integer device-certificate version is rejected",
+        resign_after_mutation(boolver, alice, SA, 1, on1),
+        False,
+    )
     return C, (R, vector_steps)
 
 
@@ -1621,8 +1671,7 @@ def main():
             "checks": [{"name": n, "pass": ok, "detail": d} for n, ok, d in C.results],
             "known_gaps": C.gaps,
         }
-        with open("pid_pdu_vectors.json", "w") as fh:
-            json.dump(out, fh, indent=2)
+        p.write_prettier_json("pid_pdu_vectors.json", out)
     sys.exit(p.report(C))
 
 
