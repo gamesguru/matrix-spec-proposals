@@ -1171,20 +1171,26 @@ junk join today. Relays require a joined sender.
    events. Every event cites the signer's previous event in that room, and the
    signature covers the pointer. This preserves that signer's causal order and
    turns two events citing the same predecessor into in-DAG fork evidence, but
-   only when both successors are observed: a stolen device used alone may never
-   fork. A fork is evidence, not a revocation rule; the protocol still has to
-   say which branch, if either, survives.
+   only when both successors are observed.
 
-   The chain does not close G1 on its own. It says nothing about the room's
-   epoch, so a custodian can hide a rotation and show the device an old tip, and
-   the device extends its own last event on the stale branch. For the
-   retired-key case, a rotation event could commit to the author's per-room
-   chain head, and room auth could require later events to descend from that
-   head; that is a concrete breach-boundary design to investigate. It needs a
-   rule for how the head is committed and how rooms treat late branches, which
-   is more than a pointer per event. Chaining also gives no first-seen time for
-   a chain withheld and delivered later, so it is not full replay resistance. G6
-   records the fork scenario; it is not specified here.
+   Two narrower properties follow, both conditional:
+   - **Device floor.** Once a device has signed above a rotation or checkpoint,
+     every later event it signs cites that head, so a custodian cannot steer it
+     back below the rotation. This does not help a device that never saw the
+     rotation: if the custodian hides it, the device extends its own stale head.
+   - **Server rotation boundary.** If the advancing epoch event commits to the
+     server's per-room chain head, an event signed later with the retired key
+     must either fork the server's chain below that head or descend from the
+     rotation. The first is in-DAG equivocation evidence; the second is the
+     ancestry rule. Neither is automatic: the epoch event must carry the head,
+     and room auth must require later events to descend from the rotation.
+
+   A fork is evidence, not a revocation rule. The room still has to decide what
+   to do with the branches; one choice is to tombstone that
+   `(principal, device_id)` and drop both successors, which costs the honest
+   branch's event and does not help against a stolen device used alone.
+   Withholding a whole chain and delivering it later still gives no first-seen
+   time. G6 records the fork and the control; it is not specified here.
 
 3. **Device revocation and key recovery.** A device certificate has no expiry
    and room version N defines no revocation event, so a compromised device key
