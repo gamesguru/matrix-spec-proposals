@@ -1068,22 +1068,25 @@ user events. After a user moves, the old custodian's conflicted events fail
 the custodian of the frozen epoch, which may be the party that caused the fork.
 That window lasts until a burn lands; sending one is mandatory.
 
-**Device-key compromise.** A compromised device key permits event forgery for as
-long as its certificate remains valid. Device certificates are self-contained
-and this room version defines no device-key revocation event, so a compromised
-device key cannot be invalidated within an existing principal. Certifying a new
-device does not invalidate certificates already issued to other devices; a
-compromised device remains able to forge indefinitely. Preventing that requires
-creating a new principal and migrating, which loses identity continuity. Because
-the master key is immutable in room version N, this proposal also does not
-define master-key recovery; a user who loses or compromises the master key must
-create a new principal. The custodian cannot replace the master key on its own.
-This is a limit of a stateless, self-certifying design, not an oversight:
-revocation needs a key-rotation rule that a custodian holding only
-$K_{\text{rot}}$ cannot invoke, and this room version does not specify one. Open
-Problem 3 sets out the shape such a rule would need. Until then, clients SHOULD
-keep the number of certified devices small and rely on device-level locks; the
-cost of a stolen device is the identity.
+**Device-key compromise.** A compromised device key can produce a valid device
+signature for as long as its certificate remains valid, but an accepted event
+also needs the custodian's signature. The device therefore remains usable for
+forgery wherever a custodian will sign or relay for it: a cooperating rogue
+custodian, or an honest one that cannot tell the device is compromised. Device
+certificates are self-contained and this room version defines no device-key
+revocation event, so a compromised device key cannot be invalidated within an
+existing principal. Certifying a new device does not invalidate certificates
+already issued to other devices. Preventing that requires creating a new
+principal and migrating, which loses identity continuity. Because the master key
+is immutable in room version N, this proposal also does not define master-key
+recovery; a user who loses or compromises the master key must create a new
+principal. The custodian cannot replace the master key on its own. This is a
+limit of a stateless, self-certifying design, not an oversight: revocation needs
+a key-rotation rule that a custodian holding only $K_{\text{rot}}$ cannot
+invoke, and this room version does not specify one. Open Problem 3 sets out the
+shape such a rule would need. Until then, clients SHOULD keep the number of
+certified devices small and rely on device-level locks; the cost of a stolen
+device is the identity.
 
 The master, self-signing and device private keys MUST NOT be held or escrowed by
 the custodian. That is a requirement on conforming implementations, not a
@@ -1132,13 +1135,14 @@ junk join today. Relays require a joined sender.
    this remaining placement gap.
 3. **Device revocation and key recovery.** A device certificate has no expiry
    and room version N defines no revocation event, so a compromised device key
-   can sign as its user for the life of the principal. The master key is equally
-   fixed, and a user who loses it cannot rotate it within the principal. A fix
-   has to let the user revoke a device without letting a custodian that holds
-   only $K_{\text{rot}}$ substitute keys of its own. Master-key loss is the
-   stricter case: a rotation rule that does not need the lost key is also a rule
-   a thief holding that key could use, so requiring both signatures leaves that
-   case with a new principal.
+   can produce a valid user signature for the life of the principal, and that
+   signature counts wherever a custodian will sign for it. The master key is
+   equally fixed, and a user who loses it cannot rotate it within the principal.
+   A fix has to let the user revoke a device without letting a custodian that
+   holds only $K_{\text{rot}}$ substitute keys of its own. Master-key loss is
+   the stricter case: a rotation rule that does not need the lost key is also a
+   rule a thief holding that key could use, so requiring both signatures leaves
+   that case with a new principal.
 
    One shape that meets the device-revocation constraint:
    - commit the active self-signing key in every user link, not only in the
