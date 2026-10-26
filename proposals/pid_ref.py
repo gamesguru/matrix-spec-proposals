@@ -20,10 +20,12 @@ import hashlib
 import json
 import random
 import re
+import shutil
 import struct
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple, TypedDict
 
 from cryptography.exceptions import InvalidSignature
@@ -63,24 +65,38 @@ def b64u(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
-def write_prettier_json(filename: str, value: object) -> None:
-    """Write generated JSON using the repository's Prettier settings."""
-    with open(filename, "w") as fh:
+def write_json(filename: str, value: object) -> None:
+    """Write generated JSON beside this script, formatted if Prettier is present.
+
+    The file is always written next to the script, so the working directory
+    cannot produce stray copies. Formatting is best-effort: a machine without
+    Node still runs the reference model and gets equivalent JSON.
+    """
+    path = Path(__file__).with_name(filename)
+    with open(path, "w") as fh:
         json.dump(value, fh, indent=2)
         fh.write("\n")
-    subprocess.run(
-        [
-            "prettier",
-            "--prose-wrap",
-            "always",
-            "--print-width",
-            "80",
-            "--write",
-            "--",
-            filename,
-        ],
-        check=True,
-    )
+    prettier = shutil.which("prettier")
+    if prettier is None:
+        return
+    try:
+        subprocess.run(
+            [
+                prettier,
+                "--prose-wrap",
+                "always",
+                "--print-width",
+                "80",
+                "--write",
+                "--",
+                str(path),
+            ],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
 
 
 def sk_from_seed(seed: bytes) -> Ed25519PrivateKey:
@@ -1106,7 +1122,7 @@ def main():
     ]
     if checks.gaps:
         fixtures["known_gaps"] = checks.gaps
-    write_prettier_json("pid_vectors.json", fixtures)
+    write_json("pid_vectors.json", fixtures)
     sys.exit(report(checks))
 
 

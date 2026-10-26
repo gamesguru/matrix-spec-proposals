@@ -1671,7 +1671,7 @@ def main():
             "checks": [{"name": n, "pass": ok, "detail": d} for n, ok, d in C.results],
             "known_gaps": C.gaps,
         }
-        p.write_prettier_json("pid_pdu_vectors.json", out)
+        p.write_json("pid_pdu_vectors.json", out)
     sys.exit(p.report(C))
 
 
