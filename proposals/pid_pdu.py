@@ -1552,9 +1552,9 @@ def run():
     )
 
     # G3 and G4 depend on creator-majority finality; G5 depends on a
-    # device-revocation rule; G6 depends on a per-signer event chain. They stay
-    # in pid_known_gaps.json and are reported as SPEC so they cannot silently
-    # drop out of the record.
+    # device-revocation rule; G6 depends on a per-signer event chain; G7
+    # depends on a self-sealing rotation rule. They stay in pid_known_gaps.json
+    # and are reported as SPEC so they cannot silently drop out of the record.
     gaps_doc = json.loads(Path(__file__).with_name("pid_known_gaps.json").read_text())
     declared = {v["id"] for v in gaps_doc["vectors"]}
     spec_gaps = [
@@ -1579,6 +1579,12 @@ def run():
             "G6-per-device-event-chain-fork",
             "a per-signer event chain would turn a cloned-device fork into "
             "in-DAG evidence, but room version N does not define the chain",
+        ),
+        (
+            "G7-self-sealing-rotation",
+            "a self-signed epoch advancement could seal the height it leaves, "
+            "but room version N has no ancestry rule tying old-height events "
+            "to it",
         ),
     ]
     for vid, why in spec_gaps:

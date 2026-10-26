@@ -735,6 +735,11 @@
       "name": "G6-per-device-event-chain-fork",
       "reproduced": null,
       "detail": "a per-signer event chain would turn a cloned-device fork into in-DAG evidence, but room version N does not define the chain"
+    },
+    {
+      "name": "G7-self-sealing-rotation",
+      "reproduced": null,
+      "detail": "a self-signed epoch advancement could seal the height it leaves, but room version N has no ancestry rule tying old-height events to it"
     }
   ]
 }

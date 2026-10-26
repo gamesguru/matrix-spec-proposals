@@ -942,6 +942,15 @@ signed field. This interface requires the device to be online when it signs the
 room-specific envelope; offline clients may prepare content, but cannot pre-sign
 its eventual DAG position.
 
+**Client draft floor.** Before signing a draft, the client MUST verify that the
+draft's `prev_events` descend from its own last signed event in that room, and
+MUST refuse a draft that would place the new event before it. It SHOULD also
+refuse a draft whose `auth_events` cite older epochs than the newest it has
+observed for those principals. The first check is enforceable by the client
+alone and protects an honest device from a custodian-chosen stale tip. The
+second depends on `/sync`, which the custodian supplies, so it is a heuristic,
+not a protocol guarantee.
+
 - In room version N rooms, events and state carry principals. Clients render a
   user from the room's `m.room.user_epoch` for them: `display_user_id`, with
   `unsigned["tk.nutra.name_verified"]` set by the server per §8.
@@ -1189,6 +1198,19 @@ junk join today. Relays require a joined sender.
      carry the head, and room auth must require later events to descend from the
      rotation.
 
+   **Self-sealing rotation.** A concrete form needs no per-event field: an
+   advancement of `m.room.server_epoch` that the subject server signs itself
+   seals the height it leaves. Events signed by that server at an earlier height
+   contribute to state only if they are ancestors of the seal. A relayed
+   advancement does not seal, because its `prev_events` need not cover the
+   server's own events; the server may publish a seal-only epoch event at its
+   current height after a relay. When it advances itself, it MUST choose
+   `prev_events` so every event it signed in the room is an ancestor, merging
+   forward extremities first if it exceeds the limit. The cost falls only on
+   that server's own unmerged events. Rooms that have not received the seal
+   still accept the old height, and the rule proves inclusion in the seal's
+   causal past, not the real time an event was signed.
+
    A fork proves equivocation when both successors are observed; it does not
    decide which branch survives. The room still has to choose, and one choice is
    to tombstone that `(principal, device_id)` and drop both successors, which
@@ -1244,6 +1266,18 @@ junk join today. Relays require a joined sender.
    lock. Rotating the master key also breaks cross-signing continuity, because
    peers that verified the old key must verify the new one. Rotating only the
    self-signing key avoids that.
+
+   **Generation variant, without changing the link.** A cheaper form puts
+   `{self_signing_key, generation, master_signature}` in `m.room.user_epoch`
+   content, verifies the master signature against the link's master key,
+   requires the generation not to decrease, and allows an epoch event with no
+   new links when it only raises the generation. Device certificates must chain
+   to the committed self-signing key. The master key alone may authorize the
+   bump: the custodian does not hold it, and a thief who does can already
+   certify devices, so the rule only adds the ability to revoke the real ones.
+   This revokes old certificates at the tip without touching §2. It still shares
+   G1's stale-room limit: a branch citing the old epoch accepts the old
+   certificate until the room sees the bump.
 
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
@@ -1510,9 +1544,9 @@ where they can be exercised, in `pid_pdu.py` itself. They are expected current
 limitations, not conformance failures: `Checks.gap` prints a reproduction as
 `KNOWN` and does not fail the run, and it fails the run if the behaviour ever
 stops reproducing, so the vector is promoted to a conformance check rather than
-quietly relied on. G1 and G2 are executable; G3–G5 depend on a finality
-mechanism or a state-resolution breach boundary that this room version does not
-have, and are printed as `SPEC`.
+quietly relied on. G1 and G2 are executable; G3–G7 depend on finality, device
+revocation, a per-signer chain, or a self-sealing rule that this room version
+does not have, and are printed as `SPEC`.
 
 ### B.1 Links, burns and Pass 0 (`pid_ref.py`)
 
@@ -1620,6 +1654,7 @@ reproducing, the run fails and the vector should become a conformance check.
 | G4  | finality rejects a legitimate late branch after a partition           | sealed history trades availability for no-backdating                          | SPEC, candidate tradeoff   |
 | G5  | honest current custodian refuses to sign for a revoked device         | refusal is local; a former or colluding custodian still counts                | SPEC, open problem 3       |
 | G6  | cloned device signs two events citing the same predecessor            | no per-signer chain, so the fork is not detectable from events alone          | SPEC, candidate mitigation |
+| G7  | retired-key event outside a self-sealing rotation's causal past       | no seal rule; accepted where the room has not otherwise rejected it           | SPEC, candidate mitigation |
 
 <!-- markdownlint-enable MD013 -->
 

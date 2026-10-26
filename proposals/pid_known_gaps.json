@@ -1,7 +1,7 @@
 {
   "proposal": "00FC",
   "kind": "known_gap_vectors",
-  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3 and G4 depend on creator-majority finality; G5 depends on a device-revocation rule; G6 depends on a per-signer event chain. They are printed as SPEC and are guarded by a check that they remain declared here.",
+  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3 and G4 depend on creator-majority finality; G5 depends on a device-revocation rule; G6 depends on a per-signer event chain; G7 depends on a self-sealing rotation rule. They are printed as SPEC and are guarded by a check that they remain declared here.",
   "vectors": [
     {
       "id": "G1-retired-online-key-historical-branch",
@@ -105,6 +105,21 @@
       ],
       "expected_current_behavior": "Room version N has no per-signer event chain, so it cannot detect the fork from the events alone. Both are ordinary events with valid device and custodian signatures.",
       "test_scope": "Not executable until the per-signer chain is specified. The intended control is an honest chain, where each event cites the previous one and no predecessor has two successors, surviving. Enforcing the pointer prevents rollback behind a device's locally retained head, so once that head descends from a newer epoch, later events must too; a device that has not anchored the epoch can still be shown a stale tip. A server-epoch commitment to the server's signer-chain head could bound retired server keys if paired with a rule for events outside it. A fork is detected only when both branches are observed, does not decide which branch survives, and gives no first-seen time for a chain withheld in full."
+    },
+    {
+      "id": "G7-self-sealing-rotation",
+      "status": "candidate_mitigation",
+      "executable": false,
+      "preconditions": [
+        "The room version defines a seal: a self-signed m.room.server_epoch advancement at height h makes events signed by that server at height < h valid only if they are ancestors of the seal.",
+        "A relay may have advanced the epoch first, so the server can publish a seal-only event at the same height."
+      ],
+      "attack": [
+        "A holder of retired key K0 signs an event after the rotation and attaches it to a branch outside the seal's causal past.",
+        "A relayed advancement is mistaken for a seal, or a self-seal is rejected because a relay already advanced the height."
+      ],
+      "expected_current_behavior": "Room version N has no seal rule. The retired-key event is accepted where the room has not otherwise rejected it, and a relayed advancement does not distinguish the server's own causal past.",
+      "test_scope": "Not executable in the current harness, which models one linear room and rejects auth events that are not current state. A prototype needs a merge path and four checks: a post-rotation K0 event outside the seal is rejected; an honest K0 event in the seal's ancestry survives; a relayed advancement does not seal; and a self-sent seal-only epoch at the current height is accepted. The rule proves inclusion in the seal's causal past, not signing time."
     }
   ]
 }
