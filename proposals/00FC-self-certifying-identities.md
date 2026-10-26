@@ -1213,11 +1213,16 @@ junk join today. Relays require a joined sender.
    `state_key` set to the server principal and content `{sealed_height}`. Only
    the subject server may send it, and it MUST be signed under that server's
    active `m.room.server_epoch` at a height at least `sealed_height`; a retired
-   key at a lower height cannot forge a higher seal. Each seal MUST cite and
-   descend from the previous seal, so ancestry is transitive. Pass 0 resolves
-   seals by the highest `sealed_height`; if two incomparable seals have the same
-   height, retain the last unambiguous seal or freeze the seal update, and never
-   choose by `event_id`. An event signed by the server at height `j` fails
+   key at a lower height cannot forge a higher seal. Each seal MUST name the
+   last unambiguous seal in `previous_seal` and include that event in its
+   ancestry; descent alone is not enough, because a seal that descends through a
+   rejected sibling also descends from the earlier seal. Pass 0 walks seals
+   upward from genesis: a height with one valid seal advances the resolved seal;
+   a height with two or more distinct valid seals is equivocation, and the
+   resolved seal stays at the last unambiguous seal. A later seal may advance
+   from that seal after the conflict, but MUST NOT name or merge either rejected
+   sibling. Never choose by `event_id`; a retransmission of the same event is a
+   duplicate, not a conflict. An event signed by the server at height `j` fails
    authorization, at receipt and in iterative auth, if the resolved seal has
    `sealed_height > j` and the event is not an ancestor of that seal. Before
    publishing a seal, the server MUST persist its old-height sends and choose
@@ -1692,20 +1697,25 @@ run event auth, and these rows are not room-version conformance.
 
 <!-- markdownlint-disable MD013 -->
 
-| #   | Check                                                | Outcome |
-| --- | ---------------------------------------------------- | ------- |
-| 1   | sealed rotation rejects an old-height sibling        | PASS    |
-| 2   | honest old-height ancestor survives                  | PASS    |
-| 3   | other signers are not filtered by this seal          | PASS    |
-| 4   | a relay advancement does not seal                    | PASS    |
-| 5   | a later relay does not erase the seal                | PASS    |
-| 6   | a new seal descends from the previous seal           | PASS    |
-| 7   | the highest unambiguous seal wins                    | PASS    |
-| 8   | a seal under a lower epoch is rejected               | PASS    |
-| 9   | a same-height conflict retains the previous seal     | PASS    |
-| 10  | an old certificate is rejected at the new generation | PASS    |
-| 11  | the current certificate is accepted                  | PASS    |
-| 12  | a generation bump advances by exactly one            | PASS    |
+| #   | Check                                                   | Outcome |
+| --- | ------------------------------------------------------- | ------- |
+| 1   | sealed rotation rejects an old-height sibling           | PASS    |
+| 2   | honest old-height ancestor survives                     | PASS    |
+| 3   | other signers are not filtered by this seal             | PASS    |
+| 4   | a relay advancement does not seal                       | PASS    |
+| 5   | a later relay does not erase the seal                   | PASS    |
+| 6   | a new seal names the previous seal                      | PASS    |
+| 7   | the highest unambiguous seal wins                       | PASS    |
+| 8   | a seal under a lower epoch is rejected                  | PASS    |
+| 9   | a same-height conflict retains the previous seal        | PASS    |
+| 10  | conflict resolution is order-independent                | PASS    |
+| 11  | a duplicate retransmission is not a conflict            | PASS    |
+| 12  | a later seal may advance from the last unambiguous seal | PASS    |
+| 13  | a seal naming a rejected predecessor is rejected        | PASS    |
+| 14  | a seal merging a rejected branch is rejected            | PASS    |
+| 15  | an old certificate is rejected at the new generation    | PASS    |
+| 16  | the current certificate is accepted                     | PASS    |
+| 17  | a generation bump advances by exactly one               | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 
