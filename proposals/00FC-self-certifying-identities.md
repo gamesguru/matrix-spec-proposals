@@ -1210,6 +1210,8 @@ junk join today. Relays require a joined sender.
    limit. The cost falls only on that server's own unmerged events. Rooms that
    have not received the seal still accept the old height, and the rule proves
    inclusion in the seal's causal past, not the real time an event was signed.
+   The graph predicates are prototyped in `pid_cutover.py`; that script is not
+   room-version authorization.
 
    A fork proves equivocation when both successors are observed; it does not
    decide which branch survives. The room still has to choose, and one choice is
@@ -1277,7 +1279,8 @@ junk join today. Relays require a joined sender.
    certify devices, so the rule only adds the ability to revoke the real ones.
    This revokes old certificates at the tip without touching §2. It still shares
    G1's stale-room limit: a branch citing the old epoch accepts the old
-   certificate until the room sees the bump.
+   certificate until the room sees the bump. The generation predicate is in the
+   same prototype.
 
 4. **Admission cost for new principals.** Sponsor attestations ("this server is
    vouched for by X") would give ACLs something better than names to match on.
@@ -1655,6 +1658,28 @@ reproducing, the run fails and the vector should become a conformance check.
 | G5  | honest current custodian refuses to sign for a revoked device         | refusal is local; a former or colluding custodian still counts                | SPEC, open problem 3       |
 | G6  | cloned device signs two events citing the same predecessor            | no per-signer chain, so the fork is not detectable from events alone          | SPEC, candidate mitigation |
 | G7  | retired-key event outside a self-sealing rotation's causal past       | no seal rule; accepted where the room has not otherwise rejected it           | SPEC, candidate mitigation |
+
+<!-- markdownlint-enable MD013 -->
+
+### B.4 Cutover prototype (`pid_cutover.py`)
+
+The prototype models only the graph predicates from Open Problem 2. It does not
+run event auth, and these rows are not room-version conformance.
+
+<!-- markdownlint-disable MD013 -->
+
+| #   | Check                                                | Outcome |
+| --- | ---------------------------------------------------- | ------- |
+| 1   | sealed rotation rejects an old-height sibling        | PASS    |
+| 2   | honest old-height ancestor survives                  | PASS    |
+| 3   | other signers are not filtered by this seal          | PASS    |
+| 4   | a relayed advance does not seal                      | PASS    |
+| 5   | a self-seal at the relayed height is allowed         | PASS    |
+| 6   | a same-height event without a seal is not an advance | PASS    |
+| 7   | the seal rejects the same sibling after a relay      | PASS    |
+| 8   | an old certificate is rejected at the new generation | PASS    |
+| 9   | the current certificate is accepted                  | PASS    |
+| 10  | a generation bump is monotonic                       | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 
