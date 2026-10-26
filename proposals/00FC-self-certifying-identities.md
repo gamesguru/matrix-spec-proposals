@@ -1224,17 +1224,18 @@ junk join today. Relays require a joined sender.
    NOT name either rejected sibling, and its ancestry MUST NOT include any event
    unique to a rejected branch. On a conflict, the branch-only ancestry of each
    rejected seal — its ancestors minus the last unambiguous seal's ancestors —
-   is excluded. Never choose by `event_id`; a retransmission of the same event
-   is a duplicate, not a conflict. An event signed by the server at height `j`
-   fails authorization, at receipt and in iterative auth, if the resolved seal
-   has `sealed_height > j` and the event is not an ancestor of that seal. Before
-   publishing a seal, the server MUST persist its old-height sends and choose
-   `prev_events` so every event it signed in the room is an ancestor, merging
-   forward extremities first. The cost falls only on that server's own unmerged
-   events. Rooms without the seal still accept the old height, and the rule
-   proves inclusion in the seal's causal past, not signing time. The graph
-   predicates are prototyped in `pid_cutover.py`; that script is not
-   room-version authorization.
+   is excluded, but only for events signed by that server; ordinary traffic from
+   other servers is never tainted. Never choose by `event_id`; a retransmission
+   of the same event is a duplicate, not a conflict. An event signed by the
+   server at height `j` fails authorization, at receipt and in iterative auth,
+   if the resolved seal has `sealed_height > j` and the event is not an ancestor
+   of that seal. Before publishing a seal, the server MUST persist its
+   old-height sends and choose `prev_events` so every event it signed in the
+   room is an ancestor, merging forward extremities first. The cost falls only
+   on that server's own unmerged events. Rooms without the seal still accept the
+   old height, and the rule proves inclusion in the seal's causal past, not
+   signing time. The graph predicates are prototyped in `pid_cutover.py`; that
+   script is not room-version authorization.
 
    A fork proves equivocation when both successors are observed; it does not
    decide which branch survives. The room still has to choose, and one choice is
@@ -1295,24 +1296,33 @@ junk join today. Relays require a joined sender.
    **Separate device-root state, without changing the link.** Put
    `m.room.device_root` in the room, with `state_key` set to the user principal
    and content
-   `{self_signing_key, generation, previous_root, master_signature}`. The master
-   signature covers `{principal, generation, previous_root, self_signing_key}`
-   and is checked against the link's master key, so any joined member can relay
-   it, as with links. `generation` MUST be exactly the previous generation plus
+   `{self_signing_key, user_epoch_height, generation, previous_root, master_signature}`.
+   The master signature covers the whole tuple and is checked against the link's
+   master key, so any joined member can relay it, as with links. Within a fixed
+   `user_epoch_height`, `generation` starts at 1 and MUST advance by exactly
    one, and `previous_root` MUST name the last unambiguous root, which must also
    be in the new root's ancestry. A root MUST NOT include any event unique to a
-   rejected generation in that ancestry. Device roots resolve by the highest
-   unambiguous generation; two conflicting statements at the same generation are
-   master-key equivocation, so retain the previous root rather than burning the
-   principal, and never choose by `event_id`.
+   rejected generation and signed by the same principal in that ancestry. Device
+   roots resolve by the highest unambiguous generation; two conflicting
+   statements at the same generation are master-key equivocation, so retain the
+   previous root rather than burning the principal, and never choose by
+   `event_id`.
+
+   When `m.room.user_epoch` advances to a higher height $h'$ (a link advance
+   signed with $K_{\text{rot}}$), the first root at $(h', 1)$ may name the last
+   unambiguous root from a lower height as `previous_root`; that is the
+   re-anchor. The root's `user_epoch_height` MUST equal the room's resolved user
+   epoch height, so a root cannot open a new epoch on its own.
 
    A same-generation conflict therefore freezes the device root at the last
    unambiguous root. Because `generation` advances by exactly one, a new root
-   cannot skip the conflicted generation; recovery is a `m.room.user_epoch`
-   advance signed with $K_{\text{rot}}$, which raises the device-root generation
-   floor and re-anchors the root. This is deliberate: a conflict at one
-   generation can only come from master-key equivocation or a client fault, and
-   both cases need the rotation key that a master-key thief lacks.
+   cannot skip the conflicted generation. Recovery is a `m.room.user_epoch`
+   advance to a higher `user_epoch_height`, signed with $K_{\text{rot}}$: the
+   first root at $(h', 1)$ re-anchors from the last unambiguous root. This
+   recovers a client fault. If a thief still holds the master key, it can
+   conflict again at the new $(h', 1)$; only rotating the master key in the link
+   (the first design above, co-signed by $K_{\text{rot}}$ and the old master
+   key) evicts it.
 
    The master key alone may authorize an ordinary update, because the custodian
    does not hold it. That covers device-key compromise, but not a stolen master
@@ -1730,9 +1740,14 @@ run event auth, and these rows are not room-version conformance.
 | 14  | a seal merging a rejected branch is rejected                       | PASS    |
 | 15  | a seal merging only a rejected branch event is rejected            | PASS    |
 | 16  | a higher seal extending the last unambiguous seal recovers cleanly | PASS    |
-| 17  | an old certificate is rejected at the new generation               | PASS    |
-| 18  | the current certificate is accepted                                | PASS    |
-| 19  | a generation bump advances by exactly one                          | PASS    |
+| 17  | innocent third-party events do not poison recovery                 | PASS    |
+| 18  | a same-generation root conflict freezes at the previous root       | PASS    |
+| 19  | a root cannot skip a frozen generation at the same epoch height    | PASS    |
+| 20  | a user-epoch advance re-anchors a frozen root                      | PASS    |
+| 21  | a master-key thief can freeze the re-anchored epoch too            | PASS    |
+| 22  | an old certificate is rejected at the new generation               | PASS    |
+| 23  | the current certificate is accepted                                | PASS    |
+| 24  | a generation bump advances by exactly one                          | PASS    |
 
 <!-- markdownlint-enable MD013 -->
 
