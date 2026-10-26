@@ -18,6 +18,7 @@ import copy
 import json
 import re
 import sys
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple, TypeVar
 
 import pid_ref as p
@@ -200,6 +201,35 @@ class Room:
         self.room_id: Optional[str] = None
         self.creators: set = set()
         self.ts = 1792860000000
+
+    # -- branches -----------------------------------------------------------
+    def snapshot(self) -> dict:
+        """The room's state, order and chain map at this point."""
+        return {
+            "state": dict(self.state),
+            "order": list(self.order),
+            "chains": dict(self.chains),
+            "creators": set(self.creators),
+            "ts": self.ts,
+        }
+
+    def branch_at(self, snap: dict) -> "Room":
+        """A disjoint branch attached at an earlier snapshot.
+
+        Used by the known-gap vectors to model a point in the room's history
+        that an event can still be constructed against. Stored events are
+        shared for auth lookup; state, order and chains are copied, so the
+        branch never merges back into this room.
+        """
+        b = Room(self.label + "/branch")
+        b.events = dict(self.events)
+        b.state = dict(snap["state"])
+        b.order = list(snap["order"])
+        b.chains = dict(snap["chains"])
+        b.creators = set(snap["creators"])
+        b.ts = snap["ts"]
+        b.room_id = self.room_id
+        return b
 
     # -- helpers ------------------------------------------------------------
     def get(self, A: dict, t: str, sk: str) -> Optional[dict]:
@@ -1101,6 +1131,212 @@ def run():
         False,
     )
 
+    # --- G: known gaps (expected current failures) -------------------------
+    # These vectors reproduce behaviour MSC-00FC does not prevent. C.gap marks
+    # a reproduction as KNOWN, so it does not fail the run. If a vector stops
+    # reproducing the run fails: that is the signal to promote it to a
+    # conformance check and update the MSC and pid_known_gaps.json.
+
+    def exploit(room, ev):
+        """Submit an event that the current rules arguably should refuse."""
+        try:
+            room.submit(ev)
+            return True, "accepted: nothing ties the branch to the room's current tip"
+        except Invalid as ex:
+            return False, f"rejected: {ex}"
+
+    def retired_key_room(label):
+        """A room that saw server A at h=0, joined alice, then advanced to h=1.
+
+        Returns the room and a snapshot of the state before the advancement, so
+        a vector can attach an event where the retired online key on0 was
+        current.
+        """
+        G = Room(label)
+        G.submit(
+            G.build(
+                "m.room.create",
+                alice,
+                {
+                    "room_version": ROOM_VERSION,
+                    "creator_links": {
+                        "server": [p.b64u(A0.raw)],
+                        "user": [p.b64u(U0.raw)],
+                    },
+                },
+                SA,
+                0,
+                on0,
+                state_key="",
+            )
+        )
+        G.submit(
+            G.build(
+                USER_EPOCH,
+                alice,
+                user_epoch_content([U0], [A0]),
+                SA,
+                0,
+                on0,
+                state_key=alice,
+            )
+        )
+        G.submit(
+            G.build(
+                SERVER_EPOCH,
+                alice,
+                server_epoch_content([A0], [A0]),
+                SA,
+                0,
+                on0,
+                state_key=SA,
+            )
+        )
+        G.submit(
+            G.build("m.room.member", alice, member(SA), SA, 0, on0, state_key=alice)
+        )
+        G.submit(
+            G.build(
+                "m.room.power_levels",
+                alice,
+                {"users": {alice: 100}, "users_default": 0},
+                SA,
+                0,
+                on0,
+                state_key="",
+            )
+        )
+        before = G.snapshot()
+        G.submit(
+            G.build(
+                SERVER_EPOCH,
+                alice,
+                server_epoch_content([A1]),
+                SA,
+                1,
+                on1,
+                state_key=SA,
+            )
+        )
+        return G, before
+
+    # G1: a retired online key signs an event on a branch whose auth_events
+    # still name the old epoch. Open problem 2.
+    G, before = retired_key_room("G1")
+    branch = G.branch_at(before)
+    ok, detail = exploit(
+        branch,
+        branch.build(
+            "m.room.message",
+            alice,
+            {"msgtype": "m.text", "body": "signed after the rotation"},
+            SA,
+            0,
+            on0,
+        ),
+    )
+    C.gap(
+        "G1 retired online key on a pre-rotation branch: message accepted",
+        ok,
+        detail,
+        problem="open problem 2",
+    )
+
+    branch = G.branch_at(before)
+    ok, detail = exploit(
+        branch,
+        branch.build(
+            "m.room.power_levels",
+            alice,
+            {"users": {alice: 100}, "users_default": 100},
+            SA,
+            0,
+            on0,
+            state_key="",
+        ),
+    )
+    C.gap(
+        "G1 retired online key on a pre-rotation branch: state event accepted",
+        ok,
+        f"{detail}; §6 defines no rule that drops it from state resolution",
+        problem="open problem 2",
+    )
+
+    attempt(
+        G,
+        "G1 control: the same retired key is refused at the room's current tip",
+        G.build(
+            "m.room.message",
+            alice,
+            {"msgtype": "m.text", "body": "signed after the rotation"},
+            SA,
+            0,
+            on0,
+        ),
+        False,
+    )
+
+    # G2: two disjoint views of the same identity, each accepting its own tip,
+    # with no local check that can compare them. Open problem 1.
+    behind = G.branch_at(before)
+    ok_lag, detail_lag = exploit(
+        behind,
+        behind.build(
+            "m.room.message",
+            alice,
+            {"msgtype": "m.text", "body": "h=0 view"},
+            SA,
+            0,
+            on0,
+        ),
+    )
+    ok_tip, detail_tip = exploit(
+        G,
+        G.build(
+            "m.room.message",
+            alice,
+            {"msgtype": "m.text", "body": "h=1 view"},
+            SA,
+            1,
+            on1,
+        ),
+    )
+    C.gap(
+        "G2 divergent tips accepted in two disjoint views, no local cross-check",
+        ok_lag and ok_tip,
+        f"h=0 view {detail_lag}; h=1 view {detail_tip}",
+        problem="open problem 1",
+    )
+
+    # G3 and G4 depend on a finality mechanism this room version does not have.
+    # They stay in pid_known_gaps.json and are reported as SPEC so they cannot
+    # silently drop out of the record.
+    declared = {
+        v["id"]
+        for v in json.loads(
+            Path(__file__).with_name("pid_known_gaps.json").read_text()
+        )["vectors"]
+    }
+    spec_gaps = [
+        (
+            "G3-finality-checkpoint-signed-by-retired-online-key",
+            "a checkpoint signed by a retired online key is irreversible, so "
+            "00FA-style finality inherits open problem 2 unless checkpoint "
+            "signers are rotation keys",
+        ),
+        (
+            "G4-finality-tradeoff-for-late-branches",
+            "sealed history rejects late branches and their state, trading "
+            "availability for no-backdating",
+        ),
+    ]
+    for vid, why in spec_gaps:
+        C.gap(vid, None, why)
+    C.expect(
+        "G3/G4 are still declared in pid_known_gaps.json",
+        all(vid in declared for vid, _ in spec_gaps),
+    )
+
     # --- P6: redaction keeps what auth needs -------------------------------
     for label, (_, ev) in (
         ("server ACL", vector_steps[6]),
@@ -1125,11 +1361,6 @@ def run():
 
 def main():
     C, vec = run()
-    width = max(len(n) for n, _, _ in C.results)
-    for n, ok, d in C.results:
-        print(f"{'PASS' if ok else 'FAIL'}  {n.ljust(width)}  {d}")
-    failed = [n for n, ok, _ in C.results if not ok]
-    print(f"\n{len(C.results) - len(failed)}/{len(C.results)} checks passed")
     if vec:
         R, steps = vec
         out = {
@@ -1146,10 +1377,11 @@ def main():
                 for s, e in steps
             ],
             "checks": [{"name": n, "pass": ok, "detail": d} for n, ok, d in C.results],
+            "known_gaps": C.gaps,
         }
         with open("pid_pdu_vectors.json", "w") as fh:
             json.dump(out, fh, indent=2)
-    sys.exit(1 if failed else 0)
+    sys.exit(p.report(C))
 
 
 if __name__ == "__main__":

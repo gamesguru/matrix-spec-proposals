@@ -1,0 +1,78 @@
+{
+  "proposal": "00FC",
+  "kind": "known_gap_vectors",
+  "note": "These vectors document behavior the current proposal does not prevent. They are expected vulnerability reproductions, not conformance failures. G1 and G2 are executable in pid_pdu.py: the harness records them with Checks.gap, prints them as KNOWN, and exits successfully while they still reproduce. If one stops reproducing the run fails, which is the signal to promote it to a conformance check and update the MSC. G3 and G4 depend on a finality mechanism this room version does not have; they are printed as SPEC and are guarded by a check that they remain declared here.",
+  "vectors": [
+    {
+      "id": "G1-retired-online-key-historical-branch",
+      "status": "open_problem_2",
+      "executable": true,
+      "harness": "proposals/pid_pdu.py",
+      "vectors": [
+        "G1 retired online key on a pre-rotation branch: message accepted",
+        "G1 retired online key on a pre-rotation branch: state event accepted",
+        "G1 control: the same retired key is refused at the room's current tip"
+      ],
+      "preconditions": [
+        "Server epoch h=0 uses online signing key K0.",
+        "A later epoch event advances the server to h=1 with online key K1.",
+        "A room DAG branch before that advancement remains available as a prev_events ancestor."
+      ],
+      "attack": [
+        "After the h=1 advancement, an attacker holding K0 creates a state event referencing the old branch and its historical auth_events.",
+        "The event is signed with K0 and is valid against the branch state where h=0 is active.",
+        "The event competes in room state resolution when the old branch and current frontier are merged."
+      ],
+      "expected_current_behavior": "The event remains valid where it sits in the DAG. MSC-00FC does not define a breach boundary that invalidates it solely because the room also knows h=1.",
+      "test_scope": "The auth half is executable: Room.branch_at attaches an event at a snapshot taken before the rotation, and the retired key is accepted. The state-resolution half is not modelled; §5.2 key selection reads auth_events, and §6 only re-applies §5.5 against the Pass 0 partial state, so no rule in this MSC drops the event at merge time."
+    },
+    {
+      "id": "G2-disconnected-rooms-cannot-order-conflicting-presentations",
+      "status": "open_problem_1",
+      "executable": true,
+      "harness": "proposals/pid_pdu.py",
+      "vectors": [
+        "G2 divergent tips accepted in two disjoint views, no local cross-check"
+      ],
+      "preconditions": [
+        "Two rooms share no event DAG or relay path during the relevant interval.",
+        "The same principal or server is presented with different valid chain prefixes or branches in the two rooms."
+      ],
+      "attack": [
+        "Room A and Room B each validate the chain material available locally.",
+        "Neither room has evidence of what the other room had already received or resolved."
+      ],
+      "expected_current_behavior": "Neither room can establish a cross-room first-seen order from its local DAG. A conflict is detectable only after chain evidence is exchanged or relayed.",
+      "test_scope": "Executable as two disjoint views of one room: the h=0 view accepts events signed by K0 and the h=1 view accepts events signed by K1, and neither view holds any state that records the other. Federation and a first-seen witness model are still out of scope."
+    },
+    {
+      "id": "G3-finality-checkpoint-signed-by-retired-online-key",
+      "status": "candidate_mitigation_hazard",
+      "executable": false,
+      "preconditions": [
+        "A room adopts creator-majority DAG finality in the style of MSC00FF/00FA.",
+        "A creator's finality event is authorized using a server online key that was later retired or compromised."
+      ],
+      "attack": [
+        "The holder of the retired online key creates a historically authorized finality state event endorsing a checkpoint.",
+        "If accepted, descendant-only finality can reject competing branches beyond that checkpoint."
+      ],
+      "expected_current_behavior": "MSC-00FC does not define this finality mechanism. Any integration must specify signer freshness and how retired-key checkpoint events are excluded; otherwise the proposed mitigation can inherit the historical-branch problem.",
+      "test_scope": "Cross-proposal design hazard; MSC00FF/00FA is a draft proposal, not current 00FC behavior. Not executable until finality is modelled."
+    },
+    {
+      "id": "G4-finality-tradeoff-for-late-branches",
+      "status": "candidate_mitigation_tradeoff",
+      "executable": false,
+      "preconditions": [
+        "A room has an accepted finality checkpoint H.",
+        "A server later returns from a partition with legitimate events on a branch that diverged before H."
+      ],
+      "attack": [
+        "Attempt to admit the late branch into current room state after H has been finalized."
+      ],
+      "expected_current_behavior": "The finality proposal's ancestry rule permits ancestors for backfill but rejects a competing fork that is neither a descendant nor an ancestor of H. Such a branch cannot contribute new post-checkpoint state under that rule; the availability cost is loss of late-branch state merging.",
+      "test_scope": "Candidate mitigation tradeoff; not specified by MSC-00FC. Not executable until finality is modelled."
+    }
+  ]
+}

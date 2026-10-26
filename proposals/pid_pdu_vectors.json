@@ -62,12 +62,8 @@
         },
         "origin_server_ts": 1792860000002,
         "depth": 2,
-        "prev_events": [
-          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"
-        ],
-        "auth_events": [
-          "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"
-        ],
+        "prev_events": ["$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"],
+        "auth_events": ["$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o"],
         "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
         "room_id": "!hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
         "hashes": {
@@ -104,9 +100,7 @@
         },
         "origin_server_ts": 1792860000003,
         "depth": 3,
-        "prev_events": [
-          "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg"
-        ],
+        "prev_events": ["$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg"
@@ -143,9 +137,7 @@
         },
         "origin_server_ts": 1792860000004,
         "depth": 4,
-        "prev_events": [
-          "$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI"
-        ],
+        "prev_events": ["$RSRo-tDqG9ENb1WK41y4JwFCKfkN6OeO07pT9Neq7DI"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
@@ -177,9 +169,7 @@
         },
         "origin_server_ts": 1792860000005,
         "depth": 5,
-        "prev_events": [
-          "$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"
-        ],
+        "prev_events": ["$qLVPq05ijuIHkxZAfYYKmxyCHR-ZBE_UioTPPQtzCTU"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$oEug6a7lQHCgs96OZXxFVowyOnW0NPITI_WVhGLpuUg",
@@ -210,9 +200,7 @@
         },
         "origin_server_ts": 1792860000006,
         "depth": 6,
-        "prev_events": [
-          "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA"
-        ],
+        "prev_events": ["$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$MzoARNEpAeAMOvTdwatTmBOAtXYxksbJ8U6S74QsoEA",
@@ -240,17 +228,13 @@
         "type": "m.room.server_acl",
         "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
         "content": {
-          "allow": [
-            "*"
-          ],
+          "allow": ["*"],
           "deny": [],
           "allow_ip_literals": false
         },
         "origin_server_ts": 1792860000007,
         "depth": 7,
-        "prev_events": [
-          "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM"
-        ],
+        "prev_events": ["$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
@@ -284,9 +268,7 @@
         },
         "origin_server_ts": 1792860000008,
         "depth": 8,
-        "prev_events": [
-          "$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84"
-        ],
+        "prev_events": ["$Bg0Hdeqb2VNpxgeD0s026feXZJ31UlbmjA0erm-AT84"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
@@ -329,9 +311,7 @@
         },
         "origin_server_ts": 1792860000010,
         "depth": 9,
-        "prev_events": [
-          "$j1o5O0aGH_DXtsreeF3p61APDQH3g7Aw0sJdcyyxX1U"
-        ],
+        "prev_events": ["$j1o5O0aGH_DXtsreeF3p61APDQH3g7Aw0sJdcyyxX1U"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
@@ -374,9 +354,7 @@
         },
         "origin_server_ts": 1792860000013,
         "depth": 10,
-        "prev_events": [
-          "$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo"
-        ],
+        "prev_events": ["$irQ76-Lcx6C4JwsuO8YkkdHP8klWSIwm9sfBWAoOMmo"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
@@ -409,9 +387,7 @@
         },
         "origin_server_ts": 1792860000016,
         "depth": 11,
-        "prev_events": [
-          "$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4"
-        ],
+        "prev_events": ["$UHXhTDmk3deZr5qMGPnlb2Bz5SitRiE8ju-Gp1BK1p4"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
@@ -447,9 +423,7 @@
         },
         "origin_server_ts": 1792860000017,
         "depth": 12,
-        "prev_events": [
-          "$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI"
-        ],
+        "prev_events": ["$efTORXoj-L_OTFS20M6XlLgCjOr9N_FvbRLXjCb8XWI"],
         "auth_events": [
           "$hAUghmtyFtfgsf4Bbc5vbshgXMRs1Ea1rSWRZ6Dlf2o",
           "$liU5DP767W5JRSgN0ZaOE6KM6VRxhiNKURC42rwMEhM",
@@ -591,6 +565,16 @@
       "detail": "rejected: not signed by the sender's custodian"
     },
     {
+      "name": "G1 control: the same retired key is refused at the room's current tip",
+      "pass": true,
+      "detail": "rejected: not signed by the sender's custodian"
+    },
+    {
+      "name": "G3/G4 are still declared in pid_known_gaps.json",
+      "pass": true,
+      "detail": ""
+    },
+    {
       "name": "P6 redacted server ACL keeps allow, deny",
       "pass": true,
       "detail": ""
@@ -604,6 +588,36 @@
       "name": "P6 redacted user epoch keeps all content",
       "pass": true,
       "detail": ""
+    }
+  ],
+  "known_gaps": [
+    {
+      "name": "G1 retired online key on a pre-rotation branch: message accepted",
+      "reproduced": true,
+      "detail": "accepted: nothing ties the branch to the room's current tip",
+      "problem": "open problem 2"
+    },
+    {
+      "name": "G1 retired online key on a pre-rotation branch: state event accepted",
+      "reproduced": true,
+      "detail": "accepted: nothing ties the branch to the room's current tip; \u00a76 defines no rule that drops it from state resolution",
+      "problem": "open problem 2"
+    },
+    {
+      "name": "G2 divergent tips accepted in two disjoint views, no local cross-check",
+      "reproduced": true,
+      "detail": "h=0 view accepted: nothing ties the branch to the room's current tip; h=1 view accepted: nothing ties the branch to the room's current tip",
+      "problem": "open problem 1"
+    },
+    {
+      "name": "G3-finality-checkpoint-signed-by-retired-online-key",
+      "reproduced": null,
+      "detail": "a checkpoint signed by a retired online key is irreversible, so 00FA-style finality inherits open problem 2 unless checkpoint signers are rotation keys"
+    },
+    {
+      "name": "G4-finality-tradeoff-for-late-branches",
+      "reproduced": null,
+      "detail": "sealed history rejects late branches and their state, trading availability for no-backdating"
     }
   ]
 }

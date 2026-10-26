@@ -23,7 +23,7 @@ import re
 import struct
 import sys
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, TypedDict
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -572,12 +572,55 @@ def link_json(lnk: Link) -> dict:
 # --------------------------------------------------------------------------- scenarios
 
 
+GAP_LABELS = {True: "KNOWN", False: "FAIL ", None: "SPEC "}
+
+
+class GapRecord(TypedDict, total=False):
+    """One known gap. `reproduced` is True, False, or None (see Checks.gap)."""
+
+    name: str
+    reproduced: Optional[bool]
+    detail: str
+    problem: str
+
+
 class Checks:
-    def __init__(self):
-        self.results = []
+    """Conformance results plus known-gap records.
+
+    `expect` is for behaviour the proposal promises. `gap` records behaviour it
+    does not prevent yet, so that the hole is executable rather than prose.
+    """
+
+    def __init__(self) -> None:
+        self.results: List[Tuple[str, bool, str]] = []
+        self.gaps: List[GapRecord] = []
 
     def expect(self, name, ok, detail=""):
         self.results.append((name, ok, detail))
+
+    def gap(
+        self,
+        name: str,
+        reproduced: Optional[bool],
+        detail: str = "",
+        problem: str = "",
+    ) -> None:
+        """Record a current failure.
+
+        `reproduced` is True while the harness demonstrates the behaviour: an
+        expected current failure, reported as KNOWN and not counted against the
+        run. False means it no longer reproduces, which fails the run: promote
+        the vector to a conformance check and update the MSC. None means the
+        behaviour is not executable here (no finality or cross-room machinery);
+        reported as SPEC and never fails.
+        """
+        rec: GapRecord = {"name": name, "reproduced": reproduced, "detail": detail}
+        if problem:
+            rec["problem"] = problem
+        self.gaps.append(rec)
+
+    def gap_failures(self) -> List[str]:
+        return [g["name"] for g in self.gaps if g["reproduced"] is False]
 
     def rejects(self, name, fn, *a):
         try:
@@ -592,6 +635,25 @@ class Checks:
             self.expect(name, True, "accepted")
         except Invalid as ex:
             self.expect(name, False, f"rejected: {ex}")
+
+
+def report(checks: Checks) -> int:
+    """Print results and known gaps; return the process exit status."""
+    rows = [("PASS" if ok else "FAIL", n, d) for n, ok, d in checks.results]
+    rows += [(GAP_LABELS[g["reproduced"]], g["name"], g["detail"]) for g in checks.gaps]
+    width = max((len(n) for _, n, _ in rows), default=0)
+    for label, n, d in rows:
+        print(f"{label}  {n.ljust(width)}  {d}")
+    failed = [n for n, ok, _ in checks.results if not ok] + checks.gap_failures()
+    passed = sum(1 for _, ok, _ in checks.results if ok)
+    print(f"\n{passed}/{len(checks.results)} checks passed")
+    if checks.gaps:
+        known = sum(1 for g in checks.gaps if g["reproduced"])
+        spec = sum(1 for g in checks.gaps if g["reproduced"] is None)
+        print(
+            f"{known} known gaps reproduced (expected current failures), {spec} spec-level"
+        )
+    return 1 if failed else 0
 
 
 def introduce(prefix: str, key: bytes, links: List[Link]):
@@ -1005,14 +1067,11 @@ def main():
     fixtures["checks"] = [
         {"name": n, "pass": ok, "detail": d} for n, ok, d in checks.results
     ]
+    if checks.gaps:
+        fixtures["known_gaps"] = checks.gaps
     with open("pid_vectors.json", "w") as fh:
         json.dump(fixtures, fh, indent=2)
-    width = max(len(n) for n, _, _ in checks.results)
-    for n, ok, d in checks.results:
-        print(f"{'PASS' if ok else 'FAIL'}  {n.ljust(width)}  {d}")
-    failed = [n for n, ok, _ in checks.results if not ok]
-    print(f"\n{len(checks.results) - len(failed)}/{len(checks.results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(report(checks))
 
 
 if __name__ == "__main__":
