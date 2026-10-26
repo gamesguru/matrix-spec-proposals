@@ -111,15 +111,15 @@
       "status": "candidate_mitigation",
       "executable": false,
       "preconditions": [
-        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height, previous_seal}; only the server may send it, it is signed under an active m.room.server_epoch at height >= sealed_height, each seal names the last unambiguous seal in previous_seal and includes it in its ancestry, and a conflict excludes the branch-only ancestry of both rejected seals.",
-        "Pass 0 walks upward, advances only on one valid seal per height, rejects a same-height pair as equivocation, and rejects a later seal that names or merges a rejected sibling; duplicate retransmissions are not conflicts."
+        "The room version defines m.room.server_seal with state_key set to the server principal and content {sealed_height, previous_seal}; only a joined sender custodied by the subject server may send it (exempt from device co-signing), it is signed under an active m.room.server_epoch at height >= sealed_height, and each seal after height 1 descends from a lower seal.",
+        "Pass 0 resolves seals top-down by the highest sealed_height with a single valid seal; a same-height conflict falls back to the next lower unambiguous height without tainting event ancestry, and duplicate retransmissions are idempotent."
       ],
       "attack": [
         "A holder of retired key K0 signs an event after a seal at height h and attaches it to a branch outside the seal's causal past.",
         "The room receives the newer epoch but has no seal rule tying old-height events to its causal past, so the stale branch remains eligible."
       ],
       "expected_current_behavior": "Room version N has no seal state. The retired-key event is accepted where the room has not otherwise rejected it, and epoch advancement does not carry the server's causal past.",
-      "test_scope": "The current room version has no seal authorization rule, so G7 remains SPEC. pid_pdu.py now has a candidate merge path: it unions real PDUs previously accepted on separate branches, resolves signing heights from creator_links, signer_links, or auth_events, checks that the seal sender is custodied by the subject server, verifies the seal under the active server epoch, and applies the seal ancestry filter before candidate events contribute. It checks that a post-seal K0 event outside the seal is excluded as both a message and state event, and an honest K0 ancestor survives. pid_cutover.py separately checks relay persistence, lower-epoch seal rejection, same-height conflicts, duplicate IDs, rejected-branch exclusion, and recovery. These are prototype checks, not room-version conformance or full Matrix state resolution; the rule proves inclusion in the seal's causal past, not signing time."
+      "test_scope": "The current room version has no seal authorization rule, so G7 remains SPEC. pid_pdu.py now has a candidate merge path: it unions real PDUs previously accepted on separate branches, resolves signing heights from creator_links, signer_links, or auth_events (bound to the subject server), checks that the seal sender is joined and custodied by the subject server, verifies the seal under the active server epoch, and applies the seal ancestry filter before candidate events contribute. pid_cutover.py separately checks top-down seal resolution, relay persistence, lower-epoch seal rejection, same-height conflict fallback without tainting shared honest history, retired-key non-displacement, and top-down-by-epoch device-root resolution. These are prototype checks, not room-version conformance or full Matrix state resolution; the rule proves inclusion in the seal's causal past, not signing time."
     }
   ]
 }
