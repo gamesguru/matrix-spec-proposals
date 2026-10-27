@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -700,6 +702,27 @@ def write_vectors(vectors: dict) -> None:
     OUTPUT_VECTORS.write_text(
         json.dumps(vectors, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    prettier = shutil.which("prettier")
+    if prettier is None:
+        return
+    try:
+        subprocess.run(
+            [
+                prettier,
+                "--prose-wrap",
+                "always",
+                "--print-width",
+                "80",
+                "--write",
+                "--",
+                str(OUTPUT_VECTORS),
+            ],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
 
 
 def main() -> None:
