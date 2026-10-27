@@ -669,50 +669,66 @@ def check_00fc_rotation_rejects_update() -> dict:
 
 
 def check_device_root_resolution_boundary() -> dict:
-    """Bridge cutover output into DMLS without resolving room consensus here."""
+    """Apply resolved device roots and preserve the cutover freeze rules."""
     principal = "@alice:example.org"
-    root0 = CutoverEvent(
-        "root-h0-g1",
+    root11 = CutoverEvent(
+        "root-h1-g1",
         (),
         principal,
-        0,
-        user_epoch_height=0,
-        generation=1,
-    )
-    conflict_a = CutoverEvent(
-        "root-h0-g2-a",
-        (root0.eid,),
-        principal,
-        0,
-        user_epoch_height=0,
-        generation=2,
-        previous_root=root0.eid,
-    )
-    conflict_b = CutoverEvent(
-        "root-h0-g2-b",
-        (root0.eid,),
-        principal,
-        0,
-        user_epoch_height=0,
-        generation=2,
-        previous_root=root0.eid,
-    )
-    reanchor = CutoverEvent(
-        "root-h1-g1",
-        (root0.eid,),
-        principal,
-        0,
+        1,
         user_epoch_height=1,
         generation=1,
-        previous_root=root0.eid,
     )
-    events = {event.eid: event for event in (root0, conflict_a, conflict_b, reanchor)}
-    roots = (root0, conflict_a, conflict_b, reanchor)
-    signing_keys = {
-        root0.eid: b"0" * 32,
-        reanchor.eid: b"1" * 32,
+    root12 = CutoverEvent(
+        "root-h1-g2",
+        (root11.eid,),
+        principal,
+        1,
+        user_epoch_height=1,
+        generation=2,
+        previous_root=root11.eid,
+    )
+    conflict_a = CutoverEvent(
+        "root-h1-g3-a",
+        (root12.eid,),
+        principal,
+        1,
+        user_epoch_height=1,
+        generation=3,
+        previous_root=root12.eid,
+    )
+    conflict_b = CutoverEvent(
+        "root-h1-g3-b",
+        (root12.eid,),
+        principal,
+        1,
+        user_epoch_height=1,
+        generation=3,
+        previous_root=root12.eid,
+    )
+    reanchor = CutoverEvent(
+        "root-h2-g1",
+        (root12.eid,),
+        principal,
+        2,
+        user_epoch_height=2,
+        generation=1,
+        previous_root=root12.eid,
+    )
+    events = {
+        event.eid: event for event in (root11, root12, conflict_a, conflict_b, reanchor)
     }
-    registry = DeviceRootRegistry(master_keys={principal: b"m" * 32})
+    roots = (root11, root12, conflict_a, conflict_b, reanchor)
+    self_signing_a = pid_crypto.sk_from_seed(b"A" * 32)
+    self_signing_b = pid_crypto.sk_from_seed(b"B" * 32)
+    master_sk = pid_crypto.sk_from_seed(b"m" * 32)
+    device_sk = pid_crypto.sk_from_seed(b"d" * 32)
+    signing_keys = {
+        root11.eid: pid_crypto.pub(self_signing_a),
+        root12.eid: pid_crypto.pub(self_signing_a),
+        reanchor.eid: pid_crypto.pub(self_signing_b),
+    }
+    registry = DeviceRootRegistry(master_keys={principal: pid_crypto.pub(master_sk)})
 
     def install_resolved(event: CutoverEvent) -> DeviceRoot:
         assert event.user_epoch_height is not None
@@ -726,20 +742,37 @@ def check_device_root_resolution_boundary() -> dict:
             )
         )
 
-    initial = resolve_root((root0,), events, max_user_epoch_height=0)
-    assert initial is root0
-    active = install_resolved(initial)
+    resolved_g1 = resolve_root((root11,), events, max_user_epoch_height=1)
+    assert resolved_g1 is root11
+    install_resolved(resolved_g1)
+    registry.certify(
+        principal,
+        device_bundle(principal, master_sk, self_signing_a, device_sk, "D1"),
+    )
+    leaf = LeafNode(
+        f"{principal}:D1".encode(),
+        b"hpke-A",
+        group_id=b"device-root-transition-test",
+        signature_key=pid_crypto.pub(device_sk),
+    )
+    assert registry(leaf).device_id == "D1"
 
-    # The resolver falls back to the last unambiguous root on a g2 conflict.
-    resolved_conflict = resolve_root(roots[:3], events, max_user_epoch_height=0)
-    assert resolved_conflict is root0
-    assert install_resolved(resolved_conflict) == active  # idempotent re-install
+    resolved_g2 = resolve_root((root11, root12), events, max_user_epoch_height=1)
+    assert resolved_g2 is root12
+    active_g2 = install_resolved(resolved_g2)
+    assert active_g2.generation == 2
+    assert registry(leaf).device_id == "D1"
+
+    # The conflict at g3 falls back to g2; neither conflicted event is installed.
+    resolved_conflict = resolve_root(roots[:4], events, max_user_epoch_height=1)
+    assert resolved_conflict is root12
+    assert install_resolved(resolved_conflict) == active_g2
     try:
         registry.install_root(
             DeviceRoot(
                 principal,
-                user_epoch_height=0,
-                generation=1,
+                user_epoch_height=1,
+                generation=2,
                 self_signing_key=b"x" * 32,
             )
         )
@@ -747,18 +780,39 @@ def check_device_root_resolution_boundary() -> dict:
         pass
     else:
         raise AssertionError("registry accepted a conflicting same-generation root")
-    assert registry.roots[principal] == active
+    assert registry.roots[principal] == active_g2
 
-    # A higher user_epoch_height re-anchors at generation 1 and supersedes h0.
-    resolved_reanchor = resolve_root(roots, events, max_user_epoch_height=1)
+    # A K_rot re-anchor at (h + 1, 1) changes the active self-signing key.
+    resolved_reanchor = resolve_root(roots, events, max_user_epoch_height=2)
     assert resolved_reanchor is reanchor
     installed_reanchor = install_resolved(resolved_reanchor)
-    assert installed_reanchor.user_epoch_height == 1
+    assert installed_reanchor.user_epoch_height == 2
     assert installed_reanchor.generation == 1
+    assert installed_reanchor.self_signing_key == signing_keys[reanchor.eid]
+    assert not registry.is_active(leaf)
+    try:
+        registry(leaf)
+    except UncertifiedDevice:
+        pass
+    else:
+        raise AssertionError("re-anchor did not stale the old device certificate")
+
+    member_id = registry.identity_of(leaf).member_id
+    branch = Branch(
+        extremity=ExtremityId(2, b"z" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(leaf)},
+    )
+    plan = plan_with_device_roots(
+        [branch.extremity], {branch.extremity: branch}, leaf.group_id, registry
+    )
+    assert plan.removes == (member_id,)
     return {
-        "conflict_falls_back_to": root0.eid,
+        "linear_generation_2_installed": True,
+        "conflict_falls_back_to": root12.eid,
         "same_generation_conflict_rejected": True,
         "reanchor_installed": reanchor.eid,
+        "stale_device_remove_planned": True,
     }
 
 

@@ -10,9 +10,11 @@
     "stale_key_rejected": true
   },
   "device_root_resolution_boundary": {
-    "conflict_falls_back_to": "root-h0-g1",
-    "reanchor_installed": "root-h1-g1",
-    "same_generation_conflict_rejected": true
+    "conflict_falls_back_to": "root-h1-g2",
+    "linear_generation_2_installed": true,
+    "reanchor_installed": "root-h2-g1",
+    "same_generation_conflict_rejected": true,
+    "stale_device_remove_planned": true
   },
   "draft11_depths": {
     "16": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
