@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """Conformance checks and vector generation for the DMLS reference models.
 
-Run from any directory with ``python3 proposals/test_dmls.py``. The official
-MLS tree-math fixture is vendored beside this file as
-``dmls_tree_math_vectors.json``. The generated ``dmls_vectors.json`` contains
-the corresponding paths plus DMLS merge-state examples for Rust consumers.
+Run from any directory with ``python3 proposals/test_dmls.py``. The vendored
+upstream tree-math fixture is the conformance oracle; ``dmls_vectors.json``
+stores compact derived metadata, fixture provenance, and DMLS scenarios.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import pid_ref as pid_crypto
+from dmls_00fc import (
+    DeviceRoot,
+    DeviceRootRegistry,
+    UncertifiedDevice,
+    plan_with_device_roots,
+)
 from dmls_merge import (
     Branch,
     DmlsMergeState,
@@ -30,10 +37,13 @@ from dmls_merge import (
     validate_update_other,
 )
 from dmls_tree import InvalidTree, LeafNode, ParentNode, RatchetTree, Rfc9420Tree
+from pid_pdu import device_bundle
 
 HERE = Path(__file__).resolve().parent
 OFFICIAL_TREE_MATH = HERE / "dmls_tree_math_vectors.json"
 OUTPUT_VECTORS = HERE / "dmls_vectors.json"
+# The sizes covered by the upstream mlswg/mls-implementations fixture.
+OFFICIAL_SIZES = tuple(1 << exponent for exponent in range(10))
 
 
 def _lbbt_level(node_index: int) -> int:
@@ -86,56 +96,85 @@ def _make_branch(
     )
 
 
-def test_official_tree_math() -> List[dict]:
-    """Check RFC-sized complete trees against the official tree-math vectors."""
+def _json_digest(value: object) -> str:
+    """Hash canonical compact JSON for reproducible, compact vector records."""
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_official_tree_math_vectors() -> List[dict]:
+    """Check the vendored official vectors and closed-form tree math."""
     vectors = json.loads(OFFICIAL_TREE_MATH.read_text(encoding="utf-8"))
     generated: List[dict] = []
+    assert tuple(vector["n_leaves"] for vector in vectors) == OFFICIAL_SIZES
     for vector in vectors:
         leaf_count = vector["n_leaves"]
         tree = Rfc9420Tree(leaf_count)
-        assert tree.leaf_count == leaf_count
-        assert len(tree.nodes) == vector["n_nodes"]
-        assert tree.root == vector["root"]
+        assert tree.capacity == leaf_count
+        assert tree.root == _lbbt_root(leaf_count) == leaf_count - 1
+        assert len(tree.nodes) == vector["n_nodes"] == 2 * leaf_count - 1
+        parents: Dict[int, Optional[int]] = {
+            index: None for index in range(2 * leaf_count - 1)
+        }
+        siblings: Dict[int, Optional[int]] = {
+            index: None for index in range(2 * leaf_count - 1)
+        }
+        for node_index in range(1, 2 * leaf_count - 1, 2):
+            left = _lbbt_left(node_index)
+            right = _lbbt_right(node_index, leaf_count)
+            assert tree.children(node_index) == (left, right)
+            parents[left] = node_index
+            parents[right] = node_index
+            siblings[left] = right
+            siblings[right] = left
 
-        for node_index in range(len(tree.nodes)):
-            if vector["left"][node_index] is None:
-                assert node_index % 2 == 0
+        shape = []
+        for node_index in range(2 * leaf_count - 1):
+            assert tree.parent(node_index) == parents[node_index]
+            assert tree.parent(node_index) == vector["parent"][node_index]
+            children = list(tree.children(node_index)) if node_index % 2 == 1 else None
+            if children is None:
+                assert vector["left"][node_index] is None
             else:
-                assert tree.children(node_index) == (
+                assert children == [
                     vector["left"][node_index],
                     vector["right"][node_index],
-                )
-            assert tree.parent(node_index) == vector["parent"][node_index]
-            parent_index = tree.parent(node_index)
+                ]
+            parent = tree.parent(node_index)
             sibling = None
-            if parent_index is not None:
-                left_child, right_child = tree.children(parent_index)
+            if parent is not None:
+                left_child, right_child = tree.children(parent)
                 sibling = right_child if node_index == left_child else left_child
             assert sibling == vector["sibling"][node_index]
-
+            shape.append(
+                {
+                    "node": node_index,
+                    "parent": parents[node_index],
+                    "children": children,
+                }
+            )
         paths = []
         for leaf_index in range(leaf_count):
-            direct_path = tree.direct_path(leaf_index)
-            copath = tree.copath(leaf_index)
             expected_path: List[int] = []
             current = 2 * leaf_index
-            parent_index = vector["parent"][current]
-            while parent_index is not None:
-                expected_path.append(parent_index)
-                current = parent_index
-                parent_index = vector["parent"][current]
+            while parents[current] is not None:
+                parent = parents[current]
+                assert parent is not None
+                current = parent
+                expected_path.append(parent)
             expected_copath = (
                 []
                 if leaf_count == 1
-                else [
-                    vector["sibling"][node]
-                    for node in [2 * leaf_index] + expected_path[:-1]
-                ]
+                else [siblings[node] for node in [2 * leaf_index] + expected_path[:-1]]
             )
-            assert direct_path == expected_path
-            assert copath == expected_copath
+            assert tree.direct_path(leaf_index) == expected_path
+            assert tree.copath(leaf_index) == expected_copath
             paths.append(
-                {"leaf": leaf_index, "direct_path": direct_path, "copath": copath}
+                {
+                    "leaf": leaf_index,
+                    "direct_path": expected_path,
+                    "copath": expected_copath,
+                }
             )
 
         generated.append(
@@ -143,13 +182,15 @@ def test_official_tree_math() -> List[dict]:
                 "leaf_capacity": leaf_count,
                 "node_count": len(tree.nodes),
                 "root": tree.root,
-                "paths": paths,
+                "tree_sha256": _json_digest(shape),
+                "paths_sha256": _json_digest(paths),
+                "vector_sha256": _json_digest(vector),
             }
         )
     return generated
 
 
-def test_draft11_tree_math() -> List[dict]:
+def build_draft11_tree_math_vectors() -> List[dict]:
     """Check exact-size draft-11 LBBT math separately from RFC capacities."""
     generated = []
     for leaf_count in range(1, 129):
@@ -191,13 +232,30 @@ def test_draft11_tree_math() -> List[dict]:
                 "leaf_count": leaf_count,
                 "root": tree.root,
                 "node_count": len(tree.nodes),
+                "topology_sha256": _json_digest(
+                    [
+                        {
+                            "node": node,
+                            "parent": parents[node],
+                            "children": (
+                                list(tree.children(node)) if node % 2 == 1 else None
+                            ),
+                        }
+                        for node in range(len(tree.nodes))
+                    ]
+                ),
             }
         )
     return generated
 
 
-def test_member_counts_use_padded_capacity() -> List[dict]:
-    """Check all requested member counts through 512 against RFC capacity rules."""
+def build_member_count_vectors() -> List[dict]:
+    """Check all requested member counts through 512 against RFC capacity rules.
+
+    The tree shape for a member count is fully described by its power-of-two
+    ``leaf_capacity``; the per-size digest lives in ``official_tree_math``, so
+    it is not repeated on every row here.
+    """
     generated = []
     for member_count in range(1, 513):
         tree = Rfc9420Tree(member_count)
@@ -210,13 +268,13 @@ def test_member_counts_use_padded_capacity() -> List[dict]:
                 "member_count": member_count,
                 "leaf_capacity": tree.capacity,
                 "structural_depth": depth,
-                "blank_leaf_indices": tree.blank_leaf_indices(),
+                "blank_leaf_count": tree.capacity - member_count,
             }
         )
     return generated
 
 
-def test_draft11_depth_distribution() -> dict:
+def check_draft11_depth_distribution() -> dict:
     """Keep historical positional-depth claims separate from RFC tree math."""
     expected: Dict[int, Tuple[int, int, int, float, List[int]]] = {
         2: (1, 1, 1, 1.0, [0, 1]),
@@ -246,7 +304,7 @@ def test_draft11_depth_distribution() -> dict:
     return results
 
 
-def test_resolution_and_wire_cost() -> dict:
+def check_resolution_and_wire_cost() -> dict:
     """Check exclusion semantics and the effect of blanking a direct path."""
     tree = RatchetTree(4)
     for leaf_index in range(4):
@@ -292,7 +350,7 @@ def test_resolution_and_wire_cost() -> dict:
     }
 
 
-def test_merge_invariants() -> dict:
+def check_merge_invariants() -> dict:
     """Check stale generations, equivocation retention, and join outcomes."""
     group_id = b"test-dmls-group"
     alice_old = LeafNode(b"alice:D1", b"a1", generation=1, group_id=group_id)
@@ -446,6 +504,198 @@ def test_merge_invariants() -> dict:
     }
 
 
+def check_00fc_leaf_binding() -> dict:
+    """Require active 00FC identity and plan removal after device revocation."""
+    principal = "@alice:example.org"
+    master_sk = pid_crypto.sk_from_seed(b"m" * 32)
+    self_signing_sk = pid_crypto.sk_from_seed(b"s" * 32)
+    device_sk = pid_crypto.sk_from_seed(b"d" * 32)
+    certificate = device_bundle(principal, master_sk, self_signing_sk, device_sk, "D1")
+    identity = f"{principal}:D1".encode("utf-8")
+    group_id = b"dmls-00fc-test"
+    registry = DeviceRootRegistry(master_keys={principal: pid_crypto.pub(master_sk)})
+    registry.install_root(
+        DeviceRoot(
+            principal=principal,
+            user_epoch_height=4,
+            generation=1,
+            self_signing_key=pid_crypto.pub(self_signing_sk),
+        )
+    )
+    registry.certify(principal, certificate)
+    leaf = LeafNode(
+        identity,
+        b"hpke-public-key",
+        group_id=group_id,
+        signature_key=pid_crypto.pub(device_sk),
+    )
+    resolved = registry(leaf)
+    assert resolved.principal == principal.encode("utf-8")
+    assert resolved.device_id == "D1"
+
+    wrong_key_leaf = LeafNode(
+        identity,
+        b"hpke-public-key",
+        group_id=group_id,
+        signature_key=b"x" * 32,
+    )
+    try:
+        registry(wrong_key_leaf)
+    except UncertifiedDevice:
+        pass
+    else:
+        raise AssertionError("00FC resolver accepted an uncertified LeafNode key")
+
+    member_id = resolved.member_id
+    branch = Branch(
+        extremity=ExtremityId(1, b"r" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(leaf)},
+    )
+    next_self_signing_sk = pid_crypto.sk_from_seed(b"n" * 32)
+    registry.install_root(
+        DeviceRoot(
+            principal=principal,
+            user_epoch_height=4,
+            generation=2,
+            self_signing_key=pid_crypto.pub(next_self_signing_sk),
+        )
+    )
+    assert not registry.is_active(leaf)
+    plan = plan_with_device_roots(
+        [branch.extremity], {branch.extremity: branch}, group_id, registry
+    )
+    assert plan.removes == (member_id,)
+    assert member_id not in plan.members
+    return {
+        "principal": principal,
+        "device_id": "D1",
+        "wrong_key_rejected": True,
+        "revoked_leaf_removed": True,
+    }
+
+
+def check_00fc_rotation_rejects_update() -> dict:
+    """A rotated device root invalidates old certs and blocks UpdateOther."""
+    principal = "@alice:example.org"
+    master_sk = pid_crypto.sk_from_seed(b"m" * 32)
+    old_ss = pid_crypto.sk_from_seed(b"s" * 32)
+    old_dev = pid_crypto.sk_from_seed(b"d" * 32)
+    new_ss = pid_crypto.sk_from_seed(b"R" * 32)
+    new_dev = pid_crypto.sk_from_seed(b"E" * 32)
+    identity = f"{principal}:D1".encode("utf-8")
+    group_id = b"dmls-00fc-test"
+    registry = DeviceRootRegistry(master_keys={principal: pid_crypto.pub(master_sk)})
+    registry.install_root(
+        DeviceRoot(
+            principal,
+            user_epoch_height=4,
+            generation=1,
+            self_signing_key=pid_crypto.pub(old_ss),
+        )
+    )
+    registry.certify(
+        principal, device_bundle(principal, master_sk, old_ss, old_dev, "D1")
+    )
+    registry.install_root(
+        DeviceRoot(
+            principal,
+            user_epoch_height=4,
+            generation=2,
+            self_signing_key=pid_crypto.pub(new_ss),
+        )
+    )
+    registry.certify(
+        principal, device_bundle(principal, master_sk, new_ss, new_dev, "D1")
+    )
+
+    stale_leaf = LeafNode(
+        identity,
+        b"hpke-old",
+        group_id=group_id,
+        generation=2,
+        signature_key=pid_crypto.pub(old_dev),
+    )
+    active_leaf = LeafNode(
+        identity,
+        b"hpke-new",
+        group_id=group_id,
+        generation=1,
+        signature_key=pid_crypto.pub(new_dev),
+    )
+    assert not registry.is_active(stale_leaf)
+    assert registry.is_active(active_leaf)
+    try:
+        registry(stale_leaf)
+    except UncertifiedDevice:
+        pass
+    else:
+        raise AssertionError("resolver accepted a stale certificate after rotation")
+
+    member_id = registry(active_leaf).member_id
+    base = Branch(
+        extremity=ExtremityId(1, b"a" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(active_leaf)},
+    )
+    update = Branch(
+        extremity=ExtremityId(1, b"b" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(stale_leaf)},
+    )
+    try:
+        plan_with_device_roots(
+            [base.extremity, update.extremity],
+            {base.extremity: base, update.extremity: update},
+            group_id,
+            registry,
+        )
+    except UncertifiedDevice:
+        pass
+    else:
+        raise AssertionError("UpdateOther moved a member onto a stale device key")
+
+    # When the branch itself is wholly stale, the member is removed instead.
+    plan = plan_with_device_roots(
+        [update.extremity], {update.extremity: update}, group_id, registry
+    )
+    assert plan.removes == (member_id,)
+    assert member_id not in plan.members
+    return {"stale_key_rejected": True, "rotation_planned_remove": True}
+
+
+def test_official_tree_math() -> None:
+    build_official_tree_math_vectors()
+
+
+def test_draft11_tree_math() -> None:
+    build_draft11_tree_math_vectors()
+
+
+def test_member_counts_use_padded_capacity() -> None:
+    build_member_count_vectors()
+
+
+def test_draft11_depth_distribution() -> None:
+    check_draft11_depth_distribution()
+
+
+def test_resolution_and_wire_cost() -> None:
+    check_resolution_and_wire_cost()
+
+
+def test_merge_invariants() -> None:
+    check_merge_invariants()
+
+
+def test_00fc_leaf_binding() -> None:
+    check_00fc_leaf_binding()
+
+
+def test_00fc_rotation_rejects_update() -> None:
+    check_00fc_rotation_rejects_update()
+
+
 def write_vectors(vectors: dict) -> None:
     OUTPUT_VECTORS.write_text(
         json.dumps(vectors, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -456,12 +706,18 @@ def main() -> None:
     result = {
         "version": 1,
         "tree_math_source": "mlswg/mls-implementations tree-math vectors",
-        "official_tree_math": test_official_tree_math(),
-        "draft11_tree_math": test_draft11_tree_math(),
-        "rfc_member_counts": test_member_counts_use_padded_capacity(),
-        "draft11_depths": test_draft11_depth_distribution(),
-        "resolution_cost": test_resolution_and_wire_cost(),
-        "merge_invariants": test_merge_invariants(),
+        "tree_math_fixture": {
+            "file": OFFICIAL_TREE_MATH.name,
+            "sha256": hashlib.sha256(OFFICIAL_TREE_MATH.read_bytes()).hexdigest(),
+        },
+        "official_tree_math": build_official_tree_math_vectors(),
+        "draft11_tree_math": build_draft11_tree_math_vectors(),
+        "rfc_member_counts": build_member_count_vectors(),
+        "draft11_depths": check_draft11_depth_distribution(),
+        "resolution_cost": check_resolution_and_wire_cost(),
+        "merge_invariants": check_merge_invariants(),
+        "00fc_leaf_binding": check_00fc_leaf_binding(),
+        "00fc_rotation_rejects_update": check_00fc_rotation_rejects_update(),
     }
     write_vectors(result)
     print(f"DMLS checks passed; wrote {OUTPUT_VECTORS.name}")

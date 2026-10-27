@@ -183,6 +183,59 @@ def device_bundle(principal: str, master_sk, self_signing_sk, device_sk, device_
     }
 
 
+def verify_device_certificate(cert: object, principal: str, master_key: bytes) -> bytes:
+    """Verify the MSC00FC master → self-signing → device certificate chain.
+
+    This deliberately does not verify a room-event signature. Callers that
+    authenticate a PDU must separately verify its DEVICE_EVENT_TAG signature.
+    """
+    required = {
+        "version",
+        "device_id",
+        "device_key",
+        "self_signing_key",
+        "self_signing_signature",
+        "device_key_signature",
+    }
+    if not isinstance(cert, dict) or not required <= set(cert):
+        raise Invalid("missing or malformed device certificate")
+    version = cert["version"]
+    if type(version) is not int or version != 1:
+        raise Invalid("device certificate version must be the integer 1")
+    device_id = cert["device_id"]
+    if not isinstance(device_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9._-]{1,255}", device_id
+    ):
+        raise Invalid("bad device_id")
+    device_key = unb64(cert["device_key"])
+    self_signing_key = unb64(cert["self_signing_key"])
+    if len(device_key) != 32 or len(self_signing_key) != 32:
+        raise Invalid("bad device certificate key length")
+    self_cert = {
+        "principal": principal,
+        "purpose": "self_signing",
+        "key": cert["self_signing_key"],
+    }
+    device_cert = {
+        "principal": principal,
+        "device_id": device_id,
+        "key": cert["device_key"],
+    }
+    if not p.verify_sig(
+        master_key,
+        DEVICE_CERT_TAG + cjson(self_cert),
+        unb64(cert["self_signing_signature"]),
+    ):
+        raise Invalid("self-signing key is not certified by master key")
+    if not p.verify_sig(
+        self_signing_key,
+        DEVICE_CERT_TAG + cjson(device_cert),
+        unb64(cert["device_key_signature"]),
+    ):
+        raise Invalid("device key is not certified by self-signing key")
+    return device_key
+
+
 def add_device_signature(ev: dict, principal: str, credentials: dict) -> dict:
     e = copy.deepcopy(ev)
     e["device_certificate"] = device_bundle(
@@ -386,50 +439,10 @@ class Room:
 
     def auth_device_signature(self, ev: dict, principal: str, master_key: bytes):
         cert = ev.get("device_certificate")
-        required = {
-            "version",
-            "device_id",
-            "device_key",
-            "self_signing_key",
-            "self_signing_signature",
-            "device_key_signature",
-        }
-        if not isinstance(cert, dict) or not required <= set(cert):
+        if not isinstance(cert, dict):
             raise Invalid("missing or malformed device certificate")
-        version = cert["version"]
-        if type(version) is not int or version != 1:
-            raise Invalid("device certificate version must be the integer 1")
+        device_key = verify_device_certificate(cert, principal, master_key)
         device_id = cert["device_id"]
-        if not isinstance(device_id, str) or not re.fullmatch(
-            r"[A-Za-z0-9._-]{1,255}", device_id
-        ):
-            raise Invalid("bad device_id")
-        device_key = unb64(cert["device_key"])
-        self_signing_key = unb64(cert["self_signing_key"])
-        if len(device_key) != 32 or len(self_signing_key) != 32:
-            raise Invalid("bad device certificate key length")
-        self_cert = {
-            "principal": principal,
-            "purpose": "self_signing",
-            "key": cert["self_signing_key"],
-        }
-        device_cert = {
-            "principal": principal,
-            "device_id": device_id,
-            "key": cert["device_key"],
-        }
-        if not p.verify_sig(
-            master_key,
-            DEVICE_CERT_TAG + cjson(self_cert),
-            unb64(cert["self_signing_signature"]),
-        ):
-            raise Invalid("self-signing key is not certified by master key")
-        if not p.verify_sig(
-            self_signing_key,
-            DEVICE_CERT_TAG + cjson(device_cert),
-            unb64(cert["device_key_signature"]),
-        ):
-            raise Invalid("device key is not certified by self-signing key")
         sig = ev.get("signatures", {}).get(principal, {}).get(f"ed25519:{device_id}")
         if sig is None or not p.verify_sig(
             device_key,

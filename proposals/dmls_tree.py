@@ -38,6 +38,8 @@ class LeafNode:
     source: str = "key_package"
     generation: int = 0
     group_id: bytes = b""
+    # RFC 9420 LeafNode.signature_key, kept distinct from the HPKE key above.
+    signature_key: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -263,6 +265,7 @@ class RatchetTree:
                 b"DMLS-model-leaf-v1",
                 node.identity,
                 node.encryption_key,
+                node.signature_key,
                 node.parent_hash,
                 node.source.encode("utf-8"),
                 node.generation.to_bytes(8, "big", signed=False),
