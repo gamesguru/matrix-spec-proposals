@@ -54,13 +54,13 @@ For a member present in the base and a non-base branch:
 
 For every member removed on any requested branch, including the selected base,
 compare the removed leaf against every other requested branch that still has
-that member, except copies introduced by an external commit. Identity and
-group continuity MUST match for ordinary member copies. If another branch has
-a different ordinary leaf with generation greater than or equal to the
-removed leaf's generation, resolution MUST abort with `MembershipConflict`.
-Otherwise the removal wins over unchanged or older copies. An external-commit
-join is discarded rather than treated as a competing `UpdateOther`; if the
-removal leaves that joiner absent from the result, the joiner is listed in
+that member, except copies introduced by an external commit. Identity and group
+continuity MUST match for ordinary member copies. If another branch has a
+different ordinary leaf with generation greater than or equal to the removed
+leaf's generation, resolution MUST abort with `MembershipConflict`. Otherwise
+the removal wins over unchanged or older copies. An external-commit join is
+discarded rather than treated as a competing `UpdateOther`; if the removal
+leaves that joiner absent from the result, the joiner is listed in
 `orphaned_external_joiners` and must retry against the post-merge state.
 
 If the member is present in the selected base, the merge plan emits a `Remove`
@@ -133,3 +133,27 @@ The model's tests cover these rules, including stale non-base additions and
 remove/update conflicts in both base-selection orderings. They do not define
 room-event ordering for revocation propagation, cryptographic commit hashing, or
 the wire-level encoding of DMLS extensions.
+
+## Visual trace
+
+`test_dmls.py --emit-jsonl PATH` writes `dmls-fork-resolution.jsonl`, a graph
+trace of the verified scenarios: the three-way epoch fork, base selection,
+`UpdateOther`, external-join orphaning, device-root freeze and re-anchor, and
+the resulting stale-device `Remove`. The trace uses daggraph's `event_id` /
+`prev_events` / `depth` schema plus DMLS metadata and a short `alias` for each
+node. It is visualization data, not serialized MLS commits or room events.
+
+Regenerate the committed JSONL, DOT, and SVG after changing the trace:
+
+```sh
+python3 proposals/test_dmls.py \
+  --emit-jsonl proposals/dmls-fork-resolution.jsonl
+python3 ../dag-toolkit/viz/daggraph.py proposals/dmls-fork-resolution.jsonl \
+  -o proposals/dmls-fork-resolution.dot
+dot -Tsvg proposals/dmls-fork-resolution.dot \
+  -o proposals/dmls-fork-resolution.svg
+```
+
+The JSONL schema is the stable interface; the daggraph path is outside this
+repository. Generating the trace does not change the default `dmls_vectors.json`
+output.

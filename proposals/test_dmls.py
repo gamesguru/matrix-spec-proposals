@@ -8,13 +8,15 @@ stores compact derived metadata, fixture provenance, and DMLS scenarios.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
 import shutil
 import subprocess
+import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pid_ref as pid_crypto
 from dmls_00fc import (
@@ -1049,6 +1051,247 @@ def test_device_root_resolution_boundary() -> None:
     check_device_root_resolution_boundary()
 
 
+def build_daggraph_trace() -> List[dict]:
+    """Build a daggraph.py-compatible JSONL trace of the verified scenarios.
+
+    The trace is a companion narrative for ``daggraph.py``; the corresponding
+    assertions live in ``check_merge_invariants`` and
+    ``check_device_root_resolution_boundary``. Each event carries the usual
+    ``event_id``/``prev_events``/``depth`` graph fields plus DMLS metadata.
+    ``alias`` is the short status label rendered by ``daggraph.py``.
+    """
+    merge_result = check_merge_invariants()
+    cutover_result = check_device_root_resolution_boundary()
+    assert merge_result["remove_update_conflict_order_independent"]
+    assert merge_result["removed_external_rejoin_orphaned"]
+    assert cutover_result["same_generation_conflict_rejected"]
+    assert cutover_result["stale_device_remove_planned"]
+
+    events: List[dict] = []
+
+    def add_ev(
+        event_id: str,
+        prev: Sequence[str],
+        event_type: str,
+        depth: int,
+        sender: str,
+        alias: str,
+        status: str,
+        **extra: object,
+    ) -> None:
+        detail = str(extra.get("label", alias))
+        events.append(
+            {
+                "event_id": event_id,
+                "prev_events": list(prev),
+                "type": event_type,
+                "depth": depth,
+                "sender": sender,
+                "origin": sender.rsplit(":", 1)[-1],
+                "alias": f"{status}: {detail}",
+                "status": status,
+                **extra,
+            }
+        )
+
+    # DMLS fork: three same-epoch commits, base selection, UpdateOther merge.
+    add_ev(
+        "$d1_init",
+        [],
+        "m.dmls.commit",
+        1,
+        "@alice:example.org",
+        "INIT",
+        "ACCEPTED",
+        mls_epoch=1,
+        label="epoch 1: alice:D1 g1, bob:D1 g1",
+    )
+    add_ev(
+        "$d2_base",
+        ["$d1_init"],
+        "m.dmls.commit",
+        2,
+        "@alice:example.org",
+        "BASE",
+        "BASE_SELECTED",
+        mls_epoch=2,
+        commit_id="01" * 32,
+        label="epoch 2 0x01..: base, alice:D1 g2",
+    )
+    add_ev(
+        "$d2_stale",
+        ["$d1_init"],
+        "m.dmls.commit",
+        2,
+        "@bob:example.org",
+        "STALE",
+        "STALE_VIEW_DROPPED",
+        mls_epoch=2,
+        commit_id="02" * 32,
+        label="epoch 2 0x02..: alice:D1 g1 is stale, bob:D1 g2",
+    )
+    add_ev(
+        "$d2_new",
+        ["$d1_init"],
+        "m.dmls.commit",
+        2,
+        "@bob:example.org",
+        "NEWER",
+        "UPDATE_OTHER",
+        mls_epoch=2,
+        commit_id="03" * 32,
+        label="epoch 2 0x03..: bob:D1 g3",
+    )
+    add_ev(
+        "$d3_merge",
+        ["$d2_base", "$d2_stale", "$d2_new"],
+        "m.dmls.merge",
+        3,
+        "@alice:example.org",
+        "MERGE",
+        "MERGED",
+        mls_epoch=3,
+        resolves=["$d2_base", "$d2_stale", "$d2_new"],
+        label="epoch 3: base 0x01.., UpdateOther bob:D1 g3",
+    )
+
+    # External join on a losing branch stays PENDING, then is ORPHANED.
+    add_ev(
+        "$d3_join",
+        ["$d1_init"],
+        "m.dmls.external_commit",
+        3,
+        "@carol:example.org",
+        "EXT_JOIN",
+        "PENDING",
+        mls_epoch=3,
+        commit_id="05" * 32,
+        label="epoch 3 0x05..: carol:D1 external commit",
+    )
+    add_ev(
+        "$d4_sib",
+        ["$d3_merge"],
+        "m.dmls.commit",
+        4,
+        "@alice:example.org",
+        "SIBLING",
+        "PENDING",
+        mls_epoch=4,
+        commit_id="07" * 32,
+        label="epoch 4 0x07..: unrelated merge, carol still pending",
+    )
+    add_ev(
+        "$d5_orph",
+        ["$d4_sib", "$d3_join"],
+        "m.dmls.merge",
+        5,
+        "@alice:example.org",
+        "ORPHAN",
+        "ORPHANED_EXTERNAL_JOINER",
+        mls_epoch=5,
+        commit_id="08" * 32,
+        orphaned_external_joiners=["carol:D1"],
+        label="epoch 5 0x08..: consumes 0x05.. without carol",
+    )
+
+    # MSC00FC device-root cutover: linear advance, freeze, re-anchor.
+    add_ev(
+        "$r1_g1",
+        [],
+        "m.room.device_root",
+        1,
+        "@alice:example.org",
+        "ROOT h1g1",
+        "ACTIVE_ROOT",
+        user_epoch_height=1,
+        generation=1,
+        label="device_root (h=1, g=1, SSK_A)",
+    )
+    add_ev(
+        "$r1_g2",
+        ["$r1_g1"],
+        "m.room.device_root",
+        2,
+        "@alice:example.org",
+        "ROOT h1g2",
+        "ACTIVE_ROOT",
+        user_epoch_height=1,
+        generation=2,
+        label="device_root (h=1, g=2, SSK_A)",
+    )
+    add_ev(
+        "$r1_g3a",
+        ["$r1_g2"],
+        "m.room.device_root",
+        3,
+        "@alice:example.org",
+        "CONFLICT A",
+        "FROZEN_FALLBACK_TO_G2",
+        user_epoch_height=1,
+        generation=3,
+        label="device_root conflict A (h=1, g=3)",
+    )
+    add_ev(
+        "$r1_g3b",
+        ["$r1_g2"],
+        "m.room.device_root",
+        3,
+        "@alice:example.org",
+        "CONFLICT B",
+        "FROZEN_FALLBACK_TO_G2",
+        user_epoch_height=1,
+        generation=3,
+        label="device_root conflict B (h=1, g=3)",
+    )
+    add_ev(
+        "$r2_g1",
+        ["$r1_g2"],
+        "m.room.device_root",
+        4,
+        "@alice:example.org",
+        "REANCHOR",
+        "REANCHORED_ACTIVE",
+        user_epoch_height=2,
+        generation=1,
+        label="re-anchor (h=2, g=1, SSK_B) stales SSK_A",
+    )
+    add_ev(
+        "$d6_remove",
+        ["$d5_orph", "$r2_g1"],
+        "m.dmls.merge",
+        6,
+        "@alice:example.org",
+        "REMOVE",
+        "REVOKED_LEAF_REMOVED",
+        removes=["@alice:example.org:D1"],
+        label="plan_with_device_roots: Remove stale alice:D1",
+    )
+    return events
+
+
+def write_jsonl_trace(path: Path, records: Iterable[dict]) -> None:
+    """Write one compact JSON object per line for daggraph.py."""
+    lines = [
+        json.dumps(record, sort_keys=True, separators=(",", ":")) for record in records
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_daggraph_trace_invariants() -> None:
+    trace = build_daggraph_trace()
+    by_id = {event["event_id"]: event for event in trace}
+    assert len(by_id) == len(trace)
+    for event in trace:
+        assert event["alias"]
+        assert event["status"]
+        assert event["type"].startswith(("m.dmls.", "m.room."))
+        for parent in event["prev_events"]:
+            assert parent in by_id
+            assert by_id[parent]["depth"] < event["depth"]
+    assert "carol:D1" in by_id["$d5_orph"]["orphaned_external_joiners"]
+    assert by_id["$d6_remove"]["removes"] == ["@alice:example.org:D1"]
+
+
 def write_vectors(vectors: dict) -> None:
     OUTPUT_VECTORS.write_text(
         json.dumps(vectors, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -1076,7 +1319,16 @@ def write_vectors(vectors: dict) -> None:
         pass
 
 
-def main() -> None:
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--emit-jsonl",
+        type=Path,
+        default=None,
+        help="Write a daggraph.py-compatible DMLS and MSC00FC trace.",
+    )
+    args = parser.parse_args(argv)
+
     result = {
         "version": 1,
         "tree_math_source": "mlswg/mls-implementations tree-math vectors",
@@ -1095,8 +1347,12 @@ def main() -> None:
         "device_root_resolution_boundary": check_device_root_resolution_boundary(),
     }
     write_vectors(result)
+    if args.emit_jsonl is not None:
+        trace = build_daggraph_trace()
+        write_jsonl_trace(args.emit_jsonl, trace)
+        print(f"Wrote {len(trace)} DAG trace events to {args.emit_jsonl}")
     print(f"DMLS checks passed; wrote {OUTPUT_VECTORS.name}")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

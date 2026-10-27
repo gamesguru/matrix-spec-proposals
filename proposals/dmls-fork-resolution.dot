@@ -1,0 +1,48 @@
+digraph "DAG – dmls-fork-resolution\ndepth 1..6" {
+  rankdir=TB;
+  label="DAG – dmls-fork-resolution\ndepth 1..6";
+  labelloc=t;
+  labeljust=c;
+  fontsize=14;
+  fontname="monospace bold";
+  node [shape=box, style="filled,rounded", fontsize=9, fontname="monospace"];
+  edge [color="#7f8c8d"];
+  overlap=false;
+  splines=polyline;
+
+  "e_d1_init" [label="$d1_init\n[ACCEPTED: epoch 1: alice:D1 g1, bob:D1 g1] d=1 m.dmls.commit alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d2_base" [label="$d2_base\n[BASE_SELECTED: epoch 2 0x01..: base, alice:D1 g2] d=2 m.dmls.commit alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d2_stale" [label="$d2_stal\n[STALE_VIEW_DROPPED: epoch 2 0x02..: alice:D1 g1 is stale, bob:D1 g2] d=2 m.dmls.commit bob", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d2_new" [label="$d2_new\n[UPDATE_OTHER: epoch 2 0x03..: bob:D1 g3] d=2 m.dmls.commit bob", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d3_merge" [label="$d3_merg\n[MERGED: epoch 3: base 0x01.., UpdateOther bob:D1 g3] d=3 m.dmls.merge alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=2.0];
+  "e_d3_join" [label="$d3_join\n[PENDING: epoch 3 0x05..: carol:D1 external commit] d=3 m.dmls.external_commit carol", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d4_sib" [label="$d4_sib\n[PENDING: epoch 4 0x07..: unrelated merge, carol still pending] d=4 m.dmls.commit alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d5_orph" [label="$d5_orph\n[ORPHANED_EXTERNAL_JOINER: epoch 5 0x08..: consumes 0x05.. without carol] d=5 m.dmls.merge alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_r1_g1" [label="$r1_g1\n[ACTIVE_ROOT: device_root (h=1, g=1, SSK_A)] d=1 device_root alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_r1_g2" [label="$r1_g2\n[ACTIVE_ROOT: device_root (h=1, g=2, SSK_A)] d=2 device_root alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_r1_g3a" [label="$r1_g3a\n[FROZEN_FALLBACK_TO_G2: device_root conflict A (h=1, g=3)] d=3 device_root alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_r1_g3b" [label="$r1_g3b\n[FROZEN_FALLBACK_TO_G2: device_root conflict B (h=1, g=3)] d=3 device_root alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_r2_g1" [label="$r2_g1\n[REANCHORED_ACTIVE: re-anchor (h=2, g=1, SSK_B) stales SSK_A] d=4 device_root alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d6_remove" [label="$d6_remo\n[REVOKED_LEAF_REMOVED: plan_with_device_roots: Remove stale alice:D1] d=6 m.dmls.merge alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+
+  "e_d1_init" -> "e_d2_base" [dir=back];
+  "e_d1_init" -> "e_d2_stale" [dir=back];
+  "e_d1_init" -> "e_d2_new" [dir=back];
+  "e_d2_base" -> "e_d3_merge" [dir=back];
+  "e_d2_stale" -> "e_d3_merge" [dir=back];
+  "e_d2_new" -> "e_d3_merge" [dir=back];
+  "e_d1_init" -> "e_d3_join" [dir=back];
+  "e_d3_merge" -> "e_d4_sib" [dir=back];
+  "e_d4_sib" -> "e_d5_orph" [dir=back];
+  "e_d3_join" -> "e_d5_orph" [dir=back];
+  "e_r1_g1" -> "e_r1_g2" [dir=back];
+  "e_r1_g2" -> "e_r1_g3a" [dir=back];
+  "e_r1_g2" -> "e_r1_g3b" [dir=back];
+  "e_r1_g2" -> "e_r2_g1" [dir=back];
+  "e_d5_orph" -> "e_d6_remove" [dir=back];
+  "e_r2_g1" -> "e_d6_remove" [dir=back];
+  { rank=same; "e_d1_init"; "e_r1_g1" }
+  { rank=same; "e_d2_base"; "e_d2_stale"; "e_d2_new"; "e_r1_g2" }
+  { rank=same; "e_d3_merge"; "e_d3_join"; "e_r1_g3a"; "e_r1_g3b" }
+  { rank=same; "e_d4_sib"; "e_r2_g1" }
+}
