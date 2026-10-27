@@ -580,7 +580,7 @@ def check_00fc_leaf_binding() -> dict:
 
 
 def check_00fc_rotation_rejects_update() -> dict:
-    """A rotated device root invalidates old certs and blocks UpdateOther."""
+    """Exercise re-certification, stale-update ordering, and revocation."""
     principal = "@alice:example.org"
     master_sk = pid_crypto.sk_from_seed(b"m" * 32)
     old_ss = pid_crypto.sk_from_seed(b"s" * 32)
@@ -637,35 +637,102 @@ def check_00fc_rotation_rejects_update() -> dict:
         raise AssertionError("resolver accepted a stale certificate after rotation")
 
     member_id = registry(active_leaf).member_id
-    base = Branch(
+    stale_base_leaf = LeafNode(
+        identity,
+        b"hpke-old-base",
+        group_id=group_id,
+        generation=1,
+        signature_key=pid_crypto.pub(old_dev),
+    )
+    active_update_leaf = LeafNode(
+        identity,
+        b"hpke-new-update",
+        group_id=group_id,
+        generation=2,
+        signature_key=pid_crypto.pub(new_dev),
+    )
+
+    # A stale base leaf must not evict a higher-generation re-certification.
+    stale_base = Branch(
         extremity=ExtremityId(1, b"a" * 32),
         parent_transcript_hash=b"p" * 32,
-        members={member_id: LeafRecord(active_leaf)},
+        members={member_id: LeafRecord(stale_base_leaf)},
     )
-    update = Branch(
+    active_update = Branch(
         extremity=ExtremityId(1, b"b" * 32),
         parent_transcript_hash=b"p" * 32,
-        members={member_id: LeafRecord(stale_leaf)},
+        members={member_id: LeafRecord(active_update_leaf)},
     )
-    try:
-        plan_with_device_roots(
-            [base.extremity, update.extremity],
-            {base.extremity: base, update.extremity: update},
-            group_id,
-            registry,
-        )
-    except UncertifiedDevice:
-        pass
-    else:
-        raise AssertionError("UpdateOther moved a member onto a stale device key")
+    recertified = plan_with_device_roots(
+        [stale_base.extremity, active_update.extremity],
+        {stale_base.extremity: stale_base, active_update.extremity: active_update},
+        group_id,
+        registry,
+    )
+    assert recertified.base == stale_base.extremity
+    assert recertified.members[member_id].leaf == active_update_leaf
+    assert recertified.update_other == ((member_id, active_update_leaf),)
+    assert member_id not in recertified.removes
 
-    # When the branch itself is wholly stale, the member is removed instead.
-    plan = plan_with_device_roots(
-        [update.extremity], {update.extremity: update}, group_id, registry
+    # A stale higher-generation leaf is rejected whichever branch is base.
+    for first_leaf, second_leaf in (
+        (active_leaf, stale_leaf),
+        (stale_leaf, active_leaf),
+    ):
+        first = Branch(
+            extremity=ExtremityId(1, b"a" * 32),
+            parent_transcript_hash=b"p" * 32,
+            members={member_id: LeafRecord(first_leaf)},
+        )
+        second = Branch(
+            extremity=ExtremityId(1, b"b" * 32),
+            parent_transcript_hash=b"p" * 32,
+            members={member_id: LeafRecord(second_leaf)},
+        )
+        try:
+            plan_with_device_roots(
+                [first.extremity, second.extremity],
+                {first.extremity: first, second.extremity: second},
+                group_id,
+                registry,
+            )
+        except UncertifiedDevice:
+            pass
+        else:
+            raise AssertionError(
+                "stale higher-generation update was accepted for one base ordering"
+            )
+
+    # If all branches hold stale certificates, remove the resolved stale leaf.
+    stale_gen1 = stale_base_leaf
+    stale_gen2 = stale_leaf
+    stale_branch1 = Branch(
+        extremity=ExtremityId(1, b"c" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(stale_gen1)},
     )
-    assert plan.removes == (member_id,)
-    assert member_id not in plan.members
-    return {"stale_key_rejected": True, "rotation_planned_remove": True}
+    stale_branch2 = Branch(
+        extremity=ExtremityId(1, b"d" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(stale_gen2)},
+    )
+    revoked = plan_with_device_roots(
+        [stale_branch1.extremity, stale_branch2.extremity],
+        {
+            stale_branch1.extremity: stale_branch1,
+            stale_branch2.extremity: stale_branch2,
+        },
+        group_id,
+        registry,
+    )
+    assert revoked.removes == (member_id,)
+    assert member_id not in revoked.members
+    assert not revoked.update_other
+    return {
+        "stale_key_rejected_symmetrically": True,
+        "recertification_update_preserved": True,
+        "revoked_member_removed": True,
+    }
 
 
 def check_device_root_resolution_boundary() -> dict:

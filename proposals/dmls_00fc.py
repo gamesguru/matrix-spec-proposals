@@ -201,23 +201,39 @@ def plan_with_device_roots(
     group_id: bytes,
     registry: DeviceRootRegistry,
 ) -> MergePlan:
-    """Plan a merge and turn inactive device certificates into Removes.
+    """Plan a merge while reconciling active certificates and stale leaves.
 
-    Planning uses ``identity_of`` because a revoked device still has a known
-    identity; the resulting plan then removes it. An UpdateOther that moves a
-    member onto a stale or revoked device key is rejected outright instead of
-    being silently retained.
+    A stale leaf cannot supersede an active leaf for the same device, whichever
+    branch wins base selection. A stale leaf is removed only when the resolved
+    member state is inactive; stale historical leaves do not evict a valid
+    re-certification from another branch.
     """
     requested_ids = tuple(requested)
     plan = plan_merge(requested_ids, held, group_id, registry.identity_of)
-    for _, leaf in plan.update_other:
-        registry.require_active(leaf)
-    removed = set(plan.removes)
+
+    active_anywhere: Set[MemberId] = set()
     for extremity in requested_ids:
         branch = held.get(extremity)
         if branch is None:
             continue
-        removed.update(registry.inactive_members(branch))
+        active_anywhere.update(
+            member_id
+            for member_id, record in branch.members.items()
+            if registry.is_active(record.leaf)
+        )
+
+    for member_id, record in plan.members.items():
+        if not registry.is_active(record.leaf) and member_id in active_anywhere:
+            raise UncertifiedDevice(
+                "stale or revoked leaf supersedes an active certificate for the same device"
+            )
+
+    removed = set(plan.removes)
+    removed.update(
+        member_id
+        for member_id, record in plan.members.items()
+        if not registry.is_active(record.leaf)
+    )
     if not removed:
         return plan
     return replace(

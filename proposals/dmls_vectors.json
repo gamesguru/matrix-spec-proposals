@@ -6,8 +6,9 @@
     "wrong_key_rejected": true
   },
   "00fc_rotation_rejects_update": {
-    "rotation_planned_remove": true,
-    "stale_key_rejected": true
+    "recertification_update_preserved": true,
+    "revoked_member_removed": true,
+    "stale_key_rejected_symmetrically": true
   },
   "device_root_resolution_boundary": {
     "conflict_falls_back_to": "root-h1-g2",
