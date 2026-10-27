@@ -101,11 +101,15 @@ def resolve_seal(seals: Iterable[Event], events: Dict[str, Event]) -> Optional[E
             by_height.setdefault(ev.sealed_height, {})[ev.eid] = ev
     allowed: Optional[Set[str]] = None
     for height in sorted(by_height, reverse=True):
-        valid = [
-            ev
-            for ev in by_height[height].values()
-            if seal_auth_ok(ev, events) and (allowed is None or ev.eid in allowed)
-        ]
+        candidates = by_height[height].values()
+        if allowed is None:
+            valid = [ev for ev in candidates if seal_auth_ok(ev, events)]
+        else:
+            valid = [
+                ev
+                for ev in candidates
+                if ev.eid in allowed and seal_auth_ok(ev, events)
+            ]
         if len(valid) == 1:
             return valid[0]
         if len(valid) > 1:

@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Reference model for DMLS extremities and identity-keyed merge planning.
+
+The room/identity layer is intentionally injected through ``principal_of``.
+In a combined MSC00FC/DMLS harness, that callback must validate the leaf's
+device certificate against the resolved user chain and return its stable
+principal and device ID. The MSC00FC device-root generation is retained as
+identity metadata; it is not compared with the separate, group-scoped MLS leaf
+generation.
+
+This is a state-machine model, not an MLS implementation. It does not create
+commits, compute RFC transcript hashes, or implement UpdatePath cryptography.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from enum import Enum
+from typing import (
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+)
+
+from dmls_tree import LeafNode
+
+
+class MergeError(ValueError):
+    """Invalid or incomplete DMLS merge input."""
+
+
+class MissingBaseState(MergeError):
+    """A requested extremity is known but its group state is not held locally."""
+
+    def __init__(self, commit_id: bytes):
+        self.commit_id = commit_id
+        super().__init__(f"missing local group state for {commit_id.hex()}")
+
+
+class IdentityMismatch(MergeError):
+    """An UpdateOther leaf does not identify the member occupying that slot."""
+
+
+class GenerationError(MergeError):
+    """An UpdateOther leaf is stale or belongs to another MLS group."""
+
+
+class MembershipConflict(MergeError):
+    """Concurrent branches disagree on a member at the same MLS generation."""
+
+
+@dataclass(frozen=True, order=True)
+class MemberId:
+    principal: bytes
+    device_id: str
+
+
+@dataclass(frozen=True)
+class PrincipalDevice:
+    principal: bytes
+    device_id: str
+    user_epoch_height: int
+    device_root_generation: int
+
+    @property
+    def member_id(self) -> MemberId:
+        return MemberId(self.principal, self.device_id)
+
+
+PrincipalOf = Callable[[LeafNode], PrincipalDevice]
+
+
+@dataclass(frozen=True)
+class ExtremityId:
+    """Stable identity for one DMLS commit extremity."""
+
+    mls_epoch: int
+    commit_id: bytes
+
+    def __post_init__(self) -> None:
+        if self.mls_epoch < 0:
+            raise MergeError("MLS epoch must be non-negative")
+        if len(self.commit_id) != 32:
+            raise MergeError("commit_id must be a 32-byte commit-message digest")
+
+
+@dataclass(frozen=True)
+class LeafRecord:
+    leaf: LeafNode
+    origin: str = "member"
+
+    def __post_init__(self) -> None:
+        if self.origin not in {"member", "add", "external_commit"}:
+            raise MergeError(f"unsupported leaf origin: {self.origin}")
+
+
+@dataclass(frozen=True)
+class Branch:
+    extremity: ExtremityId
+    # Retained to describe the common fork context; it is not a secret HMAC key.
+    parent_transcript_hash: bytes
+    members: Mapping[MemberId, LeafRecord]
+    removed: FrozenSet[MemberId] = frozenset()
+    external_joiners: FrozenSet[MemberId] = frozenset()
+    resolves: FrozenSet[ExtremityId] = frozenset()
+
+
+@dataclass(frozen=True)
+class MergePlan:
+    base: ExtremityId
+    members: Mapping[MemberId, LeafRecord]
+    update_other: Tuple[Tuple[MemberId, LeafNode], ...]
+    adds: Tuple[Tuple[MemberId, LeafNode], ...]
+    removes: Tuple[MemberId, ...]
+    orphaned_external_joiners: Tuple[MemberId, ...]
+
+
+class ExternalJoinStatus(str, Enum):
+    """Local knowledge about the fate of a pending external commit."""
+
+    ACCEPTED = "accepted"
+    PENDING = "pending"
+    ORPHANED = "orphaned"
+
+
+def extremity_tie_breaker(branch: Branch) -> bytes:
+    """Return the commit digest as a deterministic, grindable tie key."""
+    return branch.extremity.commit_id
+
+
+def extremity_score(branch: Branch) -> Tuple[int, bytes]:
+    """Ascending sort key: higher epoch first, then deterministic digest order."""
+    return (-branch.extremity.mls_epoch, extremity_tie_breaker(branch))
+
+
+def select_base(
+    requested: Iterable[ExtremityId], held: Mapping[ExtremityId, Branch]
+) -> Branch:
+    """Select the canonical base, deferring if any requested state is missing."""
+    requested_set = set(requested)
+    if not requested_set:
+        raise MergeError("cannot resolve an empty extremity set")
+    missing = sorted(
+        requested_set - set(held), key=lambda e: (e.mls_epoch, e.commit_id)
+    )
+    if missing:
+        raise MissingBaseState(missing[0].commit_id)
+    return min((held[ext] for ext in requested_set), key=extremity_score)
+
+
+def validate_update_other(
+    old_leaf: LeafNode,
+    new_leaf: LeafNode,
+    group_id: bytes,
+    principal_of: PrincipalOf,
+    require_newer: bool = True,
+) -> MemberId:
+    """Validate same certified device plus a strictly newer group leaf generation."""
+    old_identity = principal_of(old_leaf)
+    new_identity = principal_of(new_leaf)
+    if old_identity.member_id != new_identity.member_id:
+        raise IdentityMismatch("UpdateOther changes the certified member identity")
+    if new_leaf.group_id != group_id or old_leaf.group_id != group_id:
+        raise GenerationError("leaf generation extension has the wrong group_id")
+    if require_newer and new_leaf.generation <= old_leaf.generation:
+        raise GenerationError("UpdateOther generation must strictly increase")
+    return old_identity.member_id
+
+
+def _validated_members(
+    branch: Branch, principal_of: PrincipalOf
+) -> Dict[MemberId, LeafRecord]:
+    out: Dict[MemberId, LeafRecord] = {}
+    for member_id, record in branch.members.items():
+        resolved = principal_of(record.leaf).member_id
+        if resolved != member_id:
+            raise IdentityMismatch(
+                "branch member key disagrees with certified leaf identity"
+            )
+        if member_id in out:
+            raise IdentityMismatch(
+                "branch contains duplicate certified member identities"
+            )
+        out[member_id] = record
+    return out
+
+
+def plan_merge(
+    requested: Iterable[ExtremityId],
+    held: Mapping[ExtremityId, Branch],
+    group_id: bytes,
+    principal_of: PrincipalOf,
+) -> MergePlan:
+    """Plan identity-keyed membership reconciliation across held extremities.
+
+    The chosen base's tree indexing is retained. Updates are represented as
+    UpdateOther operations against the member's identity, not by copying a
+    losing branch's leaf index. External joiners found only on non-base
+    branches are orphaned and deliberately omitted so callers can require a
+    fresh external commit rather than reuse their old LeafNode/KeyPackage.
+    """
+    requested_ids = tuple(set(requested))
+    base = select_base(requested_ids, held)
+    branches = sorted((held[ext] for ext in requested_ids), key=extremity_score)
+    members_by_extremity = {
+        branch.extremity: _validated_members(branch, principal_of)
+        for branch in branches
+    }
+    base_members = members_by_extremity[base.extremity]
+    merged = dict(base_members)
+    update_ops: Dict[MemberId, LeafNode] = {}
+    add_ops: Dict[MemberId, LeafNode] = {}
+    remove_ops: Set[MemberId] = set()
+    orphaned: Set[MemberId] = set()
+
+    for branch in branches:
+        if branch.extremity == base.extremity:
+            continue
+        branch_members = members_by_extremity[branch.extremity]
+
+        for member_id in branch.removed:
+            if member_id not in base_members:
+                continue
+            competing = [
+                members_by_extremity[other.extremity].get(member_id)
+                for other in branches
+                if other.extremity != branch.extremity
+            ]
+            if any(
+                record is not None
+                and record.leaf != base_members[member_id].leaf
+                and record.leaf.generation >= base_members[member_id].leaf.generation
+                for record in competing
+            ):
+                raise MembershipConflict(
+                    "concurrent removal/update needs an explicit protocol rule"
+                )
+            merged.pop(member_id, None)
+            remove_ops.add(member_id)
+            update_ops.pop(member_id, None)
+
+        for member_id, record in branch_members.items():
+            base_record = base_members.get(member_id)
+            is_external_join = (
+                member_id in branch.external_joiners
+                or record.origin == "external_commit"
+            )
+            if is_external_join:
+                if base_record is None:
+                    orphaned.add(member_id)
+                # The external commit's LeafNode is never copied into a merge.
+                # If the base already has this identity, its base LeafNode wins.
+                continue
+            if base_record is None:
+                existing = merged.get(member_id)
+                if existing is not None and existing.leaf != record.leaf:
+                    if existing.leaf.generation == record.leaf.generation:
+                        raise MembershipConflict(
+                            "same member has different leaves at the same generation"
+                        )
+                    if existing.leaf.generation > record.leaf.generation:
+                        continue
+                merged[member_id] = record
+                add_ops[member_id] = record.leaf
+                continue
+
+            if record.leaf == base_record.leaf:
+                continue
+            if record.leaf.generation < base_record.leaf.generation:
+                # A branch that never applied the newer update is stale, not
+                # invalid. Verify its identity binding, then keep the base leaf.
+                validate_update_other(
+                    base_record.leaf,
+                    record.leaf,
+                    group_id,
+                    principal_of,
+                    require_newer=False,
+                )
+                continue
+            if record.leaf.generation == base_record.leaf.generation:
+                raise MembershipConflict(
+                    "same member has different leaves at the same generation"
+                )
+            member_id_from_update = validate_update_other(
+                base_record.leaf, record.leaf, group_id, principal_of
+            )
+            if member_id_from_update != member_id:
+                raise IdentityMismatch("UpdateOther member identity mismatch")
+            current = merged[member_id].leaf
+            if record.leaf.generation == current.generation:
+                if record.leaf != current:
+                    raise MembershipConflict(
+                        "same member has different leaves at the same generation"
+                    )
+                continue
+            if record.leaf.generation > current.generation:
+                merged[member_id] = record
+                update_ops[member_id] = record.leaf
+                add_ops.pop(member_id, None)
+
+    return MergePlan(
+        base=base.extremity,
+        members=merged,
+        update_other=tuple(sorted(update_ops.items())),
+        adds=tuple(sorted(add_ops.items())),
+        removes=tuple(sorted(remove_ops)),
+        orphaned_external_joiners=tuple(sorted(orphaned)),
+    )
+
+
+def apply_resolved_set(
+    local_extremities: Iterable[ExtremityId],
+    merge_extremity: ExtremityId,
+    resolves: Iterable[ExtremityId],
+) -> FrozenSet[ExtremityId]:
+    """Apply a merge's advertised consumed set idempotently to a local view."""
+    remaining = set(local_extremities)
+    remaining.difference_update(resolves)
+    remaining.add(merge_extremity)
+    return frozenset(remaining)
+
+
+def _descends_from(
+    extremity: ExtremityId,
+    ancestor: ExtremityId,
+    held: Mapping[ExtremityId, Branch],
+    visited: Optional[Set[ExtremityId]] = None,
+) -> Optional[bool]:
+    """Prove ancestry from locally held resolve lists; None means incomplete."""
+    if extremity == ancestor:
+        return True
+    if visited is None:
+        visited = set()
+    if extremity in visited:
+        return False
+    visited.add(extremity)
+    branch = held.get(extremity)
+    if branch is None:
+        return None
+    uncertain = False
+    for parent in branch.resolves:
+        if parent == ancestor:
+            return True
+        result = _descends_from(parent, ancestor, held, visited.copy())
+        if result is True:
+            return True
+        uncertain = uncertain or result is None
+    return None if uncertain else False
+
+
+def external_join_status(
+    joiner: MemberId, commit: ExtremityId, state: "DmlsMergeState"
+) -> ExternalJoinStatus:
+    """Classify a join only after all known surviving tips supersede its branch.
+
+    A live external-commit extremity remains pending. An unrelated current tip
+    or incomplete local ancestry also keeps the result pending, preventing an
+    unrelated merge from causing a false orphan decision.
+    """
+    if commit in state.extremities or not state.extremities:
+        return ExternalJoinStatus.PENDING
+
+    descendants: List[Branch] = []
+    for extremity in state.extremities:
+        if _descends_from(extremity, commit, state.held) is not True:
+            return ExternalJoinStatus.PENDING
+        branch = state.held.get(extremity)
+        if branch is None:
+            return ExternalJoinStatus.PENDING
+        descendants.append(branch)
+
+    membership = [joiner in branch.members for branch in descendants]
+    if all(membership):
+        return ExternalJoinStatus.ACCEPTED
+    if not any(membership):
+        return ExternalJoinStatus.ORPHANED
+    return ExternalJoinStatus.PENDING
+
+
+@dataclass
+class DmlsMergeState:
+    """Locally held group states and the currently known extremity set."""
+
+    held: Dict[ExtremityId, Branch] = field(default_factory=dict)
+    extremities: Set[ExtremityId] = field(default_factory=set)
+
+    def observe_branch(self, branch: Branch) -> None:
+        self.held[branch.extremity] = branch
+        self.extremities.add(branch.extremity)
+
+    def observe_merge(self, branch: Branch, resolves: Iterable[ExtremityId]) -> None:
+        resolved = frozenset(resolves)
+        self.held[branch.extremity] = replace(branch, resolves=resolved)
+        self.extremities = set(
+            apply_resolved_set(self.extremities, branch.extremity, resolved)
+        )
+
+    def plan(self, group_id: bytes, principal_of: PrincipalOf) -> MergePlan:
+        return plan_merge(self.extremities, self.held, group_id, principal_of)

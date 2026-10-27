@@ -13,6 +13,13 @@ endef
 
 FILES := $(filter-out %.pdf,$(wildcard $(f)))
 FILES_Q := $(foreach file,$(FILES),"$(file)")
+MD_FILES := $(filter %.md,$(FILES))
+MD_FILES_Q := $(foreach file,$(MD_FILES),"$(file)")
+
+define require_md
+	@if [ -z "$(f)" ]; then echo "error: set f=FILE" >&2; exit 2; fi; \
+	if [ -z "$(MD_FILES)" ]; then echo "error: no Markdown files matched: $(f)" >&2; exit 2; fi
+endef
 
 .PHONY: format
 format:
@@ -21,8 +28,8 @@ format:
 
 .PHONY: lint
 lint:
-	$(require_f)
-	markdownlint -- $(FILES_Q)
+	$(require_md)
+	markdownlint -- $(MD_FILES_Q)
 
 .PHONY: python
 python:
@@ -31,6 +38,7 @@ python:
 	ruff format $$(git ls-files '*.py')
 	ruff check --fix $$(git ls-files '*.py')
 	mypy $$(git ls-files '*.py')
+	# pylint $$(git ls-files '*.py')
 
 
 GIT_COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")
