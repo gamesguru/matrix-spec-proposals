@@ -374,28 +374,31 @@ def _descends_from(
     extremity: ExtremityId,
     ancestor: ExtremityId,
     held: Mapping[ExtremityId, Branch],
-    visited: Optional[Set[ExtremityId]] = None,
 ) -> Optional[bool]:
-    """Prove ancestry from locally held resolve lists; None means incomplete."""
+    """Check reachability in the locally held resolves graph.
+
+    ``None`` means at least one reachable parent is missing locally. A shared
+    visited set makes reconverging ancestry graphs linear in their reachable
+    vertices and edges, without caching results that depend on a DFS stack.
+    """
     if extremity == ancestor:
         return True
-    if visited is None:
-        visited = set()
-    if extremity in visited:
-        return False
-    visited.add(extremity)
-    branch = held.get(extremity)
-    if branch is None:
-        return None
-    uncertain = False
-    for parent in branch.resolves:
-        if parent == ancestor:
+    pending = [extremity]
+    visited: Set[ExtremityId] = set()
+    incomplete = False
+    while pending:
+        current = pending.pop()
+        if current == ancestor:
             return True
-        result = _descends_from(parent, ancestor, held, visited.copy())
-        if result is True:
-            return True
-        uncertain = uncertain or result is None
-    return None if uncertain else False
+        if current in visited:
+            continue
+        visited.add(current)
+        branch = held.get(current)
+        if branch is None:
+            incomplete = True
+            continue
+        pending.extend(branch.resolves)
+    return None if incomplete else False
 
 
 def external_join_status(

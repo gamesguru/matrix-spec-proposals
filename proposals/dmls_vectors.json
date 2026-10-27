@@ -11,6 +11,12 @@
     "stale_key_rejected_symmetrically": true,
     "stale_nonbase_add_dropped_without_remove": true
   },
+  "ancestry_diamond": {
+    "cycles_terminate": true,
+    "diamond_depth": 32,
+    "diamond_join_status": "orphaned",
+    "incomplete_ancestry_remains_unknown": true
+  },
   "device_root_resolution_boundary": {
     "conflict_falls_back_to": "root-h1-g2",
     "linear_generation_2_installed": true,

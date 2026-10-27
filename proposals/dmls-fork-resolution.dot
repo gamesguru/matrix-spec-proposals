@@ -1,6 +1,6 @@
-digraph "DAG – dmls-fork-resolution\ndepth 1..6" {
+digraph "DAG - dmls-fork-resolution\ndepth 1..6" {
   rankdir=TB;
-  label="DAG – dmls-fork-resolution\ndepth 1..6";
+  label="DAG - dmls-fork-resolution\ndepth 1..6";
   labelloc=t;
   labeljust=c;
   fontsize=14;

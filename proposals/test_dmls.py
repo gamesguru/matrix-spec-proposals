@@ -36,6 +36,7 @@ from dmls_merge import (
     MembershipConflict,
     MissingBaseState,
     PrincipalDevice,
+    _descends_from,
     external_join_status,
     plan_merge,
     select_base,
@@ -614,6 +615,88 @@ def check_merge_invariants() -> dict:
     }
 
 
+def check_ancestry_diamond() -> dict:
+    """Exercise ancestry lookup on reconverging graphs and incomplete views."""
+    group_id = b"ancestry-diamond-test"
+    alice_leaf = LeafNode(b"alice:D1", b"alice-key", group_id=group_id)
+    carol_leaf = LeafNode(b"carol:D1", b"carol-key", source="commit", group_id=group_id)
+    alice_id = _mock_principal_of(alice_leaf).member_id
+    carol_id = _mock_principal_of(carol_leaf).member_id
+
+    join_root = _make_branch(
+        1,
+        10,
+        {carol_id: LeafRecord(carol_leaf, "external_commit")},
+        external_joiners=frozenset({carol_id}),
+    )
+    other_root = _make_branch(1, 11, {alice_id: LeafRecord(alice_leaf)})
+    state = DmlsMergeState()
+    state.observe_branch(join_root)
+    state.observe_branch(other_root)
+
+    previous = [join_root.extremity, other_root.extremity]
+    for layer in range(2, 34):
+        left_digest = layer * 2 + 1
+        right_digest = layer * 2 + 2
+        left = _make_branch(layer, left_digest, {alice_id: LeafRecord(alice_leaf)})
+        right = _make_branch(layer, right_digest, {alice_id: LeafRecord(alice_leaf)})
+        state.observe_merge(left, previous)
+        state.observe_merge(right, previous)
+        previous = [left.extremity, right.extremity]
+
+    tip = _make_branch(34, 250, {alice_id: LeafRecord(alice_leaf)})
+    state.observe_merge(tip, previous)
+    status = external_join_status(carol_id, join_root.extremity, state)
+    assert status is ExternalJoinStatus.ORPHANED
+
+    absent_ancestor = ExtremityId(99, b"z" * 32)
+    complete_tip = _make_branch(
+        35, 251, {alice_id: LeafRecord(alice_leaf)}, resolves=frozenset({tip.extremity})
+    )
+    complete_held = dict(state.held)
+    complete_held[complete_tip.extremity] = complete_tip
+    assert (
+        _descends_from(complete_tip.extremity, absent_ancestor, complete_held) is False
+    )
+
+    missing_parent = ExtremityId(36, b"y" * 32)
+    incomplete_tip = _make_branch(
+        35,
+        252,
+        {alice_id: LeafRecord(alice_leaf)},
+        resolves=frozenset({tip.extremity, missing_parent}),
+    )
+    incomplete_held = dict(state.held)
+    incomplete_held[incomplete_tip.extremity] = incomplete_tip
+    assert (
+        _descends_from(incomplete_tip.extremity, absent_ancestor, incomplete_held)
+        is None
+    )
+
+    # A cycle is finite to traverse; an unresolved parent still makes the
+    # ancestry result incomplete rather than falsely proving non-descent.
+    cycle_a_id = ExtremityId(37, bytes([1]) * 32)
+    cycle_b_id = ExtremityId(37, bytes([2]) * 32)
+    cycle_a = _make_branch(
+        37, 1, {alice_id: LeafRecord(alice_leaf)}, resolves=frozenset({cycle_b_id})
+    )
+    cycle_b = _make_branch(
+        37,
+        2,
+        {alice_id: LeafRecord(alice_leaf)},
+        resolves=frozenset({cycle_a_id, missing_parent}),
+    )
+    cycle_held = {cycle_a_id: cycle_a, cycle_b_id: cycle_b}
+    assert _descends_from(cycle_a_id, absent_ancestor, cycle_held) is None
+
+    return {
+        "diamond_depth": 32,
+        "diamond_join_status": status.value,
+        "incomplete_ancestry_remains_unknown": True,
+        "cycles_terminate": True,
+    }
+
+
 def check_00fc_leaf_binding() -> dict:
     """Require active 00FC identity and plan removal after device revocation."""
     principal = "@alice:example.org"
@@ -1039,6 +1122,10 @@ def test_merge_invariants() -> None:
     check_merge_invariants()
 
 
+def test_ancestry_diamond() -> None:
+    check_ancestry_diamond()
+
+
 def test_00fc_leaf_binding() -> None:
     check_00fc_leaf_binding()
 
@@ -1342,6 +1429,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "draft11_depths": check_draft11_depth_distribution(),
         "resolution_cost": check_resolution_and_wire_cost(),
         "merge_invariants": check_merge_invariants(),
+        "ancestry_diamond": check_ancestry_diamond(),
         "00fc_leaf_binding": check_00fc_leaf_binding(),
         "00fc_rotation_rejects_update": check_00fc_rotation_rejects_update(),
         "device_root_resolution_boundary": check_device_root_resolution_boundary(),
