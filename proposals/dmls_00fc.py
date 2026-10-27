@@ -86,6 +86,12 @@ class DeviceRootRegistry:
         elif root.user_epoch_height < current.user_epoch_height:
             raise UncertifiedDevice("device_root epoch height moved backwards")
         elif root.user_epoch_height == current.user_epoch_height:
+            if root.generation == current.generation:
+                if root == current:
+                    return current
+                raise UncertifiedDevice(
+                    "conflicting device_roots at the same epoch and generation"
+                )
             if root.generation != current.generation + 1:
                 raise UncertifiedDevice(
                     "device_root generation must advance by exactly one"

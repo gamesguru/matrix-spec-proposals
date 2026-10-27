@@ -39,6 +39,8 @@ from dmls_merge import (
     validate_update_other,
 )
 from dmls_tree import InvalidTree, LeafNode, ParentNode, RatchetTree, Rfc9420Tree
+from pid_cutover import Event as CutoverEvent
+from pid_cutover import resolve_root
 from pid_pdu import device_bundle
 
 HERE = Path(__file__).resolve().parent
@@ -666,6 +668,100 @@ def check_00fc_rotation_rejects_update() -> dict:
     return {"stale_key_rejected": True, "rotation_planned_remove": True}
 
 
+def check_device_root_resolution_boundary() -> dict:
+    """Bridge cutover output into DMLS without resolving room consensus here."""
+    principal = "@alice:example.org"
+    root0 = CutoverEvent(
+        "root-h0-g1",
+        (),
+        principal,
+        0,
+        user_epoch_height=0,
+        generation=1,
+    )
+    conflict_a = CutoverEvent(
+        "root-h0-g2-a",
+        (root0.eid,),
+        principal,
+        0,
+        user_epoch_height=0,
+        generation=2,
+        previous_root=root0.eid,
+    )
+    conflict_b = CutoverEvent(
+        "root-h0-g2-b",
+        (root0.eid,),
+        principal,
+        0,
+        user_epoch_height=0,
+        generation=2,
+        previous_root=root0.eid,
+    )
+    reanchor = CutoverEvent(
+        "root-h1-g1",
+        (root0.eid,),
+        principal,
+        0,
+        user_epoch_height=1,
+        generation=1,
+        previous_root=root0.eid,
+    )
+    events = {event.eid: event for event in (root0, conflict_a, conflict_b, reanchor)}
+    roots = (root0, conflict_a, conflict_b, reanchor)
+    signing_keys = {
+        root0.eid: b"0" * 32,
+        reanchor.eid: b"1" * 32,
+    }
+    registry = DeviceRootRegistry(master_keys={principal: b"m" * 32})
+
+    def install_resolved(event: CutoverEvent) -> DeviceRoot:
+        assert event.user_epoch_height is not None
+        assert event.generation is not None
+        return registry.install_root(
+            DeviceRoot(
+                principal=principal,
+                user_epoch_height=event.user_epoch_height,
+                generation=event.generation,
+                self_signing_key=signing_keys[event.eid],
+            )
+        )
+
+    initial = resolve_root((root0,), events, max_user_epoch_height=0)
+    assert initial is root0
+    active = install_resolved(initial)
+
+    # The resolver falls back to the last unambiguous root on a g2 conflict.
+    resolved_conflict = resolve_root(roots[:3], events, max_user_epoch_height=0)
+    assert resolved_conflict is root0
+    assert install_resolved(resolved_conflict) == active  # idempotent re-install
+    try:
+        registry.install_root(
+            DeviceRoot(
+                principal,
+                user_epoch_height=0,
+                generation=1,
+                self_signing_key=b"x" * 32,
+            )
+        )
+    except UncertifiedDevice:
+        pass
+    else:
+        raise AssertionError("registry accepted a conflicting same-generation root")
+    assert registry.roots[principal] == active
+
+    # A higher user_epoch_height re-anchors at generation 1 and supersedes h0.
+    resolved_reanchor = resolve_root(roots, events, max_user_epoch_height=1)
+    assert resolved_reanchor is reanchor
+    installed_reanchor = install_resolved(resolved_reanchor)
+    assert installed_reanchor.user_epoch_height == 1
+    assert installed_reanchor.generation == 1
+    return {
+        "conflict_falls_back_to": root0.eid,
+        "same_generation_conflict_rejected": True,
+        "reanchor_installed": reanchor.eid,
+    }
+
+
 def test_official_tree_math() -> None:
     build_official_tree_math_vectors()
 
@@ -696,6 +792,10 @@ def test_00fc_leaf_binding() -> None:
 
 def test_00fc_rotation_rejects_update() -> None:
     check_00fc_rotation_rejects_update()
+
+
+def test_device_root_resolution_boundary() -> None:
+    check_device_root_resolution_boundary()
 
 
 def write_vectors(vectors: dict) -> None:
@@ -741,6 +841,7 @@ def main() -> None:
         "merge_invariants": check_merge_invariants(),
         "00fc_leaf_binding": check_00fc_leaf_binding(),
         "00fc_rotation_rejects_update": check_00fc_rotation_rejects_update(),
+        "device_root_resolution_boundary": check_device_root_resolution_boundary(),
     }
     write_vectors(result)
     print(f"DMLS checks passed; wrote {OUTPUT_VECTORS.name}")
