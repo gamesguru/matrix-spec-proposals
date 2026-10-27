@@ -8,7 +8,8 @@
   "00fc_rotation_rejects_update": {
     "recertification_update_preserved": true,
     "revoked_member_removed": true,
-    "stale_key_rejected_symmetrically": true
+    "stale_key_rejected_symmetrically": true,
+    "stale_nonbase_add_dropped_without_remove": true
   },
   "device_root_resolution_boundary": {
     "conflict_falls_back_to": "root-h1-g2",
@@ -801,6 +802,8 @@
     "consuming_merge_status": "orphaned",
     "equivocated_extremities": 3,
     "losing_external_joiner": "orphaned_without_add",
+    "remove_update_conflict_order_independent": true,
+    "removed_member_not_resurrected": true,
     "selected_base": "0101010101010101010101010101010101010101010101010101010101010101",
     "unrelated_merge_status": "pending"
   },

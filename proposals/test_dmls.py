@@ -31,6 +31,7 @@ from dmls_merge import (
     IdentityMismatch,
     LeafRecord,
     MemberId,
+    MembershipConflict,
     MissingBaseState,
     PrincipalDevice,
     external_join_status,
@@ -498,6 +499,52 @@ def check_merge_invariants() -> dict:
         ExternalJoinStatus.ORPHANED
     )
 
+    # Remove/update conflicts are symmetric, including when the remover is
+    # selected as the base. The removed leaf is retained for comparison.
+    alice_gen1 = LeafNode(b"alice:D1", b"alice-key-1", generation=1, group_id=group_id)
+    alice_gen2 = LeafNode(b"alice:D1", b"alice-key-2", generation=2, group_id=group_id)
+    alice_member = _mock_principal_of(alice_gen1).member_id
+    remove_first = _make_branch(4, 1, {}, removed={alice_member: alice_gen1})
+    update_second = _make_branch(4, 2, {alice_member: LeafRecord(alice_gen2)})
+    update_first = _make_branch(4, 1, {alice_member: LeafRecord(alice_gen2)})
+    remove_second = _make_branch(4, 2, {}, removed={alice_member: alice_gen1})
+    for first, second in (
+        (remove_first, update_second),  # base is the remover
+        (update_first, remove_second),  # base is the updater
+    ):
+        try:
+            plan_merge(
+                [first.extremity, second.extremity],
+                {first.extremity: first, second.extremity: second},
+                group_id,
+                _mock_principal_of,
+            )
+        except MembershipConflict:
+            pass
+        else:
+            raise AssertionError("remove/update conflict depended on base ordering")
+
+    # A clean removal against the unchanged prior leaf succeeds whichever
+    # branch supplies the base, without resurrecting the member as an Add.
+    # Remove is only emitted when the selected base still holds the member.
+    remove_first = _make_branch(4, 1, {}, removed={alice_member: alice_gen1})
+    unchanged_second = _make_branch(4, 2, {alice_member: LeafRecord(alice_gen1)})
+    unchanged_first = _make_branch(4, 1, {alice_member: LeafRecord(alice_gen1)})
+    remove_second = _make_branch(4, 2, {}, removed={alice_member: alice_gen1})
+    for branches, base_has_member in (
+        ((remove_first, unchanged_second), False),
+        ((unchanged_first, remove_second), True),
+    ):
+        clean_remove = plan_merge(
+            [branch.extremity for branch in branches],
+            {branch.extremity: branch for branch in branches},
+            group_id,
+            _mock_principal_of,
+        )
+        assert alice_member not in clean_remove.members
+        assert clean_remove.adds == ()
+        assert (alice_member in clean_remove.removes) is base_has_member
+
     return {
         "equivocated_extremities": len(state.extremities),
         "selected_base": plan.base.commit_id.hex(),
@@ -505,6 +552,8 @@ def check_merge_invariants() -> dict:
         "losing_external_joiner": "orphaned_without_add",
         "unrelated_merge_status": ExternalJoinStatus.PENDING.value,
         "consuming_merge_status": ExternalJoinStatus.ORPHANED.value,
+        "remove_update_conflict_order_independent": True,
+        "removed_member_not_resurrected": True,
     }
 
 
@@ -728,10 +777,36 @@ def check_00fc_rotation_rejects_update() -> dict:
     assert revoked.removes == (member_id,)
     assert member_id not in revoked.members
     assert not revoked.update_other
+
+    # A stale leaf present only as a losing-branch Add is dropped without a
+    # Remove targeting a leaf that never existed in the selected base.
+    empty_base = Branch(
+        extremity=ExtremityId(1, b"e" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={},
+    )
+    stale_add_branch = Branch(
+        extremity=ExtremityId(1, b"f" * 32),
+        parent_transcript_hash=b"p" * 32,
+        members={member_id: LeafRecord(stale_gen2, "add")},
+    )
+    stale_add_plan = plan_with_device_roots(
+        [empty_base.extremity, stale_add_branch.extremity],
+        {
+            empty_base.extremity: empty_base,
+            stale_add_branch.extremity: stale_add_branch,
+        },
+        group_id,
+        registry,
+    )
+    assert stale_add_plan.members == {}
+    assert stale_add_plan.adds == ()
+    assert stale_add_plan.removes == ()
     return {
         "stale_key_rejected_symmetrically": True,
         "recertification_update_preserved": True,
         "revoked_member_removed": True,
+        "stale_nonbase_add_dropped_without_remove": True,
     }
 
 

@@ -229,29 +229,31 @@ def plan_with_device_roots(
             )
 
     removed = set(plan.removes)
-    removed.update(
+    inactive = {
         member_id
         for member_id, record in plan.members.items()
         if not registry.is_active(record.leaf)
-    )
-    if not removed:
+    }
+    if not inactive:
         return plan
+    base_members = held[plan.base].members
+    removed.update(inactive & set(base_members))
     return replace(
         plan,
         members={
             member_id: record
             for member_id, record in plan.members.items()
-            if member_id not in removed
+            if member_id not in inactive
         },
         update_other=tuple(
             (member_id, leaf)
             for member_id, leaf in plan.update_other
-            if member_id not in removed
+            if member_id not in inactive
         ),
         adds=tuple(
             (member_id, leaf)
             for member_id, leaf in plan.adds
-            if member_id not in removed
+            if member_id not in inactive
         ),
         removes=tuple(sorted(removed)),
     )

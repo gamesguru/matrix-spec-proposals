@@ -106,7 +106,9 @@ class Branch:
     # Retained to describe the common fork context; it is not a secret HMAC key.
     parent_transcript_hash: bytes
     members: Mapping[MemberId, LeafRecord]
-    removed: FrozenSet[MemberId] = frozenset()
+    # Retain the evicted leaf so concurrent removals can be compared with
+    # updates independently of which branch becomes the merge base.
+    removed: Mapping[MemberId, LeafNode] = field(default_factory=dict)
     external_joiners: FrozenSet[MemberId] = frozenset()
     resolves: FrozenSet[ExtremityId] = frozenset()
 
@@ -191,6 +193,23 @@ def _validated_members(
     return out
 
 
+def _validated_removed(
+    branch: Branch, group_id: bytes, principal_of: PrincipalOf
+) -> Dict[MemberId, LeafNode]:
+    out: Dict[MemberId, LeafNode] = {}
+    for member_id, leaf in branch.removed.items():
+        if principal_of(leaf).member_id != member_id:
+            raise IdentityMismatch(
+                "branch removed key disagrees with certified leaf identity"
+            )
+        if leaf.group_id != group_id:
+            raise GenerationError("removed leaf has the wrong group_id")
+        if member_id in branch.members:
+            raise MergeError("member cannot be both present and removed in one branch")
+        out[member_id] = leaf
+    return out
+
+
 def plan_merge(
     requested: Iterable[ExtremityId],
     held: Mapping[ExtremityId, Branch],
@@ -201,9 +220,11 @@ def plan_merge(
 
     The chosen base's tree indexing is retained. Updates are represented as
     UpdateOther operations against the member's identity, not by copying a
-    losing branch's leaf index. External joiners found only on non-base
-    branches are orphaned and deliberately omitted so callers can require a
-    fresh external commit rather than reuse their old LeafNode/KeyPackage.
+    losing branch's leaf index. Removals are compared symmetrically across all
+    held branches, including the base, using each branch's retained evicted
+    leaf. External joiners found only on non-base branches are orphaned and
+    deliberately omitted so callers can require a fresh external commit rather
+    than reuse their old LeafNode/KeyPackage.
     """
     requested_ids = tuple(set(requested))
     base = select_base(requested_ids, held)
@@ -212,40 +233,56 @@ def plan_merge(
         branch.extremity: _validated_members(branch, principal_of)
         for branch in branches
     }
+    removed_by_extremity = {
+        branch.extremity: _validated_removed(branch, group_id, principal_of)
+        for branch in branches
+    }
     base_members = members_by_extremity[base.extremity]
     merged = dict(base_members)
     update_ops: Dict[MemberId, LeafNode] = {}
     add_ops: Dict[MemberId, LeafNode] = {}
     remove_ops: Set[MemberId] = set()
     orphaned: Set[MemberId] = set()
+    evicted_members: Set[MemberId] = set()
+
+    # Compare every removal with every surviving copy, including removals on
+    # the selected base branch. This makes remove/update conflicts symmetric.
+    for branch in branches:
+        for member_id, removed_leaf in removed_by_extremity[branch.extremity].items():
+            for other in branches:
+                if other.extremity == branch.extremity:
+                    continue
+                other_record = members_by_extremity[other.extremity].get(member_id)
+                if other_record is None:
+                    continue
+                validate_update_other(
+                    removed_leaf,
+                    other_record.leaf,
+                    group_id,
+                    principal_of,
+                    require_newer=False,
+                )
+                if (
+                    other_record.leaf != removed_leaf
+                    and other_record.leaf.generation >= removed_leaf.generation
+                ):
+                    raise MembershipConflict(
+                        "concurrent removal/update needs an explicit protocol rule"
+                    )
+            evicted_members.add(member_id)
+            if member_id in base_members:
+                merged.pop(member_id, None)
+                remove_ops.add(member_id)
+                update_ops.pop(member_id, None)
 
     for branch in branches:
         if branch.extremity == base.extremity:
             continue
         branch_members = members_by_extremity[branch.extremity]
 
-        for member_id in branch.removed:
-            if member_id not in base_members:
-                continue
-            competing = [
-                members_by_extremity[other.extremity].get(member_id)
-                for other in branches
-                if other.extremity != branch.extremity
-            ]
-            if any(
-                record is not None
-                and record.leaf != base_members[member_id].leaf
-                and record.leaf.generation >= base_members[member_id].leaf.generation
-                for record in competing
-            ):
-                raise MembershipConflict(
-                    "concurrent removal/update needs an explicit protocol rule"
-                )
-            merged.pop(member_id, None)
-            remove_ops.add(member_id)
-            update_ops.pop(member_id, None)
-
         for member_id, record in branch_members.items():
+            if member_id in evicted_members:
+                continue
             base_record = base_members.get(member_id)
             is_external_join = (
                 member_id in branch.external_joiners
