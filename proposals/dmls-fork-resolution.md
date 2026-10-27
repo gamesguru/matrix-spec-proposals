@@ -54,10 +54,14 @@ For a member present in the base and a non-base branch:
 
 For every member removed on any requested branch, including the selected base,
 compare the removed leaf against every other requested branch that still has
-that member. Identity and group continuity MUST match. If another branch has a
-different leaf with generation greater than or equal to the removed leaf's
-generation, resolution MUST abort with `MembershipConflict`. Otherwise the
-removal wins over unchanged or older copies.
+that member, except copies introduced by an external commit. Identity and
+group continuity MUST match for ordinary member copies. If another branch has
+a different ordinary leaf with generation greater than or equal to the
+removed leaf's generation, resolution MUST abort with `MembershipConflict`.
+Otherwise the removal wins over unchanged or older copies. An external-commit
+join is discarded rather than treated as a competing `UpdateOther`; if the
+removal leaves that joiner absent from the result, the joiner is listed in
+`orphaned_external_joiners` and must retry against the post-merge state.
 
 If the member is present in the selected base, the merge plan emits a `Remove`
 and omits the member from its resulting membership. If the selected base already

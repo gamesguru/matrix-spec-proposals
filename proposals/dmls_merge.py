@@ -255,6 +255,13 @@ def plan_merge(
                 other_record = members_by_extremity[other.extremity].get(member_id)
                 if other_record is None:
                     continue
+                if (
+                    member_id in other.external_joiners
+                    or other_record.origin == "external_commit"
+                ):
+                    # External joins are discarded during merge; they are not
+                    # competing updates to the removed member.
+                    continue
                 validate_update_other(
                     removed_leaf,
                     other_record.leaf,
@@ -281,18 +288,18 @@ def plan_merge(
         branch_members = members_by_extremity[branch.extremity]
 
         for member_id, record in branch_members.items():
-            if member_id in evicted_members:
-                continue
             base_record = base_members.get(member_id)
             is_external_join = (
                 member_id in branch.external_joiners
                 or record.origin == "external_commit"
             )
             if is_external_join:
-                if base_record is None:
+                if base_record is None or member_id in evicted_members:
                     orphaned.add(member_id)
                 # The external commit's LeafNode is never copied into a merge.
                 # If the base already has this identity, its base LeafNode wins.
+                continue
+            if member_id in evicted_members:
                 continue
             if base_record is None:
                 existing = merged.get(member_id)

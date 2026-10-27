@@ -803,6 +803,7 @@
     "equivocated_extremities": 3,
     "losing_external_joiner": "orphaned_without_add",
     "remove_update_conflict_order_independent": true,
+    "removed_external_rejoin_orphaned": true,
     "removed_member_not_resurrected": true,
     "selected_base": "0101010101010101010101010101010101010101010101010101010101010101",
     "unrelated_merge_status": "pending"

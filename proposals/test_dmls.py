@@ -545,6 +545,60 @@ def check_merge_invariants() -> dict:
         assert clean_remove.adds == ()
         assert (alice_member in clean_remove.removes) is base_has_member
 
+    # A sibling external re-join is not a concurrent UpdateOther. The removal
+    # wins, while the discarded joiner is reported so it can retry at the tip.
+    external_alice = LeafNode(
+        b"alice:D1",
+        b"alice-external-key",
+        source="commit",
+        generation=2,
+        group_id=group_id,
+    )
+    stable_base = _make_branch(4, 1, {alice_member: LeafRecord(alice_gen1)})
+    remove_branch = _make_branch(4, 2, {}, removed={alice_member: alice_gen1})
+    external_rejoin = _make_branch(
+        4,
+        3,
+        {alice_member: LeafRecord(external_alice, "external_commit")},
+        external_joiners=frozenset({alice_member}),
+    )
+    rejoin_plan = plan_merge(
+        [stable_base.extremity, remove_branch.extremity, external_rejoin.extremity],
+        {
+            stable_base.extremity: stable_base,
+            remove_branch.extremity: remove_branch,
+            external_rejoin.extremity: external_rejoin,
+        },
+        group_id,
+        _mock_principal_of,
+    )
+    assert alice_member not in rejoin_plan.members
+    assert rejoin_plan.removes == (alice_member,)
+    assert rejoin_plan.adds == ()
+    assert rejoin_plan.orphaned_external_joiners == (alice_member,)
+
+    # With the remover selected as the base, the external re-join is still
+    # orphaned and no Remove targets a member the base no longer holds.
+    removal_base = _make_branch(4, 1, {}, removed={alice_member: alice_gen1})
+    external_second = _make_branch(
+        4,
+        2,
+        {alice_member: LeafRecord(external_alice, "external_commit")},
+        external_joiners=frozenset({alice_member}),
+    )
+    removal_plan = plan_merge(
+        [removal_base.extremity, external_second.extremity],
+        {
+            removal_base.extremity: removal_base,
+            external_second.extremity: external_second,
+        },
+        group_id,
+        _mock_principal_of,
+    )
+    assert alice_member not in removal_plan.members
+    assert removal_plan.removes == ()
+    assert removal_plan.orphaned_external_joiners == (alice_member,)
+
     return {
         "equivocated_extremities": len(state.extremities),
         "selected_base": plan.base.commit_id.hex(),
@@ -554,6 +608,7 @@ def check_merge_invariants() -> dict:
         "consuming_merge_status": ExternalJoinStatus.ORPHANED.value,
         "remove_update_conflict_order_independent": True,
         "removed_member_not_resurrected": True,
+        "removed_external_rejoin_orphaned": True,
     }
 
 
