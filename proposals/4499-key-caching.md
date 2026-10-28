@@ -518,34 +518,36 @@ protocol. Its guarantee is conditional:
 > evidence is available, independent of delivery order, cache refresh time,
 > restart or eviction.
 
-Local corroboration state and cache freshness are diagnostics. They MUST NOT
-change a verdict. The guarantee does **not** cover servers with conflicting
-First Seen Wins histories, missing evidence that never arrives, or state already
-finalized from an earlier verdict. First Seen Wins and first-observed
-`expired_ts` are local containment policies, not convergence mechanisms: two
-servers holding the same two conflicting responses can legitimately keep
-different winners.
+Local corroboration state is diagnostic. Cache freshness determines whether
+verification can complete, but cache history MUST NOT change the final verdict
+once sufficient evidence is available. The guarantee does **not** cover servers
+with conflicting First Seen Wins histories, missing evidence that never arrives,
+or state already finalized from an earlier verdict. First Seen Wins and
+first-observed `expired_ts` are local containment policies, not convergence
+mechanisms: two servers holding the same two conflicting responses can
+legitimately keep different winners.
 
 **Deferred verification.** Missing evidence is not an invalid signature and MUST
 NOT become a permanent rejection or cascade into rejecting dependent events. A
-server SHOULD record the event as _unresolved_, retain the reference to the
-evidence it needs, and retry through its normal admission path when that
-evidence arrives, including the events that depended on it. An unresolved event
-MUST NOT participate in room state or grant authority until it is resolved;
-implementations that accept unresolved events anyway (for example during a
-database migration) do so as a local policy, not a federation rule. This is
-distinct from soft failure, which is an authorization decision against current
-room state. Retry queues and rates MAY be bounded; a bound is a resource limit,
-not a verdict, and a server that discards an unresolved event has accepted a
-convergence limitation. Reversing events already accepted or definitively
-rejected is out of scope.
+server that retains the event MUST record it as _unresolved_, retain the
+reference to the evidence it needs, and MUST schedule it and the events that
+depend on it for re-evaluation through the normal admission path when that
+evidence arrives. An unresolved event MUST NOT participate in room state or
+grant authority until it is resolved; implementations that accept unresolved
+events anyway (for example during a database migration) do so as a local policy,
+not a federation rule. This is distinct from soft failure, which is an
+authorization decision against current room state. Retry queues and rates MAY be
+bounded; a bound is a resource limit, not a verdict, and a server that discards
+an unresolved event has accepted a convergence limitation. Reversing events
+already accepted or definitively rejected is out of scope.
 
 **Testing.** For non-conflicting evidence, tests SHOULD show that delivery
 order, temporary outages, restarts and cache eviction converge to the same
 verdicts and resolved state. For conflicting first-seen bindings, tests SHOULD
 assert the documented divergence and its diagnostics rather than convergence.
 Boundary tests SHOULD cover equality at `valid_until_ts` and `expired_ts`, and
-signature sets with several keys in every order.
+signature sets with several keys in every order. They SHOULD also assert that a
+bad signature alongside a missing or malformed key is unresolved, not invalid.
 
 Arrival-order-independent key authorization and retirement evidence require new
 room-version or member-key design; see
@@ -633,24 +635,27 @@ enforce the inclusive bound.
 signature outcomes, and servers MUST derive it the same way regardless of the
 order in which signatures or keys are examined:
 
-- **Verified**: at least one origin signature validates against a key that was
-  active at `T` under the rules above, with a response covering `T` where one is
-  required. Verified in-window outranks every other result for the same event.
-- **Invalid**: no signature verifies, and at least one signature failed
-  cryptographically against a key that was active at `T` with a covering
-  response (or in a room version that does not consult `valid_until_ts`), or a
-  signature or key body is malformed.
-- **Unresolved**: the verifier lacks the evidence to decide, for example no key
-  for the key ID, or only stale cached responses that cannot be refreshed and
-  fail to verify. Missing evidence is not a cryptographic failure.
+- **Verified**: every signer required by the room version's signature rules
+  validates against a key that was active at `T` under the rules above, with a
+  response covering `T` where one is required. This includes the origin signer
+  and any additional signer the room version requires; evaluating only one
+  origin signature is not sufficient. Verified in-window outranks every other
+  result for the same event.
+- **Invalid**: every required signer has usable evidence, and none validates; or
+  the event's signature material is malformed. A malformed fetched key response
+  is missing evidence, not proof that the event is invalid.
+- **Unresolved**: the verifier lacks usable evidence for at least one required
+  signer, for example no key for the key ID, a malformed fetched key response,
+  or only stale cached responses that cannot be refreshed. A failure alongside
+  an unresolved required signer is unresolved, not invalid, because the
+  unavailable key may still validate.
 
 A late success (against a stale response that could not be refreshed) outranks a
-late failure. Only a failure against a key that was active at `T` with a
-covering response is `Invalid`. Which corroboration a signature earns follows
-from its outcome and MUST NOT depend on iteration order. The treatment of
-non-canonical base64 (for example non-zero trailing bits) is a verdict-affecting
-decoding choice that implementations differ on; see
-[Open questions](#open-questions).
+late failure. Only a failure where every required signer has usable evidence is
+`Invalid`. Which corroboration a signature earns follows from its outcome and
+MUST NOT depend on iteration order. The treatment of non-canonical base64 (for
+example non-zero trailing bits) is a verdict-affecting decoding choice that
+implementations differ on; see [Open questions](#open-questions).
 
 `expired_ts` is not required to be less than or equal to the `valid_until_ts` in
 the same response. These timestamps have independent meanings, and a response
