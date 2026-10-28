@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDU layer and event-auth harness for MSCxxxx (room version tk.nutra.pid.12).
+"""PDU layer and event-auth harness for MSCxxxx (room version tk.nutra.cygnus.1).
 
 Implements: canonical JSON, room v12 redaction plus this MSC's additions (section 4.3),
 content hashes, reference hashes, event and room IDs, PDU signing, signer resolution
@@ -26,13 +26,13 @@ from typing import Dict, List, Optional, Set, Tuple, TypedDict, TypeVar
 import pid_ref as p
 from pid_ref import Invalid
 
-ROOM_VERSION = "tk.nutra.pid.12"
+ROOM_VERSION = "tk.nutra.cygnus.1"
 SERVER_EPOCH = "m.room.server_epoch"
 USER_EPOCH = "m.room.user_epoch"
 SERVER_SEAL = "m.room.server_seal"
 EPOCHS = (SERVER_EPOCH, USER_EPOCH)
-DEVICE_CERT_TAG = b"matrix-pid-device-cert-v1\x00"
-DEVICE_EVENT_TAG = b"matrix-pid-device-event-v1\x00"
+DEVICE_CERT_TAG = b"matrix-cygnus-device-cert-v1\x00"
+DEVICE_EVENT_TAG = b"matrix-cygnus-device-event-v1\x00"
 
 
 class DeviceCredentials(TypedDict):

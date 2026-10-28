@@ -38,8 +38,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 VERSION = 1
 KIND_SERVER = 1
 KIND_USER = 2
-TAG_COMMIT = b"matrix-pid-rot-v1\x00"
-TAG_LINK = b"matrix-pid-link-v1\x00"
+TAG_COMMIT = b"matrix-cygnus-rot-v1\x00"
+TAG_LINK = b"matrix-cygnus-link-v1\x00"
 ZERO32 = bytes(32)
 COMMON = struct.Struct(">BB32sQ32s32s")  # 106 bytes
 

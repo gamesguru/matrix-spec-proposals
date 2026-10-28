@@ -2,11 +2,11 @@
 
 Room version 12 made room IDs independent of server names
 ([MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291)). This
-proposal does the same for the principals inside a room. In a new room version,
-every server and every user is identified by the hash of the first link of an
-append-only, pre-rotated key chain, and the current tip of each chain is held as
-room state. Server names and user IDs stay exactly as they are everywhere
-outside the room's internal representation.
+proposal does the same for the principals inside a room. In a new room version
+(codenamed **Cygnus**), every server and every user is identified by the hash of
+the first link of an append-only, pre-rotated key chain, and the current tip of
+each chain is held as room state. Server names and user IDs stay exactly as they
+are everywhere outside the room's internal representation.
 
 Four problems motivate it:
 
@@ -71,15 +71,15 @@ cannot change an identity.
 
 <!-- markdownlint-disable MD013 -->
 
-| Offset | Field         | Size | Rule                                                                                              |
-| ------ | ------------- | ---- | ------------------------------------------------------------------------------------------------- |
-| 0      | `version`     | 1    | `0x01`                                                                                            |
-| 1      | `kind`        | 1    | `0x01` server, `0x02` user                                                                        |
-| 2      | `root`        | 32   | Zero at $h = 0$; $D_0$ otherwise                                                                  |
-| 34     | `height`      | 8    | `0` at genesis; parent height + 1                                                                 |
-| 42     | `prev`        | 32   | Zero at $h = 0$; $D_{h-1}$ otherwise                                                              |
-| 74     | `next_commit` | 32   | $C_h = \text{SHA-256}(\texttt{"matrix-pid-rot-v1\textbackslash 0"} \parallel K_{\text{rot},h+1})$ |
-| 106    | payload       | var  | §2.2 or §2.3                                                                                      |
+| Offset | Field         | Size | Rule                                                                                                 |
+| ------ | ------------- | ---- | ---------------------------------------------------------------------------------------------------- |
+| 0      | `version`     | 1    | `0x01`                                                                                               |
+| 1      | `kind`        | 1    | `0x01` server, `0x02` user                                                                           |
+| 2      | `root`        | 32   | Zero at $h = 0$; $D_0$ otherwise                                                                     |
+| 34     | `height`      | 8    | `0` at genesis; parent height + 1                                                                    |
+| 42     | `prev`        | 32   | Zero at $h = 0$; $D_{h-1}$ otherwise                                                                 |
+| 74     | `next_commit` | 32   | $C_h = \text{SHA-256}(\texttt{"matrix-cygnus-rot-v1\textbackslash 0"} \parallel K_{\text{rot},h+1})$ |
+| 106    | payload       | var  | §2.2 or §2.3                                                                                         |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -113,11 +113,11 @@ cannot change an identity.
 
 <!-- markdownlint-disable MD013 -->
 
-| Link           | Trailer  | Contents                                                                                                                                                          |
-| -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server genesis | 64 bytes | Signature by the body's `online_key` over $\texttt{"matrix-pid-link-v1\textbackslash 0"} \parallel B_0$ (proof of possession)                                     |
-| User genesis   | none     | A user genesis is authenticated by its hash. Who may extend it is fixed by `next_commit`.                                                                         |
-| Any $h > 0$    | 96 bytes | $K_{\text{rot},h}$ (32) $\parallel$ signature by $K_{\text{rot},h}$ over $\texttt{"matrix-pid-link-v1\textbackslash 0"} \parallel B_h \parallel K_{\text{rot},h}$ |
+| Link           | Trailer  | Contents                                                                                                                                                             |
+| -------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server genesis | 64 bytes | Signature by the body's `online_key` over $\texttt{"matrix-cygnus-link-v1\textbackslash 0"} \parallel B_0$ (proof of possession)                                     |
+| User genesis   | none     | A user genesis is authenticated by its hash. Who may extend it is fixed by `next_commit`.                                                                            |
+| Any $h > 0$    | 96 bytes | $K_{\text{rot},h}$ (32) $\parallel$ signature by $K_{\text{rot},h}$ over $\texttt{"matrix-cygnus-link-v1\textbackslash 0"} \parallel B_h \parallel K_{\text{rot},h}$ |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -259,20 +259,20 @@ C):
 ```json
 {
   "type": "m.room.user_epoch",
-  "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
-  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "state_key": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
+  "sender": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
   "content": {
     "status": "active",
     "links": [
-      "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN"
+      "AQIKXms8aCPazskczAXFIQ4d8Vgz8rQ8OmeFcQxjAyBC6gAAAAAAAAABCl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo649E4EjrjmhOanIHIuTLppWYxG7SWxBFrLHRhtQjhexG709vz38lJA2ZWzLBWXgKf3t9LrbRJCn8EWkbqkeTEAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQtyRd0w4wzGGK8ZO6MOJzxLDeTFpmz9Dap0bNCSlaaem79i4YumEN5sfrFdV8z8kYg0m5Fy466DasRnm58DfRYH"
     ],
     "height": 1,
-    "tip": "4NmoQEsSOYxuDH6Q-0spl_imKkwFjbByyLmSvPmiQQU",
-    "custodian": "~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo",
+    "tip": "qkRaVqEuuSOy44RI--RjJPtYM4B6bAMG3_kTyGPDYmc",
+    "custodian": "~EbvT2_PfyUkDZlbMsFZeAp_e30uttEkKfwRaRuqR5MQ",
     "display_user_id": "@alice:second.example.net",
     "master_key": "bjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs",
     "signer_links": [
-      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID"
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1X_O2HVJ_0X5Qxn2KAplUg_89nXNprGMHNy69KOtjdtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRRDEmMbnKpYv8QouxBnJrVvVlWT9cZ_Gi9Ode0mURfhnFMHqeE8qHdpX0CCZzeSq7MTuSJ7yTVB4urXrZ4o4sH"
     ]
   }
 }
@@ -285,20 +285,20 @@ current key rather than the key it had at genesis:
 ```json
 {
   "type": "m.room.server_epoch",
-  "state_key": "~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
-  "sender": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "state_key": "~soEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb0",
+  "sender": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
   "content": {
     "status": "active",
     "links": [
-      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA"
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACn43blzT6rgsVNzZYO7Q2Rty6Gui6qDEtLT9KTxg_8UIqI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3Jn2Q1TtCiz1ePkElNMfK781u9YMaFhnLO0hG8z6K_y2aSahTHRknkQ8MVLscIBbzf0LtD98Jfza5nXkVQuh_K0CQ"
     ],
     "height": 0,
-    "tip": "LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8",
+    "tip": "soEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb0",
     "online_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
     "server_name": "chat.example.org",
     "signer_links": [
-      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA",
-      "AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH"
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACn43blzT6rgsVNzZYO7Q2Rty6Gui6qDEtLT9KTxg_8UIqI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3Jn2Q1TtCiz1ePkElNMfK781u9YMaFhnLO0hG8z6K_y2aSahTHRknkQ8MVLscIBbzf0LtD98Jfza5nXkVQuh_K0CQ",
+      "AQGygRTH2GK15mgvH07AEn3j4YK5WsOSxdE6Qhi4ufwtvQAAAAAAAAABsoEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb01Nmw5cTdJ5i-8iyk2_ucSDxdQdO6gPdbzTa9bC_blH-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5SxA7F2pH-iNJh8RCmwbClk188UfWoteisDrefjnO4Wcxjg6D_r5fzgWl4cY8xqkAxfEuhqoj3hZQxNf3P2ZfkK"
     ]
   }
 }
@@ -316,14 +316,14 @@ room's tip to `parent` when the fork is above the tip.
 ```json
 {
   "type": "m.room.user_epoch",
-  "state_key": "@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4",
+  "state_key": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
   "sender": "@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0",
   "content": {
     "status": "burned",
     "fork_height": 1,
-    "parent": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
+    "parent": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4kBxguvojRXkm6JtORb1xDcBb37XlTZ9vN8bcmesKPLKBFMfYYrXmaC8fTsASfePhgrlaw5LF0TpCGLi5_C29AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
     "bridge": [],
-    "branch_a": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN",
+    "branch_a": "AQIKXms8aCPazskczAXFIQ4d8Vgz8rQ8OmeFcQxjAyBC6gAAAAAAAAABCl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo649E4EjrjmhOanIHIuTLppWYxG7SWxBFrLHRhtQjhexG709vz38lJA2ZWzLBWXgKf3t9LrbRJCn8EWkbqkeTEAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQtyRd0w4wzGGK8ZO6MOJzxLDeTFpmz9Dap0bNCSlaaem79i4YumEN5sfrFdV8z8kYg0m5Fy466DasRnm58DfRYH",
     "branch_b": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw"
   }
 }
@@ -442,17 +442,17 @@ The self-signing certificate is the canonical JSON object
 device certificate is
 `{"principal": sender, "device_id": device_id, "key": device_key}`. The master
 and self-signing signatures MUST verify under the ZIP-215 rules over the bytes
-`matrix-pid-device-cert-v1\0` followed by the respective certificate's canonical
-JSON. The master key MUST equal the key in the sender's `user_epoch` within
-`auth_events` (or the create event's user chain). The master key MUST certify
-the self-signing key, and the self-signing key MUST certify the device key.
-Private keys for all three levels MUST remain outside the custodian's control.
-An account MAY have multiple certified devices; each event carries the
+`matrix-cygnus-device-cert-v1\0` followed by the respective certificate's
+canonical JSON. The master key MUST equal the key in the sender's `user_epoch`
+within `auth_events` (or the create event's user chain). The master key MUST
+certify the self-signing key, and the self-signing key MUST certify the device
+key. Private keys for all three levels MUST remain outside the custodian's
+control. An account MAY have multiple certified devices; each event carries the
 certificate for the one device that signed it.
 
 The device signature is stored in `signatures[sender]["ed25519:" + device_id]`.
 It MUST verify under `device_key`, using the ZIP-215 rules, over
-`matrix-pid-device-event-v1\0` followed by the canonical room-version-N event
+`matrix-cygnus-device-event-v1\0` followed by the canonical room-version-N event
 signing object: the event after room-version-N redaction, with `event_id`,
 `signatures`, and `unsigned` removed. The signing object MUST include
 `device_certificate`. The room-version-N redaction algorithm MUST preserve this
@@ -707,7 +707,7 @@ cross-signing and device-key hierarchy. The holder of the rotation key supplies
 the next-key commitment, and the client supplies the public master key:
 
 ```http
-POST /_matrix/client/unstable/tk.nutra.pid/principal
+POST /_matrix/client/unstable/tk.nutra.cygnus/principal
 {
   "master_key": "<base64url Ed25519 public key>",
   "next_commit": "<base64url C_0>"
@@ -747,7 +747,7 @@ rotation, and rotations are rare.
 2. The client hands the link to the new server:
 
    ```http
-   POST /_matrix/client/unstable/tk.nutra.pid/principal/import
+   POST /_matrix/client/unstable/tk.nutra.cygnus/principal/import
    {
      "links": ["<base64url L_h>"],
      "revoked_device_ids": ["<device_id>", "…"]
@@ -791,8 +791,8 @@ again if its holder signs a link with a new `server_name`.
 2. _Client-Server API:_ The homeserver translates the authenticated account to
    its user principal, supplies the tip bundle (§9), verifies the client-built,
    device-signed event, and adds its custodian signature. On `/sync`, it returns
-   `display_user_id` and `unsigned["tk.nutra.name_verified"]`. This is not
-   transparent to clients: they must implement device certification and
+   `display_user_id` and `unsigned["tk.nutra.cygnus.name_verified"]`. This is
+   not transparent to clients: they must implement device certification and
    full-event signing.
 3. _The upgrade handshake:_ Room upgrades build on the MSC1501 predecessor
    model. An admin creates the new room version N room, with `creator_links` in
@@ -831,7 +831,7 @@ again if its holder signs a link with a new `server_name`.
 **Principal lookup.**
 
 ```http
-GET /_matrix/federation/unstable/tk.nutra.pid/principal[?user_id=@alice:example.org]
+GET /_matrix/federation/unstable/tk.nutra.cygnus/principal[?user_id=@alice:example.org]
 → { "principal": "~…" or "@…", "links": [ … ] }
 ```
 
@@ -917,7 +917,7 @@ by `/sync` or a persistent connection (for example a WebSocket), and fetches it
 on demand from:
 
 ```http
-GET /_matrix/client/unstable/tk.nutra.pid/tip_bundle/{room_id}
+GET /_matrix/client/unstable/tk.nutra.cygnus/tip_bundle/{room_id}
 ```
 
 The bundle holds the room's current forward extremities and the events a
@@ -951,7 +951,7 @@ a light client, MUST use assisted mode (below).
 #### Sending
 
 ```http
-PUT /_matrix/client/unstable/tk.nutra.pid/send_signed/{transaction_id}
+PUT /_matrix/client/unstable/tk.nutra.cygnus/send_signed/{transaction_id}
 ```
 
 The body is `{"event": <signed event>}`. The homeserver MUST verify the device
@@ -973,7 +973,7 @@ ID with different signed material MUST fail.
 A client that cannot build the envelope MAY ask the homeserver for a proposal:
 
 ```http
-POST /_matrix/client/unstable/tk.nutra.pid/event_draft
+POST /_matrix/client/unstable/tk.nutra.cygnus/event_draft
 ```
 
 The body contains `room_id` when applicable, `type`, `content`, an optional
@@ -1007,7 +1007,7 @@ protocol guarantee.
 
 - In room version N rooms, events and state carry principals. Clients render a
   user from the room's `m.room.user_epoch` for them: `display_user_id`, with
-  `unsigned["tk.nutra.name_verified"]` set by the server per §8.
+  `unsigned["tk.nutra.cygnus.name_verified"]` set by the server per §8.
 - Clients MUST key cross-signing trust to the principal, not to
   `display_user_id` or a legacy user ID, so verification survives a move.
 - When two principals in a room display the same user ID, clients MUST
@@ -1016,14 +1016,14 @@ protocol guarantee.
 - To invite, kick or ban by user ID, clients first resolve the principal:
 
   ```http
-  GET /_matrix/client/unstable/tk.nutra.pid/principal?user_id=…
+  GET /_matrix/client/unstable/tk.nutra.cygnus/principal?user_id=…
   ```
 
 - `m.mentions.user_ids` contains principals.
 - The next rotation private key is stored in secret storage under the name
-  `m.pid.rotation_key` and is also kept locally on at least one device the user
-  controls. Secret storage is hosted by the custodian; a client that has only
-  the server copy loses the key with the server.
+  `m.principal.rotation_key` and is also kept locally on at least one device the
+  user controls. Secret storage is hosted by the custodian; a client that has
+  only the server copy loses the key with the server.
 
 ## Potential issues
 
@@ -1461,24 +1461,25 @@ junk join today. Relays require a joined sender.
 
 <!-- markdownlint-disable MD013 -->
 
-| Stable (room version N)                      | Unstable (room version 12)                                      |
-| -------------------------------------------- | --------------------------------------------------------------- |
-| Room version `N`                             | `tk.nutra.pid.12` (unstable protocol identifier)                |
-| `m.room.server_epoch`                        | (same event type)                                               |
-| `m.room.user_epoch`                          | (same event type)                                               |
-| `creator_links` (in `m.room.create`)         | (same field)                                                    |
-| `custodian` (in `m.room.member`)             | (same field)                                                    |
-| `/_matrix/{client,federation}/v1/principal…` | `/_matrix/{client,federation}/unstable/tk.nutra.pid/principal…` |
-| `unsigned.name_verified`                     | (same field)                                                    |
-| Secret `m.pid.rotation_key`                  | (same secret name)                                              |
+| Stable (room version N)                      | Unstable (Cygnus)                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------ |
+| Room version `N`                             | `tk.nutra.cygnus.1`                                                |
+| `m.room.server_epoch`                        | (same event type)                                                  |
+| `m.room.user_epoch`                          | (same event type)                                                  |
+| `creator_links` (in `m.room.create`)         | (same field)                                                       |
+| `custodian` (in `m.room.member`)             | (same field)                                                       |
+| `/_matrix/{client,federation}/v1/principal…` | `/_matrix/{client,federation}/unstable/tk.nutra.cygnus/principal…` |
+| `unsigned.name_verified`                     | `unsigned["tk.nutra.cygnus.name_verified"]`                        |
+| Secret `m.principal.rotation_key`            | (same secret name)                                                 |
 
 <!-- markdownlint-enable MD013 -->
 
-Only the room-version identifier and the HTTP endpoint prefix differ between the
-two. The event types, event fields and secret name are unchanged.
+The room-version identifier, HTTP endpoint prefix, feature flag, and namespaced
+`unsigned` marker differ between the stable and unstable forms. The event types,
+other event fields, and secret name are unchanged.
 
-Servers advertise support with `"tk.nutra.pid": true` in `unstable_features` of
-`GET /_matrix/federation/v1/version`.
+Servers advertise support with `"tk.nutra.cygnus": true` in `unstable_features`
+of `GET /_matrix/federation/v1/version`.
 
 ## Dependencies
 
@@ -1516,17 +1517,17 @@ byte. Signed PDUs built from these links are in Appendix C.
 
 ### A.2 Commitments
 
-$C = \text{SHA-256}(\texttt{"matrix-pid-rot-v1\textbackslash 0"} \parallel K)$
+$C = \text{SHA-256}(\texttt{"matrix-cygnus-rot-v1\textbackslash 0"} \parallel K)$
 
 <!-- markdownlint-disable MD013 -->
 
 | Key                                     | $C$                                                                |
 | --------------------------------------- | ------------------------------------------------------------------ |
-| Server A rotation key 1                 | `99677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b` |
-| Server A rotation key 2                 | `10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6fa` |
-| Server B rotation key 1                 | `58dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452` |
-| Alice rotation key 1 (client-generated) | `70d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f` |
-| Alice rotation key 2                    | `8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0` |
+| Server A rotation key 1                 | `a7e376e5cd3eab82c54dcd960eed0d91b72e86ba2eaa0c4b4b4fd293c60ffc50` |
+| Server A rotation key 2                 | `35366c39713749e62fbc8b2936fee7120f175074eea03dd6f34daf5b0bf6e51f` |
+| Server B rotation key 1                 | `355ff3b61d527fd17e50c67d8a02995483ff3d9d7369ac6307372ebd28eb6376` |
+| Alice rotation key 1 (client-generated) | `38901c60bafa23457926e89b4e45bd710dc05bdfb5e54d9f6f37c6dc99eb0a3c` |
+| Alice rotation key 2                    | `3ae3d138123ae39a139a9c81c8b932e9a566311bb496c4116b2c7461b508e17b` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1541,19 +1542,19 @@ off   len  field            value
 0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
 0022    8  height           0000000000000000  (0)
 002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
-004a   32  next_commit      99677e8d8a0f865ae8712b2664529ba43f1c6b59b7c426725ce28208e5710f3b
+004a   32  next_commit      a7e376e5cd3eab82c54dcd960eed0d91b72e86ba2eaa0c4b4b4fd293c60ffc50
 006a   32  online_key       8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c
 008a    2  name_len         0010  (16)
 008c   16  server_name      "chat.example.org"
 body length 156; trailer length 64
 ```
 
-- Digest $D$: `2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef`
-- Principal: `~LEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8`
+- Digest $D$: `b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd`
+- Principal: `~soEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb0`
 - Trailer (signature):
-  `7efc42cbf67afbeb12bd0c48b518fd9682eb42b088ca0da0537f44ce6c8d7b241528c6207970b914af723a0cf0311fd4c9c4324ea2073e0797d54faa230f5e0c`
+  `d90d53b428b3d5e3e412534c7caefcd6ef5831a1619cb3b4846f33e8aff2d9a49a8531d1927910f0c54bb1c2016f37f42ed0fdf097f36b99d791542e87f2b409`
 - Full link, base64url:
-  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACZZ36Nig-GWuhxKyZkUpukPxxrWbfEJnJc4oII5XEPO4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnfvxCy_Z6--sSvQxItRj9loLrQrCIyg2gU39EzmyNeyQVKMYgeXC5FK9yOgzwMR_UycQyTqIHPgeX1U-qIw9eDA`
+  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACn43blzT6rgsVNzZYO7Q2Rty6Gui6qDEtLT9KTxg_8UIqI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3Jn2Q1TtCiz1ePkElNMfK781u9YMaFhnLO0hG8z6K_y2aSahTHRknkQ8MVLscIBbzf0LtD98Jfza5nXkVQuh_K0CQ`
 
 #### Server A rotation ($h = 1$, new online key)
 
@@ -1561,23 +1562,23 @@ body length 156; trailer length 64
 off   len  field            value
 0000    1  version          01
 0001    1  kind             01  (server)
-0002   32  root             2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+0002   32  root             b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
 0022    8  height           0000000000000001  (1)
-002a   32  prev             2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
-004a   32  next_commit      10a50f0889100a77ed2377714ca9ce13bb81820ec4650f73258bc63a59dca6fa
+002a   32  prev             b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
+004a   32  next_commit      35366c39713749e62fbc8b2936fee7120f175074eea03dd6f34daf5b0bf6e51f
 006a   32  online_key       ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1
 008a    2  name_len         0010  (16)
 008c   16  server_name      "chat.example.org"
 body length 156; trailer length 96
 ```
 
-- Digest $D$: `1e3dd962ed798fd42a00a413cbbb01a0297aa6e70936b4af2d0b407300ba63a8`
+- Digest $D$: `3b550534d12fe542d2ae09bfc3fefbfd52422b53633584bcd9e99123699e3e3e`
 - Trailer, revealed key:
   `8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394`
 - Trailer, signature:
   `01a38f9e6f8a14f7514defaa9fbab0272e896331d884990c12452dec558893f5d5957e0360792939ee04670b33c6a8a4f417422b75302e7ff32ce26fa321b307`
 - Full link, base64url:
-  `AQEsRWxJ7IGOI6kheOCzFoYX2laofIfVLVC_wN_5emDL7wAAAAAAAAABLEVsSeyBjiOpIXjgsxaGF9pWqHyH1S1Qv8Df-Xpgy-8QpQ8IiRAKd-0jd3FMqc4Tu4GCDsRlD3Mli8Y6Wdym-u1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5QBo4-eb4oU91FN76qfurAnLoljMdiEmQwSRS3sVYiT9dWVfgNgeSk57gRnCzPGqKT0F0IrdTAuf_Ms4m-jIbMH`
+  `AQGygRTH2GK15mgvH07AEn3j4YK5WsOSxdE6Qhi4ufwtvQAAAAAAAAABsoEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb01Nmw5cTdJ5i-8iyk2_ucSDxdQdO6gPdbzTa9bC_blH-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5SxA7F2pH-iNJh8RCmwbClk188UfWoteisDrefjnO4Wcxjg6D_r5fzgWl4cY8xqkAxfEuhqoj3hZQxNf3P2ZfkK`
 
 #### Server B genesis ($h = 0$)
 
@@ -1588,19 +1589,19 @@ off   len  field            value
 0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
 0022    8  height           0000000000000000  (0)
 002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
-004a   32  next_commit      58dbd82d4ac6e86a0e62fb49583141bf3c60fa657a2ea8f7085e72f2176e4452
+004a   32  next_commit      355ff3b61d527fd17e50c67d8a02995483ff3d9d7369ac6307372ebd28eb6376
 006a   32  online_key       d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737
 008a    2  name_len         0012  (18)
 008c   18  server_name      "second.example.net"
 body length 158; trailer length 64
 ```
 
-- Digest $D$: `fe27b973e651ddc96762e8f53e75ad6ee8a40056ec8fab28f18190cb60177c7a`
-- Principal: `~_ie5c-ZR3clnYuj1PnWtbuikAFbsj6so8YGQy2AXfHo`
+- Digest $D$: `11bbd3dbf3dfc949036656ccb0565e029fdedf4badb4490a7f045a46ea91e4c4`
+- Principal: `~EbvT2_PfyUkDZlbMsFZeAp_e30uttEkKfwRaRuqR5MQ`
 - Trailer (signature):
-  `68ada45e366bb9f20441a336d6227b410dea3ca8aa5836c91e5f97ad297718cb629381805a5b47bc704c321d2b00df1388e6d9c11c077a98e00c7641277e8203`
+  `510c498c6e72a962ff10a2ec419c9ad5bd59564fd719fc68bd39d7b499445f86714c1ea784f2a1dda57d02099cde4aaecc4ee489ef24d5078bab5eb678a38b07`
 - Full link, base64url:
-  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABY29gtSsboag5i-0lYMUG_PGD6ZXouqPcIXnLyF25EUtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRoraReNmu58gRBozbWIntBDeo8qKpYNskeX5etKXcYy2KTgYBaW0e8cEwyHSsA3xOI5tnBHAd6mOAMdkEnfoID`
+  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1X_O2HVJ_0X5Qxn2KAplUg_89nXNprGMHNy69KOtjdtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRRDEmMbnKpYv8QouxBnJrVvVlWT9cZ_Gi9Ode0mURfhnFMHqeE8qHdpX0CCZzeSq7MTuSJ7yTVB4urXrZ4o4sH`
 
 #### Alice genesis ($h = 0$, client-supplied commitment, custodian A)
 
@@ -1611,8 +1612,8 @@ off   len  field            value
 0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
 0022    8  height           0000000000000000  (0)
 002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
-004a   32  next_commit      70d0479337dd1cb0d93bc110c16475b9773aaef7bff453d7dea820aabc0b3f0f
-006a   32  custodian        2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+004a   32  next_commit      38901c60bafa23457926e89b4e45bd710dc05bdfb5e54d9f6f37c6dc99eb0a3c
+006a   32  custodian        b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
 00ab    2  uid_len          0017  (23)
@@ -1620,11 +1621,11 @@ off   len  field            value
 body length 196; trailer length 0
 ```
 
-- Digest $D$: `77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e`
-- Principal: `@d97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF4`
+- Digest $D$: `0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea`
+- Principal: `@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo`
 - Trailer: none
 - Full link, base64url:
-  `AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw0EeTN90csNk7wRDBZHW5dzqu97_0U9feqCCqvAs_DyxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw`
+  `AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4kBxguvojRXkm6JtORb1xDcBb37XlTZ9vN8bcmesKPLKBFMfYYrXmaC8fTsASfePhgrlaw5LF0TpCGLi5_C29AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw`
 
 #### Alice moves to server B ($h = 1$)
 
@@ -1632,11 +1633,11 @@ body length 196; trailer length 0
 off   len  field            value
 0000    1  version          01
 0001    1  kind             02  (user)
-0002   32  root             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+0002   32  root             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
 0022    8  height           0000000000000001  (1)
-002a   32  prev             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
-004a   32  next_commit      8dc13f1f5630164de168320dca52035b0ac2751c91947d2b43728f965863fbb0
-006a   32  custodian        fe27b973e651ddc96762e8f53e75ad6ee8a40056ec8fab28f18190cb60177c7a
+002a   32  prev             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
+004a   32  next_commit      3ae3d138123ae39a139a9c81c8b932e9a566311bb496c4116b2c7461b508e17b
+006a   32  custodian        11bbd3dbf3dfc949036656ccb0565e029fdedf4badb4490a7f045a46ea91e4c4
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
 00ab    2  uid_len          0019  (25)
@@ -1644,13 +1645,13 @@ off   len  field            value
 body length 198; trailer length 96
 ```
 
-- Digest $D$: `e0d9a8404b12398c6e0c7e90fb4b2997f8a62a4c058db072c8b992bcf9a24105`
+- Digest $D$: `aa445a56a12eb923b2e38448fbe46324fb5833807a6c0306dff913c863c36267`
 - Trailer, revealed key:
   `884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b`
 - Trailer, signature:
   `ed2c20ce415979d59f0e28b86680853119616d33d932b78dbaa3cac74258f0001551e6e655177547f00a9dd675faa68efffd33378ff51df674af560f6791220d`
 - Full link, base64url:
-  `AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6NwT8fVjAWTeFoMg3KUgNbCsJ1HJGUfStDco-WWGP7sP4nuXPmUd3JZ2Lo9T51rW7opABW7I-rKPGBkMtgF3x6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQvtLCDOQVl51Z8OKLhmgIUxGWFtM9kyt426o8rHQljwABVR5uZVF3VH8Aqd1nX6po7__TM3j_Ud9nSvVg9nkSIN`
+  `AQIKXms8aCPazskczAXFIQ4d8Vgz8rQ8OmeFcQxjAyBC6gAAAAAAAAABCl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo649E4EjrjmhOanIHIuTLppWYxG7SWxBFrLHRhtQjhexG709vz38lJA2ZWzLBWXgKf3t9LrbRJCn8EWkbqkeTEAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQtyRd0w4wzGGK8ZO6MOJzxLDeTFpmz9Dap0bNCSlaaem79i4YumEN5sfrFdV8z8kYg0m5Fy466DasRnm58DfRYH`
 
 ### A.4 Burn branch
 
@@ -1663,11 +1664,11 @@ a second time. It commits to the key with seed byte `23`.
 off   len  field            value
 0000    1  version          01
 0001    1  kind             02  (user)
-0002   32  root             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+0002   32  root             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
 0022    8  height           0000000000000001  (1)
-002a   32  prev             77def3f6810a2bb59e34a49092c5bc3f65fe2ce375b1e4331e999a41fecca45e
+002a   32  prev             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
 004a   32  next_commit      9b804e937f0995f2b495e56be300735d64760d6c023965d4bd4a55294ed5d55d
-006a   32  custodian        2c456c49ec818e23a92178e0b3168617da56a87c87d52d50bfc0dff97a60cbef
+006a   32  custodian        b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
 00ab    2  uid_len          0017  (23)
@@ -1720,7 +1721,7 @@ does not have, and are printed as `SPEC`.
 | 8   | T1 residual: same burn in a room still at the handover tip                          | accepted                                                                      |
 | 9   | T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge                    | resolved `$e2`                                                                |
 | 10  | T2 honest burn anchored on the common tip passes auth                               | accepted                                                                      |
-| 11  | T2 _draft_ rule: attacker wins (burn ignored as 'stale', grind wins tie-break)      | draft resolved `$x`; grind took 15 tries                                      |
+| 11  | T2 _draft_ rule: attacker wins (burn ignored as 'stale', grind wins tie-break)      | draft resolved `$x`; grind took 3 tries                                       |
 | 12  | T2 this MSC: burn is live, principal burned                                         | resolved `$hb`                                                                |
 | 13  | T2 this MSC, before any burn: freeze at common epoch                                | resolved `$c0`                                                                |
 | 14  | T2 freeze with only branch tips in conflicted set resolves to common ancestor       | resolved `$c0`                                                                |
@@ -1753,7 +1754,7 @@ stands in for the state-before check.
 
 | #   | Scenario                                                                       | Outcome                                                              |
 | --- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !8r1w-oOmrShLkDD8jMl1nLKmH8O_jRWbZEedcqhd6_E                    |
+| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY                    |
 | 2   | P1 create signed with the server's retired key is rejected                     | rejected: create not signed by creating server's current key         |
 | 3   | P1 a second genesis introduction for server A is rejected (already introduced) | rejected: genesis cannot have a parent                               |
 | 3a  | P1 malformed device certificate is rejected                                    | rejected: invalid base64url encoding                                 |
@@ -1894,24 +1895,24 @@ content hashes, redaction and reference hashes follow room version 12, with the
 redaction additions of §4.3. `origin_server_ts` values are fixed so the vectors
 are reproducible. The full PDUs are in `pid_pdu_vectors.json`.
 
-Room ID: `!8r1w-oOmrShLkDD8jMl1nLKmH8O_jRWbZEedcqhd6_E`
+Room ID: `!30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY`
 
 <!-- markdownlint-disable MD013 -->
 
 | #   | Step                                                | Type                  | Event ID                                       |
 | --- | --------------------------------------------------- | --------------------- | ---------------------------------------------- |
-| 1   | create                                              | `m.room.create`       | `$8r1w-oOmrShLkDD8jMl1nLKmH8O_jRWbZEedcqhd6_E` |
-| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$Aw2X4NNtITZwM_UbfzKXMBKrJhqRGOdl5Ao5A5vOOKA` |
-| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$sK9RPcvE0TwUfqX4vUtuorzS_TSlBAGxAJ2C6okX9L0` |
-| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$z4p5aiKa9xML7hrHQgBs6JQyY4q11UVZXssGSQWXAZ8` |
-| 5   | alice joins                                         | `m.room.member`       | `$ZSRvkA0wzYh_PCl_ExXNQSK9vP7D3qwHVm5PYIATCYg` |
-| 6   | join rules                                          | `m.room.join_rules`   | `$pfuNJMr49cvQZESoeI4HYNoC1DPu-bYeGM68IRizpkM` |
-| 7   | server ACL                                          | `m.room.server_acl`   | `$GCwOpbsNP4pSqpgFIHKpMhSLGnOLK6KKiafgwK6vTyY` |
-| 8   | message via A                                       | `m.room.message`      | `$bwsWZCgx9xdJPNiI_VLMc25HakEQXMRXdm-RxnWaG28` |
-| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$ARdk5iFYa40VBKAm-nm_8oAuf2wIBDmEcyIj1dBFXfA` |
-| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$XQGSrDnd-KJW5-hLUfSQeLiEW3KgdT5lF1TdC6fRNfQ` |
-| 11  | alice rebinds to B                                  | `m.room.member`       | `$h1oXlyZzdV77rJYuHCkgaCRJs66hxdVRKzmOwre5m9E` |
-| 12  | message via B                                       | `m.room.message`      | `$AjD87ZcR3dDZmJTK-5p6R8HztEmLlwCYmhMY8jcOEx4` |
+| 1   | create                                              | `m.room.create`       | `$30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY` |
+| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$j_tljUJSgN0jipQxkSkmfWN5J2r1KFpQGcA7sPe372w` |
+| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$snVG0EnnpFOf-mq0BsyDxpG1loccjewnXqupWd76KXw` |
+| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$fi3T31nHNiiYBgbqjRI6dSCQvMYG6gBQTYxFVoOFJLY` |
+| 5   | alice joins                                         | `m.room.member`       | `$C8i5Ge_hS22gMYJ787v2i-SpIKe2xT5-YrXrLhJVCVQ` |
+| 6   | join rules                                          | `m.room.join_rules`   | `$zFfd61SnHculdNRHz3GQsXsN7ImD7k_UZtvVmjyjuc4` |
+| 7   | server ACL                                          | `m.room.server_acl`   | `$93JPeeEvhC6SMdkndezvrSXqOeTUafA3pfmU9jx6CUI` |
+| 8   | message via A                                       | `m.room.message`      | `$Q5ktShqqQUYdK3OZseihIUJ2ktzL87JO_wq7ktgQecA` |
+| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$RTpi_hRBzIOkrHWXarwoa3tPRqwNlEQZzHsH4GVuVk0` |
+| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$o-WTeQ_Hr6A4T-y8Ylt-h9m2LV16IeKXIQv2KrFeCNo` |
+| 11  | alice rebinds to B                                  | `m.room.member`       | `$kcT9zzgpGObXP_1zWZ8_CB34NZrTidz4Wg2LaAArDDg` |
+| 12  | message via B                                       | `m.room.message`      | `$BXkrdLiSP578J-TcBTJKLVTHoYgEhN33tOiDFORGzMo` |
 
 <!-- markdownlint-enable MD013 -->
 
