@@ -511,7 +511,13 @@ never invoke it by itself.
 ### Convergence guarantees and non-goals
 
 This MSC is a cache-policy and evidence-retention proposal, not a key-authority
-protocol. Its guarantee is conditional:
+protocol. Policy-server signatures are not required event signatures under this
+MSC. They are checked separately under the room's policy rules, using the policy
+key from room state; they do not use server-key `valid_until_ts` freshness and
+do not contribute to these verification outcomes or server-key corroboration.
+Implementations MAY log, alert on, or report missing or invalid policy-server
+signatures according to those room-policy rules; this MSC does not require such
+diagnostics. The convergence guarantee below is conditional:
 
 > Servers that agree on the established key bindings, retirement evidence, room
 > version and events reach the same verification outcomes once the required
@@ -637,8 +643,9 @@ order in which signatures or keys are examined:
 
 - **Verified**: every signer required by the room version's signature rules
   validates against a key that was active at `T` under the rules above, with a
-  response covering `T` where one is required. This includes the origin signer
-  and any additional signer the room version requires; evaluating only one
+  response covering `T` where one is required. This includes the origin signer,
+  any event-ID-domain signature required by v1/v2 room versions, and any
+  restricted-join authorizer required by the room version; evaluating only one
   origin signature is not sufficient. Verified in-window outranks every other
   result for the same event.
 - **Invalid**: every required signer has usable evidence, and none validates; or
@@ -653,9 +660,12 @@ order in which signatures or keys are examined:
 A late success (against a stale response that could not be refreshed) outranks a
 late failure. Only a failure where every required signer has usable evidence is
 `Invalid`. Which corroboration a signature earns follows from its outcome and
-MUST NOT depend on iteration order. The treatment of non-canonical base64 (for
-example non-zero trailing bits) is a verdict-affecting decoding choice that
-implementations differ on; see [Open questions](#open-questions).
+MUST NOT depend on iteration order. Corroboration is tracked per signer key, not
+per event: a validated origin signature can corroborate the origin key even when
+a different required signer's key is stale and the event is therefore
+`Unresolved`. The treatment of non-canonical base64 (for example non-zero
+trailing bits) is a verdict-affecting decoding choice that implementations
+differ on; see [Open questions](#open-questions).
 
 `expired_ts` is not required to be less than or equal to the `valid_until_ts` in
 the same response. These timestamps have independent meanings, and a response
