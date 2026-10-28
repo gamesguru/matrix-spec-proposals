@@ -561,13 +561,12 @@ at `T`, and (2) the event signature cryptographically validates.
 A key is active at `T` as follows:
 
 - **Retired key** (it has an `expired_ts`): the key is active if and only if
-  `T < expired_ts`. `valid_until_ts` MUST NOT be consulted. A retired key was
-  active until its retirement, and the `valid_until_ts` last cached for it is
-  only a refresh deadline. Continuwuity and the current MSC use this strict
-  boundary. Synapse records `valid_until_ts = expired_ts` for retired keys and
-  accepts equality there, so this MSC is one millisecond stricter at
-  `expired_ts`; implementations MUST NOT rely on the exact boundary for
-  compatibility.
+  `T <= expired_ts`. `valid_until_ts` MUST NOT be used as a retirement bound.
+  Despite its name, `expired_ts` is inclusive for compatibility with Synapse and
+  Continuwuity: a key is unusable only when `T > expired_ts`. This aligns the
+  expiry equality convention, not every cache policy: Continuwuity also requires
+  its key response's `valid_until_ts` to cover `T`, while this proposal does not
+  impose that extra bound on retired keys.
 - **Unretired key, room version 5 or later**: an online verifier MUST hold a key
   response whose `valid_until_ts >= T`. If its cached response does not cover
   `T`, it MUST refresh the response, directly or via a notary, before treating
@@ -592,24 +591,43 @@ room version that uses `valid_until_ts`, when the cached response does not cover
 successful result as `verified_without_fresh_validity_response`. That result
 does not corroborate the key and is not a full protocol verification. A key with
 an `expired_ts` is instead bounded by that observed retirement timestamp: a
-successful signature before `expired_ts` is normal verification and MAY
+successful signature at or before `expired_ts` is normal verification and MAY
 corroborate the key.
 
 If the signature fails in this offline stale-cache situation, it is not by
 itself proof of forgery; the tool SHOULD record the event as unverified rather
 than rejecting it solely on that basis. This window covers an unretired key with
-`valid_until_ts < T` and a retired key with `valid_until_ts < T < expired_ts`. A
-successful signature from a retired key with `T < expired_ts` is normal
+`valid_until_ts < T` and a retired key with `valid_until_ts < T <= expired_ts`.
+A successful signature from a retired key with `T <= expired_ts` is normal
 verification and may corroborate; only the failure outcome is softened. For a
-retired key with `T < valid_until_ts`, the normal in-window failure rules apply.
-This offline exception does not apply to room versions 1–4, which do not use
-`valid_until_ts` as a cutoff, or to a key at or after its `expired_ts`, which is
+retired key with `T <= valid_until_ts`, the normal in-window failure rules
+apply. This offline exception does not apply to room versions 1–4, which do not
+use `valid_until_ts` as a cutoff, or to a key after its `expired_ts`, which is
 unusable.
 
 **Boundary conventions.** All of `origin_server_ts`, `valid_until_ts` and
 `expired_ts` are compared as integer milliseconds. A response covers `T` when
 `valid_until_ts >= T`, so equality is fresh, not stale. A retired key is usable
-for `T < expired_ts`, so equality at `expired_ts` is unusable.
+for `T <= expired_ts`, so equality at `expired_ts` is usable. Implementations
+MUST apply these inclusive boundaries exactly, without rounding or a grace
+period. For a retired key, the boundary conformance vectors are:
+
+<!-- markdownlint-disable MD013 -->
+
+| Event timestamp                             | Expected result for an otherwise valid signature                              |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `T < valid_until_ts` and `T <= expired_ts`  | Verified                                                                      |
+| `T == valid_until_ts` and `T <= expired_ts` | Verified; equality is fresh                                                   |
+| `valid_until_ts < T <= expired_ts`          | Verified; offline stale-cache failure handling applies if the signature fails |
+| `T == expired_ts`                           | Verified; equality is usable                                                  |
+| `T > expired_ts`                            | Key unusable, regardless of `valid_until_ts`                                  |
+
+<!-- markdownlint-enable MD013 -->
+
+Compatibility note: Synapse and current Continuwuity treat `T == expired_ts` as
+usable. Tuwunel at the time of writing does not apply `expired_ts` to event
+verification at all; that is a laxness bug, not the convention, and it SHOULD
+enforce the inclusive bound.
 
 **Verification outcomes and precedence.** An event has exactly one of three
 signature outcomes, and servers MUST derive it the same way regardless of the
