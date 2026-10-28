@@ -1096,7 +1096,8 @@ it only constrains that server's old-height events; it is not a room-wide fork
 barrier. A later-joining server would still need the old links or a defined
 checkpoint bundle and validation rule. These storage and proof mechanisms are
 out of scope for this version; the linear `verify_slice` behavior remains the
-baseline.
+baseline (see Appendix D for a detailed complexity and security evaluation of
+skip pointers and binary-lifting towers).
 
 [MSC2787](https://github.com/matrix-org/matrix-spec-proposals/pull/2787) and
 [MSC1228](https://github.com/matrix-org/matrix-spec-proposals/pull/1228) pursue
@@ -1918,3 +1919,82 @@ Room ID: `!30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY`
 
 The full create and co-signed user-event PDUs, including their in-band device
 certificates and signatures, are maintained in `pid_pdu_vectors.json`.
+
+<!-- markdownlint-disable -->
+
+## Appendix D: Analysis of non-linear chain acceleration (skip keys and MMRs)
+
+That math correction is completely right. I made a classic blunder: I assumed a
+node at height $h = 128$ could take a $+64$ jump to $192$, when under a
+single-pointer $s(h) = h \mathbin{\&} (-h)$ rule, $h = 128$ **only** has a
+$+128$ skip commitment (targeting $256$, which overshoots $200$).
+
+### 1. Why Single-Pointer $s(h) = h \mathbin{\&} (-h)$ Is $\Theta(\log^2 t)$
+
+When $s(128) = 128$ overshoots $t = 200$, the walker is forced to fall back to
+the $+1$ step ($128 \to 129$) where the lowest set bit resets to $s(129) = 1$,
+and must climb the binary ladder all over again
+($129 \to 130 \to 132 \to 136 \to 144 \to 160 \to 192$) just to add $64$:
+
+- Clearing or adding each set bit at bit-position $b$ requires climbing from
+  $2^0$ up to $2^{b-1}$, which costs $b + 1$ hops.
+- For $t = 2^m - 1$ (all $m$ bits set), the total hop count is:
+
+$$\sum_{b=1}^{m} b = \frac{m(m+1)}{2} = \Theta(\log^2 t)$$
+
+(And from $0 \to t = 2^m - 1$, $m$ initial climbs +
+$\sum_{b=1}^{m-1} b = \frac{m(m+1)}{2}$ hops, e.g.,
+$t = 31 \implies \frac{5 \times 6}{2} = 15$ hops; $t = 200 \implies 19$ hops;
+$t = 1{,}000{,}000 \implies 106$ hops).
+
+### 2. What True $O(\log(t - k))$ Requires (And What Still Breaks)
+
+To actually jump $128 \to 192 \to 200$ in $O(\log(t - k))$ hops, link $h$ must
+offer **all** power-of-two strides $2^0, 2^1, \dots, 2^{\nu_2(h)}$ (a full
+binary-lifting / skip-list tower at height $h$), not just the single maximal
+stride $h \mathbin{\&} (-h)$:
+
+- You can compress those $\le \nu_2(h)$ public-key commitments into a single
+  32-byte `skip_root` in the link body (e.g., a small Merkle root over the
+  $\le \log_2 h$ skip public keys for that link, adding a $\log_2 \log_2 t$ hash
+  proof to the witness).
+- However, the four deeper security problems flagged in the assessment remain
+  fatal to making this a drop-in substitute for `verify_slice`:
+
+1. **Full Endpoint Takeover on Skip-Key Compromise:** Because `verify_hop` lets
+   $L_k$'s skip key sign the entire target `L_t.body` directly (which includes
+   $L_t$'s new `custodian`, `online_key`, and `next_commit`), compromising a
+   retained skip key $K_{\text{skip}, k \to t}$ doesn't just skip
+   verification—it lets the attacker **mint a brand-new chain branch at height
+   $t$** with their own `next_commit` and custodian, hijacking the identity from
+   $t$ onward.
+
+2. **Shared-Seed Derivation Defeats Key Erasure:** Deriving `rot_sk(h)` and
+   `skip_sk(from_h, to_h)` deterministically from a static `secret_seed` means
+   nothing is ever forward-securely erased—stealing the seed (or keeping it
+   online to generate future skip witnesses) compromises the entire chain
+   history and future. True forward erasure requires generating independent
+   random keypairs (or advancing a one-way hash ratchet) and explicitly storing
+   the unconsumed private keys on disk until their target height is reached.
+
+3. **Unchecked Equivocation Surface:** If $K_{\text{skip}, 16 \to 32}$ signs
+   $L_{32}^{(A)}$ while the linear chain $16 \to 17 \to \dots \to 32$ arrives at
+   $L_{32}^{(B)} \neq L_{32}^{(A)}$, `00FC`'s Pass 0 (`resolve_pass0`) and
+   `auth_burn` only know how to compare linear chains and adjacent-parent forks
+   (`parent -> branch_a, branch_b`). They have no rule to detect or burn a
+   skip-vs-step fork unless both paths are expanded to find the first diverging
+   height $d$—which requires the full linear links anyway!
+
+4. **Chain-Length Reality in `00FC`:** Because `00FC` moved device keys out of
+   the user link chain into `m.room.device_root`, user and server chains only
+   advance on custodian changes or server-key rotations. At $t < 20$ links over
+   an identity's lifetime, linear `verify_slice` is faster, smaller, and
+   strictly more secure than carrying long-lived skip keys.
+
+### Verdict
+
+Keep `00FC` strictly on linear `verify_slice` as committed. Neither MMR pointers
+nor pre-committed skip keys can skip unvisited links on the wire without
+weakening `00FC`'s forward-secure key erasure and burn/equivocation invariants.
+
+<!-- markdownlint-enable -->

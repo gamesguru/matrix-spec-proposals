@@ -1,5 +1,15 @@
 # Journal / Ideas [2026]
 
+## Wed 28 Oct 2026
+
+- MSC00FC: Evaluation of non-linear skip pointers vs linear verification.
+  Retained strictly linear `verify_slice` (Appendix D) after confirming
+  single-pointer $s(h) = h \mathbin{\&} (-h)$ ladders are $\Theta(\log^2 t)$ and
+  pre-committed skip keys break forward-secure key erasure, equivocation
+  checking, and endpoint security.
+
+---
+
 ## Tue 27 Oct 2026
 
 TODO [draft]: `roomId` extensions: domain or abbreviation PREFIX tags and
