@@ -930,7 +930,9 @@ and MAY use compact encodings such as a bitmap over a previously sent event
 list. Those are transport choices; the client MUST resolve every ID it cites to
 a verified event it holds.
 
-_Building._ The client:
+#### Building
+
+The client:
 
 1. chooses `prev_events` from the bundle's extremities, and MUST include its
    device floor (below);
@@ -946,7 +948,7 @@ For room creation, `room_id`, `prev_events` and `auth_events` are absent as
 specified by the room version. A client that cannot resolve room state, such as
 a light client, MUST use assisted mode (below).
 
-_Sending._
+#### Sending
 
 ```http
 PUT /_matrix/client/unstable/tk.nutra.pid/send_signed/{transaction_id}
@@ -966,8 +968,9 @@ returns a fresh tip bundle with the error. Retrying a transaction with the same
 `transaction_id` and event MUST return the same event; reusing the transaction
 ID with different signed material MUST fail.
 
-_Assisted mode._ A client that cannot build the envelope MAY ask the homeserver
-for a proposal:
+#### Assisted mode
+
+A client that cannot build the envelope MAY ask the homeserver for a proposal:
 
 ```http
 POST /_matrix/client/unstable/tk.nutra.pid/event_draft
@@ -1071,6 +1074,29 @@ protocol guarantee.
 | Epoch events signed only by the principal or its custodian                                    | Leaves a stale room stuck with whatever was replayed into it until the principal itself shows up (Appendix B, P4).                                                                                                                                                                                 |
 
 <!-- markdownlint-enable MD013 -->
+
+### Future work: authenticated chain acceleration
+
+This version verifies each supplied chain slice link by link. An MMR inclusion
+proof or an unsigned jump pointer alone cannot replace that validation: it
+proves commitment to links, not that each intermediate pre-rotation commitment
+and signature was valid. A future succinct proof could permit fast-forwarding
+only if it proves every transition and binds the resulting accumulator root to
+the exact validated links and any derived taint data.
+
+A signed skip attestation would instead define a checkpoint trust model: it says
+that an authorized key holder endorses the jump, but does not independently
+prove the intermediate transitions. The designated rotation key is restricted to
+signing its link, so reusing it for skip attestations is outside this proposal;
+a separate skip key would require new authorization rules.
+
+Local storage compaction after a server has verified a chain prefix may be
+possible without changing link cryptography. The server seal is per signer, so
+it only constrains that server's old-height events; it is not a room-wide fork
+barrier. A later-joining server would still need the old links or a defined
+checkpoint bundle and validation rule. These storage and proof mechanisms are
+out of scope for this version; the linear `verify_slice` behavior remains the
+baseline.
 
 [MSC2787](https://github.com/matrix-org/matrix-spec-proposals/pull/2787) and
 [MSC1228](https://github.com/matrix-org/matrix-spec-proposals/pull/1228) pursue
