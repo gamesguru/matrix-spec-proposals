@@ -676,18 +676,14 @@ currently valid key while separately exercising historical PDU verification on
 old/expired keys in testMSC4499KeyHistoricalEventVerification and
 testMSC4499KeyLostKeyPublicationHistoricalVerification -->
 
-Servers MUST sanity-check `expired_ts` values in `old_verify_keys`. A future
-`expired_ts` (beyond a 5-minute clock-skew allowance) MUST be treated as
-malformed for that specific key entry, but MUST NOT poison the rest of the
-response payload. This should be uncommon, but servers must not use the key in
-this case. An `expired_ts` rejected as malformed under this check MUST NOT
-consume the first-assignment-wins slot described below: it is treated as if no
-`expired_ts` had been observed for that key ID yet, so a later, sanity-passing
-value from the same or a different response is free to become the first accepted
-assignment. Without this, an origin with a persistently bad clock would submit
-an invalid value first, permanently poison that key ID's `expired_ts` binding
-against every subsequent (valid) republication, and retirement metadata for that
-key could never be recorded at all.
+`expired_ts` is part of the origin-signed key response. Implementations MUST use
+the published integer value as the key's retirement bound and MUST NOT reject or
+reclassify it based on local-clock plausibility: two servers near a clock-skew
+boundary could otherwise disagree about the same signed response. A local
+implementation MAY log an implausible value, but MUST still apply the signed
+value. Structural problems (a missing or non-integer field, or a malformed
+response) follow the ordinary malformed-response rules; an integer that is
+merely surprising is not malformed.
 
 **`expired_ts` is first-assignment-wins, like the key body it retires.** A key
 observed active with no `expired_ts` yet, later republished in `old_verify_keys`
