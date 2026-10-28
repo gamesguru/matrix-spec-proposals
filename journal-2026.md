@@ -9,7 +9,7 @@ mandatory, cryptographic room version suffixes
 
 ## Mon 26 Oct 2026
 
-TODO [draft]: Mergeable rooms and Room upgrades as clones
+- Mergeable rooms and room-upgrade lifecycle (incorporated into MSC00DC)
 
 ---
 

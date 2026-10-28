@@ -34,6 +34,14 @@ suffer from systemic trade-offs:
    costs $O(S \cdot \log S)$ CPU, but that tax is on the order of a millisecond
    for realistic $S$ and isn't the load-bearing defect — local-only identity
    is.)
+4. **Lifecycle bursts and unpinnable roots:** Room upgrades create a replacement
+   room and re-establish replicated state and membership under a new `room_id`;
+   operators also want to present several overlapping rooms as one. Both are
+   bursty — an upgrade's re-join wave is thousands of state appends in a short
+   window, and a merge either materializes an $O(S)$ union or forces every read
+   to fan out. Delta chains make the burst worse: each new room starts a fresh
+   chain and pays the snapshot cliff again, and the store exposes no root that
+   can be pinned for rollback or undo.
 
 [MSC4500](4500-state-accumulators.md) introduces `LtHash16` as a wire-facing
 state accumulator. [MSC4511](4511-a-topological-metadata-query-api.md) sketches
@@ -339,6 +347,104 @@ from this bound, because reaching the comparison still requires materializing
 the state it was meant to avoid materializing. This is a storage-layer
 obligation on any engine adopting this proposal.
 
+### Room upgrades: burst cost and rollback
+
+Under [MSC1501](1501-room-version-upgrades.md), upgrading a room creates a fresh
+room with a new `room_id` and tombstones the predecessor. The server replicates
+power levels, join rules, topic and similar state into the successor, and every
+member joins again. Two costs follow, and only one of them is a storage cost:
+
+- **The replication and re-join burst** is a sequence of ordinary state appends.
+  Each costs $O(\log_{32} S)$ new nodes against a shared upper trie, with no
+  `MAX_STATE_DELTA_HOPS` snapshot and no delta-chain replay. For the
+  10,000-member, 200-server upgrade quantified in
+  [00FC §7](00FC-self-certifying-identities.md), that removes the periodic
+  $O(S)$ rewrite underneath the queue. It does not reduce the number of events,
+  their authorization cost, or their federation cost — a storage engine cannot
+  eliminate a federation backlog caused by event volume.
+- **The successor's state is not the predecessor's state.** Replicated entries
+  are new events in the new room: their event IDs commit to the new `room_id`,
+  and their `auth_events` must resolve inside it. Membership entries in
+  particular cannot be carried over, because a predecessor join event does not
+  authorize anything in the successor. A state map seeded from the predecessor
+  root would therefore answer `(type, state_key)` with events that are not in
+  the room, and would expose predecessor-only state (aliases, custom events, the
+  old `m.room.create`) that the successor never adopted.
+
+For those reasons, **an upgrade is not a copy-on-write clone of the predecessor
+root**, even though both roots are persistent. No leaf is shareable across the
+boundary, so no internal node is either. A lineage-scoped `structural_key` does
+not change this: it can make routing and internal digests comparable across
+rooms, but leaves whose `event_id` values differ still produce different
+subtrees, and the namespace separation described in Fast delta isolation is
+weakened for no storage benefit. Implementations SHOULD keep the default
+`room_id` key for upgrades and MUST NOT seed the successor's map with
+predecessor entries.
+
+What the persistent store can add is a cheap **rollback**. The predecessor root
+remains valid and immutable after the tombstone, so an operator can abandon a
+failed migration by switching reads back to it in $O(1)$, without replay or
+re-resolution. Implementations that reclaim the old root as soon as the
+tombstone is persisted give that up; the root must be pinned for at least the
+migration window. This is the upgrade-side analogue of the branch pins described
+under Garbage collection.
+
+### Room merging and $O(1)$ reversible undo
+
+Matrix deployments accumulate parallel or historical rooms among the same cohort
+(ad-hoc group chats, split migration rooms, topic-adjacent channels) that
+operators want to present as one conversation, with the ability to undo the
+merge if conflicts or side effects appear. The wire model does not define an
+in-place merge of distinct rooms: `room_id` and event IDs are immutable, a state
+event is only meaningful in the room named inside it, and MSC1501 lists
+server-side merging of old and new rooms as a dismissed solution. A local merged
+**view** is still useful, and persistent roots make it cheap and reversible.
+
+Unlike an upgrade, a merge view does not require the member rooms to share event
+IDs, so it can avoid materializing a union at all:
+
+- **Overlay root.** A small map of explicit conflict resolutions plus ordered
+  references to the member rooms' roots. A read checks the overlay first, then
+  each member root in priority order. Only conflicting keys are materialized.
+  The view's lattice is the highest-priority member's lattice, plus every
+  lower-priority entry whose key is not already present, with overlay winners
+  substituted. Walking the smaller member's entries and probing the others to
+  build the conflict set costs $O(S_{\text{small}} \cdot \log_{32} S)$; updates
+  to a member room remain $O(\log_{32} S)$ and are visible through the overlay
+  without rebuilding it.
+- **Materialized union root.** A flat HAMT over the union with a deterministic
+  conflict policy (for example, greatest `origin_server_ts`, then lowest event
+  ID). This costs one full pass over the union once, then $O(\log_{32} S)$ per
+  append. Every leaf must be re-inserted, because member tries are keyed and
+  routed in different namespaces and their subtrees are not comparable; there is
+  no cross-room subtree sharing to exploit. The union MUST use its own
+  merge-group `structural_key`, not any member's `room_id`, so its internal
+  digests are local to the view.
+
+The merged view's State Group ID is a local content identifier computed from the
+selected entries, not by taking a member's root digest: a two-room union is
+$\text{LtHash}(A)$ plus each entry of $B$ whose key is absent from $A$, with
+$A$'s contribution subtracted and the winner added for every conflicting key.
+Implementations MUST NOT advertise that value as an MSC4500 State Group ID: no
+other server can reproduce it without the same member set, priority order and
+conflict policy.
+
+**Undo.** Both forms are additive. The member roots are untouched and stay
+pinned while the merge exists, so undo is dropping the overlay or union root and
+restoring the previous root pointers — an $O(1)$ metadata change, not a data
+deletion. This is the same pinning discipline as branch-aware garbage collection
+(Trade-offs, below): the merged root and every member root behind it are
+retained roots for as long as undo remains possible. An implementation that
+rewrites a member root in place, or reclaims the merged root eagerly, cannot
+offer undo.
+
+**Limits.** A merged view is a local read convenience: it MUST NOT be used for
+event authorization, state resolution, or federation, and it MUST NOT disclose
+state from a member room to a user who could not already read that room. A merge
+that other servers accept as one room needs a room-version-level change — for
+example a multi-`predecessor` create event with cross-room state references —
+which is outside this proposal.
+
 ## Trade-offs
 
 Replacing legacy delta chains with a persistent HAMT introduces specific costs:
@@ -386,9 +492,11 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
   root changes its root pin, while deleting a zero-reference node recursively
   releases its child edges. An occasional multi-root reachability audit remains
   useful for detecting bookkeeping or crash-recovery errors, but need not be the
-  normal reclamation path. This is logical reclamation only: compacting sparse
-  pages, tombstones, append-only segments, or LSM levels is a separate backing-
-  store responsibility.
+  normal reclamation path. Root pins similarly protect a predecessor root kept
+  for upgrade rollback and the original room roots behind a reversible merge
+  view, neither of which is referenced by a live DAG edge. This is logical
+  reclamation only: compacting sparse pages, tombstones, append-only segments,
+  or LSM levels is a separate backing-store responsibility.
 - **Auth-chain sorting:** While this structure optimizes state resolution delta
   extraction, implementations must still fetch the auth-chain to topologically
   sort the isolated $\Delta$; the auth-chain difference is a DAG problem, not a
