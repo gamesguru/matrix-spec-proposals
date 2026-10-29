@@ -260,6 +260,14 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
 
    <!-- markdownlint-enable MD013 -->
 
+   A collision node is reached through the `nodemap` like any other child, so
+   for this table it is a *subtree*; its entries are its "reachable" entries,
+   with no further internal structure. An entry facing a collision node is
+   therefore a cross-kind slot, and two collision nodes in the same slot are
+   a subtree/subtree pair. Comparing two collision nodes MUST be a set
+   comparison on `(key, value)` pairs, never positional, since their entry
+   order is not meaningful (see Collision nodes, above).
+
    For two inlined entries in the same slot with different keys, both are
    reported (the $A$ entry in `removed`, the $B$ entry in `added`). With the
    same key and different values the key appears in both lists.
@@ -276,8 +284,11 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
    inefficiency: downstream consumers (forward repair, rollback, merge undo)
    would treat an untouched state key as modified. Instead, implementations
    MUST:
-   1. Enumerate every entry reachable under the subtree side, resolving
-      non-resident children as needed.
+   1. Visit every entry reachable under the subtree side, resolving
+      non-resident children as needed. This states the required result, not a
+      buffering requirement: an implementation MAY look up $k$ in the subtree
+      first ($O(\log_{32} S)$) and then stream the remaining entries straight
+      into the output, as long as the output is the same.
    2. Let $(k, v)$ be the lone entry on the other side. If the subtree contains
       exactly $(k, v)$ (same key **and** same value), the two cancel: emit
       nothing for $(k, v)$.
@@ -292,9 +303,15 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
    most one cancelled entry is itself in $\Delta$, so the enumeration is charged
    to $|\Delta|$.
 
-   An implementation that exceeds its maximum routing depth while descending
-   MUST return an error (see below) rather than truncate the walk. On a resolver
-   error the output lists are unspecified and MUST NOT be used.
+   **Errors.** Delta isolation has exactly two failure modes, and either MUST
+   abort the whole computation immediately and return an error to the caller;
+   an implementation MUST NOT return a partial or unverified delta:
+
+   - *Resolver failure:* a non-resident node cannot be fetched, or the fetched
+     node fails its integrity check against the digest that referenced it.
+   - *Depth exceeded:* the walk would descend past the maximum routing depth
+     (the same limit that makes insertion fail, below). A well-formed trie
+     cannot reach this; hitting it means corrupt input.
 
 The `structural_key` is the room's `room_id`: fully public, not a secret, and
 known in advance to anyone who can address the room at all (via invite, alias,
@@ -735,7 +752,7 @@ bugs). At a minimum the suite MUST cover:
    of subtree-vs-subtree recursion.
 8. **Non-resident children.** Cases 3–7 with the relevant subtrees reachable
    only through the resolver, including a resolver that fails (the call MUST
-   return an error, not a partial delta).
+   abort with an error per Errors above, not return a partial delta).
 9. **Collision nodes.** A collision node on one side and an entry or subtree on
    the other, and collision nodes on both sides with overlapping keys.
 10. **Canonical shape.** The same logical state built by insertion only and by
