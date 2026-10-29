@@ -324,8 +324,8 @@ def validate_server_acl(content: dict) -> None:
         for entry in entries:
             if entry.startswith("~"):
                 digest = principal_digest(entry)
-                if len(digest) != 32:
-                    raise Invalid("server ACL principal must encode 32 bytes")
+                if len(digest) != 32 or "~" + p.b64u(digest) != entry:
+                    raise Invalid("server ACL principal is not a canonical encoding")
 
 
 # --------------------------------------------------------------------------- room harness
@@ -2022,6 +2022,34 @@ def run():
             state_key="",
         ),
         False,
+    )
+    acl_entry = "~" + p.b64u(bytes([0xFB, 0xFF]) * 16)
+    C.accepts(
+        "P8 canonical principal encoding is accepted in server ACL",
+        validate_server_acl,
+        {"allow": [acl_entry], "deny": []},
+    )
+    malformed_acl_entries = [
+        ("padded principal encoding", acl_entry + "="),
+        ("42-character principal payload", acl_entry[:-1]),
+        ("44-character principal payload", acl_entry + "A"),
+        ("standard-base64 plus", acl_entry.replace("-", "+")),
+        ("standard-base64 slash", acl_entry.replace("_", "/")),
+    ]
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    final_index = alphabet.index(acl_entry[-1])
+    noncanonical_tail = acl_entry[:-1] + alphabet[final_index + 1]
+    malformed_acl_entries.append(("nonzero base64url trailing bits", noncanonical_tail))
+    for label, bad_entry in malformed_acl_entries:
+        C.rejects(
+            f"P8 rejects {label} in server ACL",
+            validate_server_acl,
+            {"allow": [bad_entry], "deny": []},
+        )
+    C.rejects(
+        "P8 principal_digest rejects padded input",
+        principal_digest,
+        acl_entry + "=",
     )
     return C, (R, vector_steps)
 

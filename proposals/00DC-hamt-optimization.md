@@ -44,14 +44,14 @@ suffer from systemic trade-offs:
    costs $O(S \cdot \log S)$ CPU, but that tax is on the order of a millisecond
    for realistic $S$ and isn't the load-bearing defect — local-only identity
    is.)
-4. **Lifecycle bursts and unpinnable roots:** Room upgrades create a replacement
-   room and re-establish replicated state and membership under a new `room_id`;
+4. **Lifecycle bursts and merge views:** Room upgrades create a replacement room
+   and re-establish replicated state and membership under a new `room_id`;
    operators also want to present several overlapping rooms as one. Both are
    bursty — an upgrade's re-join wave is thousands of state appends in a short
    window, and a merge either materializes an $O(S)$ union or forces every read
-   to fan out. Delta chains make the burst worse: each new room starts a fresh
-   chain and pays the snapshot cliff again, and the store exposes no root that
-   can be pinned for rollback or undo.
+   to fan out. Delta chains make the upgrade burst worse: each new room starts a
+   fresh chain and pays the snapshot cliff again. Persistent roots also make a
+   local merged view cheap to undo.
 
 [MSC4500](4500-state-accumulators.md) introduces `LtHash16` as a wire-facing
 state accumulator. [MSC4511](4511-a-topological-metadata-query-api.md) sketches
@@ -466,7 +466,7 @@ from this bound, because reaching the comparison still requires materializing
 the state it was meant to avoid materializing. This is a storage-layer
 obligation on any engine adopting this proposal.
 
-### Room upgrades: burst cost and rollback
+### Room upgrades: burst cost
 
 Under [MSC1501](1501-room-version-upgrades.md), upgrading a room creates a fresh
 room with a new `room_id` and tombstones the predecessor. The server replicates
@@ -500,14 +500,6 @@ weakened for no storage benefit. Implementations SHOULD keep the default
 `room_id` key for upgrades and MUST NOT seed the successor's map with
 predecessor entries.
 
-What the persistent store can add is a cheap **rollback**. The predecessor root
-remains valid and immutable after the tombstone, so an operator can abandon a
-failed migration by switching reads back to it in $O(1)$, without replay or
-re-resolution. Implementations that reclaim the old root as soon as the
-tombstone is persisted give that up; an implementation that wants this rollback
-must pin the root for at least the migration window. This is the upgrade-side
-analogue of the branch pins described under Garbage collection.
-
 ### Room merging and $O(1)$ reversible undo
 
 Matrix deployments accumulate parallel or historical rooms among the same cohort
@@ -528,9 +520,13 @@ IDs, so it can avoid materializing a union at all:
   The view's lattice is the highest-priority member's lattice, plus every
   lower-priority entry whose key is not already present, with overlay winners
   substituted. Walking the smaller member's entries and probing the others to
-  build the conflict set costs $O(S_{\text{small}} \cdot \log_{32} S)$; updates
-  to a member room remain $O(\log_{32} S)$ and are visible through the overlay
-  without rebuilding it.
+  build the conflict set costs $O(S_{\text{small}} \cdot \log_{32} S)$. New
+  conflicts that arise after the merge default to member priority order unless
+  an explicit overlay resolution is added. Each member-room update probes the
+  other $m-1$ member roots to detect newly shadowed keys. It subtracts the
+  lower-priority contribution and adds the winner (or restores the next
+  priority entry on deletion), for $O(m \cdot \log_{32} S)$ work; the overlay
+  need not be rebuilt.
 - **Materialized union root.** A flat HAMT over the union with a deterministic
   conflict policy (for example, greatest `origin_server_ts`, then lowest event
   ID). This costs one full pass over the union once, then $O(\log_{32} S)$ per
@@ -611,11 +607,11 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
   root changes its root pin, while deleting a zero-reference node recursively
   releases its child edges. An occasional multi-root reachability audit remains
   useful for detecting bookkeeping or crash-recovery errors, but need not be the
-  normal reclamation path. Root pins similarly protect a predecessor root kept
-  for upgrade rollback and the original room roots behind a reversible merge
-  view, neither of which is referenced by a live DAG edge. This is logical
-  reclamation only: compacting sparse pages, tombstones, append-only segments,
-  or LSM levels is a separate backing-store responsibility.
+  normal reclamation path. Root pins similarly protect the original room roots
+  behind a reversible merge view, which are not referenced by a live DAG edge.
+  This is logical reclamation only: compacting sparse pages, tombstones,
+  append-only segments, or LSM levels is a separate backing-store
+  responsibility.
 - **Auth-chain sorting:** While this structure optimizes state resolution delta
   extraction, implementations must still fetch the auth-chain to topologically
   sort the isolated $\Delta$; the auth-chain difference is a DAG problem, not a
@@ -735,10 +731,12 @@ lattice, not a substitute for it:
   lattice at the root, maintained independently.
   - **Local hardening (MAY):** a server that wants the attacker unable to
     precompute collisions for a room it has not yet joined MAY instead derive
-    `structural_key = blake3::derive_key("matrix:msc00dc:structural-key:v1",`
-    `server_secret || room_id)`. Because these digests are never compared across
-    servers, only across reloads of the same server, the secret MUST then be
-    persisted and stable across restarts: regenerating or rotating it on boot
+    `structural_key = blake3::derive_key(context, secret_and_room)` where
+    `context` is `"matrix:msc00dc:structural-key:v1"` and `secret_and_room` is
+    `server_secret || room_id`. Here `server_secret` is fixed at exactly 32
+    bytes to avoid ambiguous framing. Because these digests are never compared
+    across servers, only across reloads of the same server, the secret MUST then
+    be persisted and stable across restarts: regenerating or rotating it on boot
     invalidates every cached internal-node digest and routing path on disk,
     forcing a full rebuild before delta isolation can skip anything again. The
     structural key is local to node identity and routing, so this choice is not

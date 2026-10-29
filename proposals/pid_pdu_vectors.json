@@ -745,6 +745,46 @@
       "name": "P1 malformed principal entry in server ACL is rejected",
       "pass": true,
       "detail": "rejected: not a principal: ~*"
+    },
+    {
+      "name": "P8 canonical principal encoding is accepted in server ACL",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "P8 rejects padded principal encoding in server ACL",
+      "pass": true,
+      "detail": "rejected: not a principal: ~-__7__v_-__7__v_-__7__v_-__7__v_-__7__v_-_8="
+    },
+    {
+      "name": "P8 rejects 42-character principal payload in server ACL",
+      "pass": true,
+      "detail": "rejected: not a principal: ~-__7__v_-__7__v_-__7__v_-__7__v_-__7__v_-_"
+    },
+    {
+      "name": "P8 rejects 44-character principal payload in server ACL",
+      "pass": true,
+      "detail": "rejected: not a principal: ~-__7__v_-__7__v_-__7__v_-__7__v_-__7__v_-_8A"
+    },
+    {
+      "name": "P8 rejects standard-base64 plus in server ACL",
+      "pass": true,
+      "detail": "rejected: non-canonical base64url encoding"
+    },
+    {
+      "name": "P8 rejects standard-base64 slash in server ACL",
+      "pass": true,
+      "detail": "rejected: non-canonical base64url encoding"
+    },
+    {
+      "name": "P8 rejects nonzero base64url trailing bits in server ACL",
+      "pass": true,
+      "detail": "rejected: non-canonical base64url encoding"
+    },
+    {
+      "name": "P8 principal_digest rejects padded input",
+      "pass": true,
+      "detail": "rejected: not a principal: ~-__7__v_-__7__v_-__7__v_-__7__v_-__7__v_-_8="
     }
   ],
   "known_gaps": [

@@ -704,6 +704,9 @@ class NameBindingModel:
             for pair in self.seen.get(name, set())
         )
 
+    def admits_name_allow(self, name: str, principal: str) -> bool:
+        return self.state(name, principal) in {"verified", "formerly verified"}
+
 
 def report(checks: Checks) -> int:
     """Print results and known gaps; return the process exit status."""
@@ -781,13 +784,33 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
         "name-binding outage preserves contested and retries formerly verified",
         bindings.state("old.example", "P1") == "contested"
         and bindings.state("old.example", "P2") == "formerly verified"
-        and bindings.needs_reverification("old.example"),
+        and bindings.needs_reverification("old.example")
+        and not bindings.admits_name_allow("old.example", "P1")
+        and bindings.admits_name_allow("old.example", "P2"),
     )
     bindings.observe("old.example", "P1")
     C.expect(
         "name-binding successful recovery restores the earlier principal",
         bindings.state("old.example", "P1") == "verified"
-        and bindings.state("old.example", "P2") == "contested",
+        and bindings.state("old.example", "P2") == "contested"
+        and bindings.admits_name_allow("old.example", "P1")
+        and not bindings.admits_name_allow("old.example", "P2"),
+    )
+
+    single = NameBindingModel()
+    single.observe("single.example", "P3")
+    single.observe("single.example", None)
+    C.expect(
+        "name-binding single-pair outage preserves formerly-verified admission",
+        single.state("single.example", "P3") == "formerly verified"
+        and single.needs_reverification("single.example")
+        and single.admits_name_allow("single.example", "P3"),
+    )
+    single.observe("single.example", "P3")
+    C.expect(
+        "name-binding formerly verified pair recovers to verified on same result",
+        single.state("single.example", "P3") == "verified"
+        and single.admits_name_allow("single.example", "P3"),
     )
 
     # --- link layer --------------------------------------------------------

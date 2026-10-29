@@ -600,11 +600,12 @@ Let $U$ be the sender and $C$ the custodian in $U$'s `m.room.user_epoch` in
    - Denial is evaluated against $C_{\text{old}}$'s principal ID and the
      `server_name` in $C_{\text{old}}$'s `m.room.server_epoch` in `auth_events`.
    - A user refused here can still leave and rejoin under the room's normal join
-     rules. Rule 2 is what ends an old custodian's authority. Once $U$'s epoch
-     names a new custodian, the old one's events fail. Rule 4 is where room
-     policy gets a say. A user who moved can send nothing (rule 2) until a
-     rebind passes, and the rebind is checked against the ACL using only room
-     state.
+     rules.
+
+Rule 2 is what ends an old custodian's authority. Once $U$'s epoch names a new
+custodian, the old one's events fail. Rule 4 is where room policy gets a say. A
+user who moved can send nothing (rule 2) until a rebind passes, and the rebind
+is checked against the ACL using only room state.
 
 #### 5.6 `m.room.create`
 
@@ -636,13 +637,14 @@ Appendix C has this sequence as signed PDUs.
 
 In room version N, `m.room.server_acl` events may include principal entries
 alongside domain names. Any entry in `allow` or `deny` that begins with `~` is a
-principal identifier and MUST be formatted as `~` followed by the canonical,
-case-sensitive, unpadded URL-safe Base64 encoding of a 32-byte principal digest
-(43 encoded characters; 44 characters including `~`). An `m.room.server_acl`
-event containing an entry beginning with `~` that violates this format (e.g.
-wildcards like `~*` or invalid base64url characters) fails authorization and
-MUST be rejected. Other entries are server names and keep the room version 12
-wildcard semantics.
+principal identifier and MUST be the canonical encoding, verified by round-trip
+(formatted as `~` followed by the 43-character unpadded URL-safe Base64 encoding
+of a 32-byte principal digest, where re-encoding the decoded bytes matches the
+input string exactly). An `m.room.server_acl` event containing an entry
+beginning with `~` that violates this format (including non-canonical trailing
+bits, padding, standard Base64 characters `+` or `/`, incorrect length, or
+wildcards like `~*`) fails authorization and MUST be rejected. Other entries are
+server names and keep the room version 12 wildcard semantics.
 
 ### 6. State resolution
 
@@ -961,22 +963,29 @@ The origin name MUST equal a `server_name` in a validated branch of $P$ whose
 common prefix with $T$ reaches $T$ and whose matching link is at height at least
 $T$'s height. This permits a rename advancement to arrive under its new name
 before that room has processed the advancement, while excluding aliases from
-before the room's accepted tip. If no epoch tip exists, use genesis as $T$. The
+before the room's accepted tip. If no epoch tip exists, use the tip of the
+validated origin chain used for this ingress as $T$. The
 epoch event's restated name follows §4.1. An entry beginning with `~` is a
 principal identifier encoded as `~` followed by the canonical, unpadded
 base64url encoding of the 32-byte principal digest; matching is case-sensitive.
 The §5.7 event-auth rule rejects malformed principal entries. Other entries are
 server names and keep the room version 12 wildcard semantics.
 
-The federation transaction MAY include `origin_link_chains`, an array of
-complete ordered link arrays, each beginning at genesis and extending through a
-link that carries the origin name. A receiver may instead use locally held
-validated links, including links learned from epoch events or a lookup response;
-every link is verified against its predecessor and principal $P$. A receiver
-that already has validated history through $T$ needs no lookup before evaluating
-ingress. Links extending $T$ may arrive in the transaction or through the epoch
-advancement. Link source does not change authority: room state still determines
-the accepted tip and fork handling.
+The federation transaction MAY include `tk.nutra.cygnus.origin_link_chains`, an
+array of complete ordered link arrays, each beginning at genesis and extending
+through a link that carries the origin name. The origin SHOULD send this field
+only when it has reason to believe the receiver lacks its history, such as on
+first contact or just after a rename. Its serialized UTF-8 JSON value MUST NOT
+exceed 65,536 bytes in one transaction. A receiver may instead use locally held
+validated links, including links learned from epoch events or a lookup
+response; every link is verified against its predecessor and principal $P$. A
+receiver that already has validated history through $T$ needs no lookup before
+evaluating ingress. Links extending $T$ may arrive in the transaction or
+through the epoch advancement. Link source does not change authority: room
+state still determines the accepted tip and fork handling. If the chain bundle
+exceeds the size limit, the receiver can obtain the complete history through the
+principal lookup endpoint; first contact may be deferred if no complete
+history is available.
 
 - A `deny` entry matches if it matches $P$, $N$, or any `server_name` in any
   validated branch of $P$ the receiver has seen. Historical-name matching
@@ -1247,8 +1256,7 @@ it only constrains that server's old-height events; it is not a room-wide fork
 barrier. A later-joining server would still need the old links or a defined
 checkpoint bundle and validation rule. These storage and proof mechanisms are
 out of scope for this version; the linear `verify_slice` behavior remains the
-baseline (see Appendix D for a detailed complexity and security evaluation of
-skip pointers and binary-lifting towers).
+baseline (see Appendix D for the reasons).
 
 [MSC2787](https://github.com/matrix-org/matrix-spec-proposals/pull/2787) and
 [MSC1228](https://github.com/matrix-org/matrix-spec-proposals/pull/1228) pursue
@@ -1610,6 +1618,7 @@ junk join today. Relays require a joined sender.
 | `m.room.user_epoch`                          | (same event type)                                                  |
 | `creator_links` (in `m.room.create`)         | (same field)                                                       |
 | `custodian` (in `m.room.member`)             | (same field)                                                       |
+| (none)                                       | `tk.nutra.cygnus.origin_link_chains` (transaction metadata)        |
 | `/_matrix/{client,federation}/v1/principal…` | `/_matrix/{client,federation}/unstable/tk.nutra.cygnus/principal…` |
 | `unsigned.name_verified`                     | `unsigned["tk.nutra.cygnus.name_verified"]`                        |
 | Secret `m.principal.rotation_key`            | (same secret name)                                                 |
@@ -2061,81 +2070,11 @@ Room ID: `!30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY`
 The full create and co-signed user-event PDUs, including their in-band device
 certificates and signatures, are maintained in `pid_pdu_vectors.json`.
 
-<!-- markdownlint-disable -->
+## Appendix D: Linear link validation
 
-## Appendix D: Analysis of non-linear chain acceleration (skip keys and MMRs)
-
-That math correction is completely right. I made a classic blunder: I assumed a
-node at height $h = 128$ could take a $+64$ jump to $192$, when under a
-single-pointer $s(h) = h \mathbin{\&} (-h)$ rule, $h = 128$ **only** has a
-$+128$ skip commitment (targeting $256$, which overshoots $200$).
-
-### 1. Why Single-Pointer $s(h) = h \mathbin{\&} (-h)$ Is $\Theta(\log^2 t)$
-
-When $s(128) = 128$ overshoots $t = 200$, the walker is forced to fall back to
-the $+1$ step ($128 \to 129$) where the lowest set bit resets to $s(129) = 1$,
-and must climb the binary ladder all over again
-($129 \to 130 \to 132 \to 136 \to 144 \to 160 \to 192$) just to add $64$:
-
-- Clearing or adding each set bit at bit-position $b$ requires climbing from
-  $2^0$ up to $2^{b-1}$, which costs $b + 1$ hops.
-- For $t = 2^m - 1$ (all $m$ bits set), the total hop count is:
-
-$$\sum_{b=1}^{m} b = \frac{m(m+1)}{2} = \Theta(\log^2 t)$$
-
-(And from $0 \to t = 2^m - 1$, $m$ initial climbs +
-$\sum_{b=1}^{m-1} b = \frac{m(m+1)}{2}$ hops, e.g.,
-$t = 31 \implies \frac{5 \times 6}{2} = 15$ hops; $t = 200 \implies 19$ hops;
-$t = 1{,}000{,}000 \implies 106$ hops).
-
-### 2. What True $O(\log(t - k))$ Requires (And What Still Breaks)
-
-To actually jump $128 \to 192 \to 200$ in $O(\log(t - k))$ hops, link $h$ must
-offer **all** power-of-two strides $2^0, 2^1, \dots, 2^{\nu_2(h)}$ (a full
-binary-lifting / skip-list tower at height $h$), not just the single maximal
-stride $h \mathbin{\&} (-h)$:
-
-- You can compress those $\le \nu_2(h)$ public-key commitments into a single
-  32-byte `skip_root` in the link body (e.g., a small Merkle root over the
-  $\le \log_2 h$ skip public keys for that link, adding a $\log_2 \log_2 t$ hash
-  proof to the witness).
-- However, the four deeper security problems flagged in the assessment remain
-  fatal to making this a drop-in substitute for `verify_slice`:
-
-1. **Full Endpoint Takeover on Skip-Key Compromise:** Because `verify_hop` lets
-   $L_k$'s skip key sign the entire target `L_t.body` directly (which includes
-   $L_t$'s new `custodian`, `online_key`, and `next_commit`), compromising a
-   retained skip key $K_{\text{skip}, k \to t}$ doesn't just skip
-   verification—it lets the attacker **mint a brand-new chain branch at height
-   $t$** with their own `next_commit` and custodian, hijacking the identity from
-   $t$ onward.
-
-2. **Shared-Seed Derivation Defeats Key Erasure:** Deriving `rot_sk(h)` and
-   `skip_sk(from_h, to_h)` deterministically from a static `secret_seed` means
-   nothing is ever forward-securely erased—stealing the seed (or keeping it
-   online to generate future skip witnesses) compromises the entire chain
-   history and future. True forward erasure requires generating independent
-   random keypairs (or advancing a one-way hash ratchet) and explicitly storing
-   the unconsumed private keys on disk until their target height is reached.
-
-3. **Unchecked Equivocation Surface:** If $K_{\text{skip}, 16 \to 32}$ signs
-   $L_{32}^{(A)}$ while the linear chain $16 \to 17 \to \dots \to 32$ arrives at
-   $L_{32}^{(B)} \neq L_{32}^{(A)}$, `00FC`'s Pass 0 (`resolve_pass0`) and
-   `auth_burn` only know how to compare linear chains and adjacent-parent forks
-   (`parent -> branch_a, branch_b`). They have no rule to detect or burn a
-   skip-vs-step fork unless both paths are expanded to find the first diverging
-   height $d$—which requires the full linear links anyway!
-
-4. **Chain-Length Reality in `00FC`:** Because `00FC` moved device keys out of
-   the user link chain into `m.room.device_root`, user and server chains only
-   advance on custodian changes or server-key rotations. At $t < 20$ links over
-   an identity's lifetime, linear `verify_slice` is faster, smaller, and
-   strictly more secure than carrying long-lived skip keys.
-
-### Verdict
-
-Keep `00FC` strictly on linear `verify_slice` as committed. Neither MMR pointers
-nor pre-committed skip keys can skip unvisited links on the wire without
-weakening `00FC`'s forward-secure key erasure and burn/equivocation invariants.
-
-<!-- markdownlint-enable -->
+`00FC` retains linear `verify_slice` validation because chains stay short
+after device keys moved to `m.room.device_root`. A leaked skip key that signs a
+target link body permits endpoint takeover; retained skip keys defeat
+forward-secure erasure. Pass 0 and burns cannot detect a fork between skip and
+linear paths without expanding the intervening links. MMR proofs do not remove
+these constraints.
