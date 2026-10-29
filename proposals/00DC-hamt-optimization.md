@@ -2,18 +2,20 @@
 
 This proposal describes a non-normative local storage architecture leveraging a
 32-way Hash Array Mapped Trie (HAMT) combined with MSC4500's `LtHash16` state
-accumulators to accelerate Matrix state resolution. Nothing here is wire-facing:
-the structure is an implementation detail servers MAY adopt locally, never
-transmitted over federation, and it requires no change to MSC4511
-canonicalization or any other normative text.
+accumulators to accelerate Matrix state resolution. Except where this proposal
+restates MSC4500's obligations for the wire-facing `LtHash16` state-group root,
+nothing here is wire-facing: the structure is an implementation detail servers
+MAY adopt locally, never transmitted over federation, and it requires no change
+to MSC4511 canonicalization or any other normative text.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this
 document are to be interpreted as described in
 [RFC 2119](https://datatracker.ietf.org/doc/html/rfc2119) and
 [RFC 8174](https://datatracker.ietf.org/doc/html/rfc8174) when, and only when,
-they appear in all capitals. Because nothing here is wire-facing, these terms
-bind an implementation only to the extent that it claims to implement this
-structure; an implementation that does not adopt the HAMT is unaffected.
+they appear in all capitals. Because nothing here is wire-facing (except where
+this proposal restates MSC4500 obligations), these terms bind an implementation
+only to the extent that it claims to implement this structure; an implementation
+that does not adopt the HAMT is unaffected.
 
 ## Background
 
@@ -79,28 +81,34 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   logical content only — the bitmaps and the (key, digest) pairs they index —
   never over physical array layout. A reference layout may pack inlined entries
   from the front of a single backing array and child pointers from the back;
-  that packing choice must not leak into the digest, or independently-written
+  that packing choice MUST NOT leak into the digest, or independently-written
   implementations produce non-reproducible digests for identical content.
-- **Collision nodes:** Where the 5-bit hash-fragment path is exhausted and
-  distinct keys still collide, entries are held in a node with no intrinsic
-  ordering. Its digest contribution MUST use a fixed canonical ordering (e.g.
-  sort by raw key bytes) — an unordered digest is nondeterministic and breaks
-  reproducibility across reloads (and, for the optional unkeyed variant below,
-  across implementations too). Implementing collision nodes is OPTIONAL: an
-  implementation MAY instead reject a full-depth collision with an explicit
-  error at build and mutation time. Reaching full depth takes on the order of
-  $2^{256}$ hash work (see Fast delta isolation), so rejection is safe in
-  practice. Where it does so, no collision node ever exists, and every rule
-  below that mentions one is vacuous for that implementation.
+- **Collision nodes:** Where the 5-bit hash-fragment path is exhausted (at
+  maximum depth $\lceil 256 / 5 \rceil = 52$ levels) and distinct keys still
+  collide, entries are held in a node with no intrinsic ordering. Its digest
+  contribution MUST use a fixed canonical ordering (e.g. sort by raw key bytes)
+  — an unordered digest is nondeterministic and breaks reproducibility across
+  reloads (and, for the optional unkeyed variant below, across implementations
+  too). Implementing collision nodes is optional: an implementation MAY instead
+  reject a full-depth collision with an explicit error at build and mutation
+  time. Because `structural_key` is public (`room_id`) and an attacker can
+  choose state keys, forcing full-depth exhaustion is a birthday collision
+  search costing about $2^{128}$ hash evaluations (see Fast delta isolation),
+  not a $2^{256}$ second-preimage attack. Rejecting a collision means the
+  resulting state group cannot be persisted locally, wedging the room on that
+  server (a local liveness failure). Because $2^{128}$ remains computationally
+  infeasible, this liveness risk is accepted as an implementation trade-off.
+  Where an implementation rejects collisions, no collision node ever exists, and
+  every rule below that mentions one is vacuous for that implementation.
 - **State-group root:** MUST cache the true, unkeyed `LtHash16` lattice for the
   entire state group — this is the wire-facing accumulator MSC4500 defines, and
   it is what makes the root reproducible across servers and safe to use as the
   deterministic State Group ID (below). It is maintained independently of
-  whatever digest scheme internal nodes use for subtree skipping: a keyed or
-  otherwise server-local value at the root would not be comparable to another
-  server's accumulator, which would defeat the point of building this structure
-  on top of MSC4500. Implementations SHOULD also cache a 32-byte
-  `BLAKE3-256(lattice)` alongside it — the collapse of the
+  whatever digest scheme internal nodes use for subtree skipping. The root MUST
+  NOT be derived from structural hashes: a keyed or otherwise server-local value
+  would not be comparable to another server's accumulator, which would defeat
+  the point of building this structure on top of MSC4500. Implementations SHOULD
+  also cache a 32-byte `BLAKE3-256(lattice)` alongside it — the collapse of the
   `msc4500:lthash16:blake3:v1` profile (see Dependencies), so this introduces no
   new primitive beyond that profile — so the common-case root comparison is a
   cheap fixed-width equality check rather than a 2048-byte one, while the full
@@ -234,7 +242,7 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
    The root is a deliberate exception to the default keyed scheme, not an
    oversight: under the default variant every other level compares keyed 256-bit
    hashes, but the root always compares the mandatory unkeyed lattice, because
-   the root's comparison must be reproducible across servers (it is the State
+   the root's comparison MUST be reproducible across servers (it is the State
    Group ID) while internal-node comparisons never leave the local server.
    Applied at the root, this is the $O(1)$ whole-state-map convergence check
    described above, and implementations SHOULD compare the cached
@@ -305,63 +313,80 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
       includes an entry with key $k$ but a different value, which is what makes
       a changed value appear in both lists.
 
-   This costs no more than the bound above. Every subtree entry other than at
-   most one cancelled entry is itself in $\Delta$, so the enumeration is charged
-   to $|\Delta|$.
+   Under the canonicality invariant (no single-entry subtrees), every subtree
+   entry other than at most one cancelled entry is itself in $\Delta$, so the
+   enumeration is charged to $|\Delta|$. Non-canonical input is a malformed node
+   (see Errors below), so the bound is never at risk.
 
-   **Errors.** Delta isolation has exactly two failure modes, and either MUST
+   **Errors.** Delta isolation has three failure modes, and any of them MUST
    abort the whole computation immediately and return an error to the caller; an
    implementation MUST NOT return a partial or unverified delta:
-   - _Resolver failure:_ a non-resident node cannot be fetched, or the fetched
-     node fails its integrity check against the digest that referenced it. The
-     resolver is responsible for that check: it MUST recompute the node's digest
-     from the fetched bytes and reject a mismatch with the requested digest,
-     because the walk trusts whatever node the resolver returns. A resolver that
-     skips the check can make step 2 skip a subtree that actually differs.
-   - _Depth exceeded:_ the walk would descend past the maximum routing depth
-     (the same limit that makes insertion fail, below). A well-formed trie
-     cannot reach this; hitting it means corrupt input.
+   - _Resolver or integrity failure:_ a non-resident node cannot be fetched, or
+     the fetched node fails its integrity check. The resolver MUST recompute the
+     node's structural BLAKE3 digest from its canonical contents and reject a
+     mismatch with the structural digest requested by the parent. This is not
+     the root's `BLAKE3-256(lattice)` collapse: the parent pointer names the
+     structural node digest. This check ensures the walk emits entries from the
+     node the parent actually references, rather than from different or corrupt
+     bytes.
+   - _Malformed node:_ the decoded node violates the format or canonicality
+     rules, including overlapping `datamap` and `nodemap` bits, bitmap popcounts
+     that disagree with packed-array lengths, or a subtree containing fewer than
+     two entries where canonicality requires collapse. Treat malformed nodes as
+     integrity failures; do not attempt a best-effort diff.
+   - _Depth exceeded:_ the walk would descend beyond the 52 routing levels
+     supported by a 256-bit hash and 5-bit fragments (the same limit that makes
+     insertion fail, below). A well-formed trie cannot reach this; hitting it
+     means corrupt input.
 
-The `structural_key` is the room's `room_id`: fully public, not a secret, and
-known in advance to anyone who can address the room at all (via invite, alias,
-or the room directory). This is a deliberate choice: it gives every server
-processing the same room the same namespace with no key distribution or rotation
-problem, at the cost of not hiding the namespace from a prospective attacker
-before they join or observe the room. This is safe for HAMT routing because
-BLAKE3-256 provides 128-bit collision resistance: finding a pair of distinct
-keys that agree on the first $5k$ routing bits is a birthday search costing
-about $2^{(5k/2)}$ hash evaluations, up to the $2^{128}$ work needed for a full
-256-bit collision. Full-depth exhaustion is computationally infeasible, but a
-shallow-prefix collision is substantially cheaper than matching a fixed key's
-prefix. The threat model assumes (1) the key is per-room, so a precomputed
-collision set for one room does not transfer to another; and (2) implementations
-locally hash keys against the namespace's structural_key before routing, rather
-than accepting unkeyed wire-derived routing hashes. Because the key is public
-and fixed to `room_id`, an attacker who already knows the target room can
-precompute a shallow-prefix collision set for it in advance — the per-room
-keying stops that work from being reused against other rooms, it does not
-prevent a targeted attacker from grinding a few extra levels of depth against a
-single chosen room. That residual cost (seconds of compute for a handful of
-levels, per the $2^{(5k)}$ bound above) is accepted as out of scope: full-depth
-exhaustion remains infeasible, and if this bound becomes reachable in practice,
-it is a server-side rate-limiting or admission problem, not something later
-versions of this key scheme are expected to close. No such rate-limiting or
-admission control is specified or implemented by this proposal or its reference
-implementation — this is an explicitly open operational concern for homeserver
-deployments, not a solved mitigation this spec is deferring to. If maximum depth
+The `structural_key` is the room's `room_id`: public and known to anyone who can
+address the room. It gives every server processing the same room the same
+namespace without key distribution or rotation. It provides no secrecy against
+an attacker targeting that room. Implementations derive routing hashes by
+hashing each key in the `structural_key` namespace; they MUST NOT accept a
+wire-supplied routing hash in place of hashing the state key locally.
+
+With a 256-bit BLAKE3 routing hash and 5-bit fragments, the maximum depth is 52
+levels: 51 levels consume 255 bits and the last consumes the remaining bit.
+Finding two attacker-chosen keys that collide across all 256 routing bits is a
+birthday search of about $2^{128}$ hash evaluations, not a second-preimage
+search of $2^{256}$. A shorter shared prefix costs about $2^{(5k/2)}$ work for
+$k$ full 5-bit levels, subject to the final partial level. While a short
+collision prefix does not cause a rejection, it inflates per-key write
+amplification and cross-kind enumeration depth; mitigating targeted prefix
+grinding via rate-limiting or admission control remains an open operational
+concern. A full-depth collision MUST be rejected.
+
+Rejecting a full-depth collision preserves correctness but can prevent that
+server from persisting an otherwise federation-accepted state group, wedging
+that room locally. This is a liveness failure, accepted at the estimated
+$2^{128}$ birthday cost. A deployment may instead derive the structural key with
+BLAKE3's derive-key mode, using a fixed context string and
+`server_secret || room_id` as key material. This secret removes offline
+precomputation: an attacker must submit chosen-key state events for the server
+to hash, making the search online and rate-limited; induced tree depth or write
+cost may reveal progress. The secret MUST remain stable across restarts or the
+persisted HAMT MUST be rebuilt. With the default public `room_id` key,
+namespacing alone does not raise the targeted collision cost. If maximum depth
 is reached during insertion, the builder MUST return an error rather than
 panicking or silently overwriting entries.
 
-**Reference implementation.** This algorithm is not merely descriptive: `rezzy`
-implements it directly (`isolate_delta`/`diff_hamt_nodes` in `hamt/delta.rs`),
-including the lattice-then-structural-hash short-circuit in step 2 and the
-recursive bitmap walk in step 3 (cross-kind slots are handled by
-`diff_leaf_subtree`, rezzy commit `8980b7dc`), and its own doc comment states
-the same $O(|\Delta| \cdot \log_{32} S)$ bound. Production callers
-(`build_hamt`, `persist_mutations`) use `key_path_hash(structural_key, key)`
-with proper local re-keying; custom `key_hash` closures are test-only.
-Implementations targeting this MSC in Rust can use it as-is rather than
-re-deriving the walk.
+**Reference implementation.** `rezzy` implements the core delta walk
+(`isolate_delta`/`diff_hamt_nodes` in `hamt/delta.rs`), including the
+lattice-then-structural-hash short-circuit in step 2 and recursive bitmap walk
+in step 3 (cross-kind slots are handled by `diff_leaf_subtree`, rezzy commit
+`8980b7dc`). Its generic traversal propagates resolver failures and
+maximum-depth errors. It does not itself recompute the requested structural hash
+for a node returned by a resolver, or validate malformed resident-node encoding;
+those checks belong to the storage and decoding layer and remain an audit item.
+Its doc comment states the same $O(|\Delta| \cdot \log_{32} S)$ bound.
+Production callers (`build_hamt`, `persist_mutations`) use
+`key_path_hash(structural_key, key)`, which hashes keys in the public `room_id`
+namespace and does not use a local secret; custom `key_hash` closures are
+test-only. `rezzy` rejects bucket overflow at maximum depth with `HashCollision`
+rather than storing collision nodes. Implementations targeting this MSC in Rust
+can use the walk while implementing the integrity and canonical-format checks
+required by Errors.
 
 **Producer-tracked deltas dominate isolate_delta, not the reverse.** Delta
 isolation exists for the case where two states must be compared with no prior
@@ -413,12 +438,12 @@ content, computed directly from the full set of
 `(event_type, state_key, event_id)` entries (`LtHash` addition is commutative
 and associative, so summing it per event-type subtree and then combining is
 exactly equivalent to summing it once over the flat list — but only when every
-entry contributes through the identical encoding exactly once). It must **not**
-be derived from, or replaced by, a combination of the subtrees' keyed structural
+entry contributes through the identical encoding exactly once). It MUST NOT be
+derived from, or replaced by, a combination of the subtrees' keyed structural
 hashes: doing so silently produces a server-local, non-homomorphic value in the
 one field this MSC requires to be cross-server comparable, defeating the `O(1)`
 deduplication this proposal exists to provide. An implementation adding this
-extension should verify the equivalence with a direct test — construct the same
+extension can verify the equivalence with a direct test — construct the same
 logical state both ways and assert identical `state_group_id` — rather than
 assume the composition is correct by inspection.
 
@@ -458,12 +483,12 @@ member joins again. Two costs follow, and only one of them is a storage cost:
   eliminate a federation backlog caused by event volume.
 - **The successor's state is not the predecessor's state.** Replicated entries
   are new events in the new room: their event IDs commit to the new `room_id`,
-  and their `auth_events` must resolve inside it. Membership entries in
-  particular cannot be carried over, because a predecessor join event does not
-  authorize anything in the successor. A state map seeded from the predecessor
-  root would therefore answer `(type, state_key)` with events that are not in
-  the room, and would expose predecessor-only state (aliases, custom events, the
-  old `m.room.create`) that the successor never adopted.
+  and their `auth_events` resolve inside it. Membership entries in particular
+  cannot be carried over, because a predecessor join event does not authorize
+  anything in the successor. A state map seeded from the predecessor root would
+  therefore answer `(type, state_key)` with events that are not in the room, and
+  would expose predecessor-only state (aliases, custom events, the old
+  `m.room.create`) that the successor never adopted.
 
 For those reasons, **an upgrade is not a copy-on-write clone of the predecessor
 root**, even though both roots are persistent. No leaf is shareable across the
@@ -479,9 +504,9 @@ What the persistent store can add is a cheap **rollback**. The predecessor root
 remains valid and immutable after the tombstone, so an operator can abandon a
 failed migration by switching reads back to it in $O(1)$, without replay or
 re-resolution. Implementations that reclaim the old root as soon as the
-tombstone is persisted give that up; the root must be pinned for at least the
-migration window. This is the upgrade-side analogue of the branch pins described
-under Garbage collection.
+tombstone is persisted give that up; an implementation that wants this rollback
+must pin the root for at least the migration window. This is the upgrade-side
+analogue of the branch pins described under Garbage collection.
 
 ### Room merging and $O(1)$ reversible undo
 
@@ -601,8 +626,8 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
 - **Cross-kind bugs are silent.** A delta algorithm that mishandles an entry
   facing a subtree still produces plausible output: unchanged keys show up as
   removed and re-added, and nothing fails until a consumer acts on the false
-  delta. The conformance tests above exist to catch this; do not rely on
-  round-trip or self-consistency tests alone.
+  delta. See Conformance tests below; round-trip or self-consistency tests alone
+  will not catch this.
 - **Shape-dependent code paths.** Any rule that depends on trie shape is only as
   deterministic as the canonicality invariant. Cross-kind slots are expected
   output of correct code, not a sign of corruption.
@@ -710,14 +735,14 @@ lattice, not a substitute for it:
   lattice at the root, maintained independently.
   - **Local hardening (MAY):** a server that wants the attacker unable to
     precompute collisions for a room it has not yet joined MAY instead derive
-    `structural_key = HMAC-SHA256(server_secret, room_id)`. Because these
-    digests are never compared across servers, only across reloads of the same
-    server, the secret MUST then be persisted and stable across restarts:
-    regenerating or rotating it on boot invalidates every cached internal-node
-    digest and routing path on disk, forcing a full rebuild before delta
-    isolation can skip anything again. The structural key is local to node
-    identity and routing, so this choice is not interoperable state; it never
-    affects the root lattice or State Group ID.
+    `structural_key = blake3::derive_key("matrix:msc00dc:structural-key:v1",`
+    `server_secret || room_id)`. Because these digests are never compared across
+    servers, only across reloads of the same server, the secret MUST then be
+    persisted and stable across restarts: regenerating or rotating it on boot
+    invalidates every cached internal-node digest and routing path on disk,
+    forcing a full rebuild before delta isolation can skip anything again. The
+    structural key is local to node identity and routing, so this choice is not
+    interoperable state; it never affects the root lattice or State Group ID.
 - **Optional: full unkeyed `LtHash16` sub-lattice at every internal node.** At
   2048 bytes/node this is not grindable regardless of keying, gives exact,
   key-independent lattice-strength equality at every level (not just the root),
@@ -734,41 +759,47 @@ the full lattice is retained for homomorphic updates.
 
 ## Conformance tests
 
-A delta-isolation implementation claiming to follow this proposal MUST agree
-with an independent oracle: materialize both state maps as flat
-`(type, state_key) -> event_id` maps, compute the set differences directly, and
-compare against the implementation's `added`/`removed` as sets. The oracle MUST
-NOT share code with the implementation under test (comparing a function against
-itself, or against a reference built on the same walk, would reproduce its
-bugs). At a minimum the suite MUST cover:
+A delta-isolation implementation claiming to follow this proposal MUST produce
+`added` and `removed` sets equal to a direct comparison of the two logical state
+maps. A conformance suite materializes both maps as flat
+`(type, state_key) -> event_id` maps and compares them with an independent
+oracle that does not share the implementation's trie walk. The suite covers:
 
 1. **Disjoint and identical maps.** Empty vs. empty, empty vs. populated,
    identical content at distinct pointer identities.
 2. **Single edits.** One insert, one removal, one value change, at depth 0, at
    interior depth, and at maximum depth.
-3. **Leaf becomes subtree.** $B = A \cup \{k'\}$ where $k'$ shares $A$'s routing
-   prefix with an existing key $k$ through at least one full level. Expected:
-   `added = {k'}`, `removed = {}`. $k$ MUST NOT appear in either list.
-4. **Subtree becomes leaf.** The reverse of case 3. Expected: `removed = {k'}`,
-   `added = {}`.
-5. **Cross-kind with a changed value.** As case 3, but $B$ also changes $k$'s
+3. **Leaf becomes subtree.** In $A$, $k$ is inlined in slot $s$ at depth $d$. In
+   $B$, add $k'$ whose fragment at depth $d$ is also $s$, forcing $k$ into a
+   child; their next fragments differ. Expected: `added = {k'}`, `removed = {}`.
+   $k$ MUST NOT appear in either list.
+4. **Deep push-down.** As case 3, but $k$ and $k'$ share at least two successive
+   5-bit fragments before diverging. The generated single-child chain MUST be
+   traversed without reporting $k$ as changed.
+5. **Subtree becomes leaf.** Remove the specific $k'$ that forced the push-down
+   in case 3. Expected: `removed = {k'}`, `added = {}`.
+6. **Cross-kind with a changed value.** As case 3, but $B$ also changes $k$'s
    value. Expected: $k$ in both lists (old value in `removed`, new in `added`),
    $k'$ in `added`.
-6. **Cross-kind with the entry absent from the subtree.** $A$ holds $(k, v)$ in
+7. **Cross-kind with the entry absent from the subtree.** $A$ holds $(k, v)$ in
    a slot where $B$ holds a subtree that does not contain $k$ at all. Expected:
    $(k, v)$ in `removed`, every subtree entry in `added`.
-7. **Nested cross-kind.** A cross-kind slot reached through at least two levels
+8. **Nested cross-kind.** A cross-kind slot reached through at least two levels
    of subtree-vs-subtree recursion.
-8. **Non-resident children.** Cases 3–7 with the relevant subtrees reachable
-   only through the resolver, including a resolver that fails (the call MUST
-   abort with an error per Errors above, not return a partial delta).
-9. **Collision nodes** (only for implementations that store them; others MUST
-   instead test that a full-depth collision is rejected with an error). A
-   collision node on one side and an entry or subtree on the other, and
-   collision nodes on both sides with overlapping keys.
-10. **Canonical shape.** The same logical state built by insertion only and by
-    insertion followed by removal MUST produce identical node digests and an
-    empty delta.
+9. **Non-resident children.** Cases 3–8 with relevant subtrees reachable only
+   through the resolver. Cover a resolver failure and a resolver that returns
+   bytes whose recomputed structural digest does not match the requested hash;
+   either error aborts without returning a partial delta.
+10. **Malformed nodes.** Reject overlapping bitmaps, bitmap popcounts that do
+    not match packed-array lengths, and a non-canonical single-entry subtree.
+11. **Collision handling.** For implementations that store collision nodes,
+    compare a collision node with an entry or subtree and compare two collision
+    nodes with overlapping keys. Otherwise, test that a full-depth collision is
+    rejected with an error.
+12. **Canonical shape and insertion order.** Build the same logical map in
+    multiple insertion orders and by insertion followed by removal of the
+    specific key that forced a push-down. The resulting digests MUST match and
+    the delta between equivalent roots MUST be empty.
 
 ## Unstable prefix
 

@@ -740,6 +740,11 @@
       "name": "P7 non-integer device-certificate version is rejected",
       "pass": true,
       "detail": "rejected: device certificate version must be the integer 1"
+    },
+    {
+      "name": "P1 malformed principal entry in server ACL is rejected",
+      "pass": true,
+      "detail": "rejected: not a principal: ~*"
     }
   ],
   "known_gaps": [

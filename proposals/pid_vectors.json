@@ -90,6 +90,21 @@
   },
   "checks": [
     {
+      "name": "name-binding lookup takeover contests the earlier principal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "name-binding outage preserves contested and retries formerly verified",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "name-binding successful recovery restores the earlier principal",
+      "pass": true,
+      "detail": ""
+    },
+    {
       "name": "server genesis verifies",
       "pass": true,
       "detail": "accepted"

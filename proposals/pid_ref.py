@@ -2,7 +2,8 @@
 """Reference model for MSCxxxx: self-certifying server and portable user identities.
 
 Scope: the link layer (serialization, digests, verify_link), the auth rules for
-active and burn epoch events, and Pass 0 resolution. Running the file regenerates
+active and burn epoch events, Pass 0 resolution, and the pure §8 name-binding
+state transition model. Running the file regenerates
 the Appendix A test vectors (pid_vectors.json) and checks the threat-model
 scenarios, including two attacks that succeed against the previous draft's rules
 (height inflation in Pass 0, and burns built on a chain the room never accepted).
@@ -676,6 +677,34 @@ class Checks:
             self.expect(name, False, f"rejected: {ex}")
 
 
+class NameBindingModel:
+    """Pure §8 name-binding transitions; DNS and lookup transport are external."""
+
+    def __init__(self) -> None:
+        self.states: Dict[Tuple[str, str], str] = {}
+        self.seen: Dict[str, set] = {}
+
+    def state(self, name: str, principal: str) -> str:
+        return self.states.get((name, principal), "unverified")
+
+    def observe(self, name: str, principal: Optional[str]) -> None:
+        pairs = self.seen.setdefault(name, set())
+        if principal is None:
+            for pair in pairs:
+                if self.states.get((name, pair)) == "verified":
+                    self.states[(name, pair)] = "formerly verified"
+            return
+        pairs.add(principal)
+        for pair in pairs:
+            self.states[(name, pair)] = "verified" if pair == principal else "contested"
+
+    def needs_reverification(self, name: str) -> bool:
+        return any(
+            self.states.get((name, pair)) in {"contested", "formerly verified"}
+            for pair in self.seen.get(name, set())
+        )
+
+
 def report(checks: Checks) -> int:
     """Print results and known gaps; return the process exit status."""
     rows = [("PASS" if ok else "FAIL", n, d) for n, ok, d in checks.results]
@@ -738,6 +767,28 @@ def attacker_link(
 
 def run_checks(A0, A1, B0, U0, U1) -> Checks:
     C = Checks()
+
+    bindings = NameBindingModel()
+    bindings.observe("old.example", "P1")
+    bindings.observe("old.example", "P2")
+    C.expect(
+        "name-binding lookup takeover contests the earlier principal",
+        bindings.state("old.example", "P1") == "contested"
+        and bindings.state("old.example", "P2") == "verified",
+    )
+    bindings.observe("old.example", None)
+    C.expect(
+        "name-binding outage preserves contested and retries formerly verified",
+        bindings.state("old.example", "P1") == "contested"
+        and bindings.state("old.example", "P2") == "formerly verified"
+        and bindings.needs_reverification("old.example"),
+    )
+    bindings.observe("old.example", "P1")
+    C.expect(
+        "name-binding successful recovery restores the earlier principal",
+        bindings.state("old.example", "P1") == "verified"
+        and bindings.state("old.example", "P2") == "contested",
+    )
 
     # --- link layer --------------------------------------------------------
     C.accepts("server genesis verifies", verify_link, A0, None)

@@ -36,10 +36,12 @@ user chain commits to. Epoch events and burns keep their chain-based/server
 signing rules. Epoch events resolve in a new pass that runs before power events
 and depends only on each event's own auth events.
 
-Every rule below is exercised by two reference models: `pid_ref.py` covers
-links, burns and Pass 0, and `pid_pdu.py` covers PDUs and event authorization.
-Appendices A and C are generated from them, and Appendix B lists the scenarios
-they check.
+The link and event-authorization rules are exercised by two reference models:
+`pid_ref.py` covers links, burns, Pass 0 and the pure name-binding transition
+function; `pid_pdu.py` covers PDUs and event authorization. Appendices A and C
+are generated from them, and Appendix B lists the scenarios they check. Live
+federation lookup, DNS/TLS, and transport policy in §8 remain outside those
+models.
 
 ## Proposal
 
@@ -90,9 +92,8 @@ cannot change an identity.
 | Offset | Field         | Size       | Rule                                                                                                                                                                                     |
 | ------ | ------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 106    | `online_key`  | 32         | Ed25519 public key for signing events at this height                                                                                                                                     |
-| 138    | `prev_rename` | 8          | Height of the most recent link in this chain that had a different `server_name`, or `0xFFFFFFFFFFFFFFFF` (`2^64 - 1`) if the chain has never renamed                                     |
-| 146    | `name_len`    | 2          | 1–255                                                                                                                                                                                    |
-| 148    | `server_name` | `name_len` | The server name as used in user IDs today: lowercase ASCII, IDNs as A-labels, optional port. This is the name, not the delegated federation endpoint; server discovery applies as usual. |
+| 138    | `name_len`    | 2          | 1–255                                                                                                                                                                                    |
+| 140    | `server_name` | `name_len` | The server name as used in user IDs today: lowercase ASCII, IDNs as A-labels, optional port. This is the name, not the delegated federation endpoint; server discovery applies as usual. |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -135,8 +136,8 @@ so every implementation must accept exactly the same signatures.
 #### 2.5 `verify_link(L, P)`
 
 $L$ is valid as genesis ($P$ absent) iff its body parses, `root` and `prev` are
-zero, for a server link `prev_rename` is `0xFFFFFFFFFFFFFFFF`, and its trailer
-matches §2.4 (for a server, the proof-of-possession signature verifies).
+zero, and its trailer matches §2.4 (for a server, the proof-of-possession
+signature verifies).
 
 $L$ is valid as the successor of $P$ iff its body parses, its trailer is 96
 bytes, and:
@@ -150,26 +151,12 @@ bytes, and:
   `master_key` (the flag is `0x00`); room version N does not: §5.2.1 and §5.6
   require one from genesis, and an event whose sender chain lacks it is
   rejected;
-- for a server link:
-  - if `server_name` equals $P$'s `server_name`, `prev_rename` equals $P$'s
-    `prev_rename`;
-  - if `server_name` differs from $P$'s `server_name`, `prev_rename` equals
-    $P$'s `height`;
 - the revealed key hashes to $P$'s `next_commit`;
 - the rotation signature verifies.
 
 A successor server link MAY change `server_name`. That is how a server renames
 itself (§7): the chain, not the name, is the identity. Nothing else in the link
 format ties a successor to the name in its parent.
-
-**Historical name traversal.** A verifier holding a validated chain slice
-through tip link $T$ can enumerate every distinct domain name the principal has
-ever claimed by following `prev_rename` backwards in $O(\text{renames})$ hops:
-starting at $T$, read `server_name`, jump to link height `curr.prev_rename`, and
-repeat until encountering the sentinel `0xFFFFFFFFFFFFFFFF`. Height `0` remains
-a valid jump target pointing to genesis (e.g. when the first rename occurred at
-height 1), whereas `0xFFFFFFFFFFFFFFFF` terminates the walk and confirms no
-further historical names exist.
 
 A sequence of links is a valid slice from $P$ if each link is valid as the
 successor of the one before it, starting from $P$.
@@ -265,8 +252,10 @@ concurrent introductions always share an event; without that, a fork between
 them would leave nothing for a burn to anchor on (§6.1, Appendix B T6).
 
 The remaining fields restate the last link, for clients; they MUST match it
-exactly. Principals in content (`custodian`) use the identifier form of §2.6,
-`~` plus base64url, never raw base64url.
+exactly. For `m.room.server_epoch`, this includes `server_name`, which MUST be
+equal to the `server_name` in the last server link. Principals in content
+(`custodian`) use the identifier form of §2.6, `~` plus base64url, never raw
+base64url.
 
 `signer_links` is optional. It carries a chain from genesis for the server that
 signs the event, and is used only when that server has no `m.room.server_epoch`
@@ -611,12 +600,11 @@ Let $U$ be the sender and $C$ the custodian in $U$'s `m.room.user_epoch` in
    - Denial is evaluated against $C_{\text{old}}$'s principal ID and the
      `server_name` in $C_{\text{old}}$'s `m.room.server_epoch` in `auth_events`.
    - A user refused here can still leave and rejoin under the room's normal join
-     rules.
-
-Rule 2 is what ends an old custodian's authority. Once $U$'s epoch names a new
-custodian, the old one's events fail. Rule 4 is where room policy gets a say. A
-user who moved can send nothing (rule 2) until a rebind passes, and the rebind
-is checked against the ACL using only room state.
+     rules. Rule 2 is what ends an old custodian's authority. Once $U$'s epoch
+     names a new custodian, the old one's events fail. Rule 4 is where room
+     policy gets a say. A user who moved can send nothing (rule 2) until a
+     rebind passes, and the rebind is checked against the ACL using only room
+     state.
 
 #### 5.6 `m.room.create`
 
@@ -643,6 +631,18 @@ The creator then sends, in order:
 4. its join.
 
 Appendix C has this sequence as signed PDUs.
+
+#### 5.7 `m.room.server_acl`
+
+In room version N, `m.room.server_acl` events may include principal entries
+alongside domain names. Any entry in `allow` or `deny` that begins with `~` is a
+principal identifier and MUST be formatted as `~` followed by the canonical,
+case-sensitive, unpadded URL-safe Base64 encoding of a 32-byte principal digest
+(43 encoded characters; 44 characters including `~`). An `m.room.server_acl`
+event containing an entry beginning with `~` that violates this format (e.g.
+wildcards like `~*` or invalid base64url characters) fails authorization and
+MUST be rejected. Other entries are server names and keep the room version 12
+wildcard semantics.
 
 ### 6. State resolution
 
@@ -771,9 +771,9 @@ require it to be constant, so a rename is an ordinary chain advancement:
 3. The operator publishes the chain through the new link at `new.example`'s
    principal lookup endpoint (§8), and confirms that the endpoint answers with
    the principal.
-4. The server sends an active `m.room.server_epoch` advancement restating
-   `server_name` as `new.example` to every room version N room where it has
-   joined users, exactly as for a key rotation.
+4. The server sends an active `m.room.server_epoch` advancement to every room
+   version N room where it has joined users, exactly as for a key rotation. The
+   restated `server_name` follows the equality rule in §4.1.
 5. Receiving servers verify the advancement under §2.5 and then use
    `new.example` when routing to the principal. Until the new name passes §8
    verification it is unverified: the chain is valid, but clients are not told
@@ -782,8 +782,9 @@ require it to be constant, so a rename is an ordinary chain advancement:
 The operator SHOULD keep `old.example` answering for the same principal for at
 least 30 days after the advancement is published, by delegating discovery to
 `new.example` and continuing to serve client-server requests for users whose
-`display_user_id` still names the old domain. It MUST NOT answer `old.example`
-with a different principal; that is domain reuse, not a rename.
+`display_user_id` still names the old domain. If a different principal later
+answers for `old.example`, that is domain reuse, not a continuation of the
+rename; the old principal's binding becomes _contested_ under §8.
 
 **Users and a rename.** A rename does not rewrite the `display_user_id` in any
 user link. An ID keeps the name carried by its current link, and §8 shows it as
@@ -892,10 +893,12 @@ GET /_matrix/federation/unstable/tk.nutra.cygnus/principal[?user_id=@alice:examp
 → { "principal": "~…" or "@…", "links": [ … ] }
 ```
 
-Without `user_id`, it returns the responding server's own chain. With one, it
-returns that local user's chain. The links verify themselves. What the request
-proves is the binding between the name that was asked and the principal that
-answered.
+Without `user_id`, it returns the responding server's chain; with one, it
+returns that local user's chain. In either response, `links` MUST contain every
+link in height order from genesis through the current tip. Each link is verified
+against its predecessor. What the request proves is the binding between the name
+that was asked and the principal that answered. This endpoint is one possible
+source of chain links; it is not the authority for the link chain itself.
 
 **Name verification.** A server MUST NOT present any `server_name` it claims for
 a principal, or a user's `display_user_id`, to its clients as verified until
@@ -913,61 +916,91 @@ display is the only place it matters.
 A principal MAY hold more than one verified name at a time; a rename (§7) uses
 this to keep the old name working during the transition.
 
-**Binding states.** For each `(server_name, principal)` pair it has looked up, a
-server records one of:
+**Binding states.** For each `(server_name, principal)` pair a server records
+one of these states:
 
-- _verified_: the most recent successful lookup for the name returned that
+- _verified_: the most recent successful lookup for the name returned this
   principal;
-- _unverified_: the pair has never verified;
-- _formerly verified_: the pair verified before, and the most recent lookup
-  failed (DNS, TLS, timeout, or an unreachable endpoint);
-- _contested_: the pair verified before, and the most recent lookup for the name
-  returned a different principal.
+- _unverified_: this pair has never been verified;
+- _formerly verified_: this pair was verified, the most recent lookup attempt
+  failed (DNS, TLS, timeout, or unreachable endpoint), and no later successful
+  lookup has superseded that result;
+- _contested_: this pair was verified, but the most recent successful lookup for
+  the name returned a different principal. Failed lookups do not change a
+  contested binding.
 
-A name has at most one verified principal at a time. If a different principal
-later verifies for the same name, the earlier binding becomes _contested_ and
-the new one becomes _verified_; a legitimate domain reuse and a takeover are
-indistinguishable here. Nothing is deleted. A contested binding is not
-permanent: if the name later verifies for the earlier principal again, it
-returns to _verified_. Clients show _contested_ and _formerly verified_ bindings
-differently from _verified_ ones, and show the principal beside the name. This
-is the one place DNS still matters, and it sits entirely outside event auth and
-state resolution.
+Lookup results update all recorded bindings for that name. On a successful
+lookup returning principal $Q$, $(N,Q)$ becomes _verified_; every other pair for
+$N$ that has ever verified becomes _contested_, and pairs that have never
+verified remain _unverified_. On a failed lookup, only a currently _verified_
+pair becomes _formerly verified_; _contested_ and _unverified_ pairs remain
+unchanged. A later successful lookup returning an earlier principal makes that
+pair _verified_ again and leaves the other previously verified pairs
+_contested_. Thus a failed lookup cannot turn a contested former owner into an
+admitted _formerly verified_ binding.
 
-Because TOFU is evaluated locally per server, server X and server Y can observe
-diverging first-seen bindings if an attacker races domain lookup during a split
-or takeover. Re-verification against current DNS/TLS is therefore desirable, but
-a mismatch alone does not prove a takeover: it can also be a legitimate
-replacement of a lost server key, or a transient DNS or TLS failure. A mismatch
-changes ingress and display, not room state or history.
+A name has at most one _verified_ principal at a time. A contested binding is
+not permanent: if a later successful lookup returns that principal, it becomes
+_verified_. Servers SHOULD retry a name whenever any recorded pair for it is
+_contested_ or _formerly verified_, using exponential backoff and jitter with a
+configured maximum retry interval. Clients show _contested_ and _formerly
+verified_ bindings differently from _verified_ ones, and show the principal
+beside the name. This is the one place DNS still matters, and it sits entirely
+outside event auth and state resolution.
 
-**Server ACLs at ingress.** `m.room.server_acl` is evaluated locally against the
-origin's principal $P$ and the name $N$ it presents. An entry beginning with `~`
-is a principal identifier and matches $P$ exactly, with no wildcard. Other
-entries are server names and keep the room version 12 wildcard semantics.
+A successful lookup for a different principal does not by itself distinguish
+legitimate domain reuse from a takeover. DNS propagation and lookup timing can
+also leave different servers with different latest successful observations. A
+mismatch changes ingress and display, not room state or history; failed lookups
+preserve _contested_ state rather than restoring the previously verified
+principal.
 
-- A `deny` entry matches if it matches either $P$ or $N$, or any historical
-  `server_name` in $P$'s validated chain (enumerated via `prev_rename`
-  traversal). A principal entry follows $P$ across a rename; a name entry
-  matches both current and former domains of that principal so that renaming
-  cannot evade a ban.
+**Server ACLs at ingress.** The authenticated transport supplies principal $P$
+and origin name $N$. The room's active server epoch for $P$ supplies tip $T$.
+The origin name MUST equal a `server_name` in a validated branch of $P$ whose
+common prefix with $T$ reaches $T$ and whose matching link is at height at least
+$T$'s height. This permits a rename advancement to arrive under its new name
+before that room has processed the advancement, while excluding aliases from
+before the room's accepted tip. If no epoch tip exists, use genesis as $T$. The
+epoch event's restated name follows §4.1. An entry beginning with `~` is a
+principal identifier encoded as `~` followed by the canonical, unpadded
+base64url encoding of the 32-byte principal digest; matching is case-sensitive.
+The §5.7 event-auth rule rejects malformed principal entries. Other entries are
+server names and keep the room version 12 wildcard semantics.
+
+The federation transaction MAY include `origin_link_chains`, an array of
+complete ordered link arrays, each beginning at genesis and extending through a
+link that carries the origin name. A receiver may instead use locally held
+validated links, including links learned from epoch events or a lookup response;
+every link is verified against its predecessor and principal $P$. A receiver
+that already has validated history through $T$ needs no lookup before evaluating
+ingress. Links extending $T$ may arrive in the transaction or through the epoch
+advancement. Link source does not change authority: room state still determines
+the accepted tip and fork handling.
+
+- A `deny` entry matches if it matches $P$, $N$, or any `server_name` in any
+  validated branch of $P$ the receiver has seen. Historical-name matching
+  requires validated history from genesis. A receiver with this history through
+  $T$ evaluates locally; otherwise it can use supplied links, epoch-event links,
+  or another source and validate them. Only true first contact with no complete
+  history available or supplied may be deferred or rejected transiently. A name
+  deny follows the history of any branch the verifier has seen; a principal deny
+  follows $P$ directly.
 - A principal `allow` entry matches $P$ exactly, independent of $N$ and its
   binding state. This is the rename-stable form.
-- A name `allow` entry matches only when the $(N, P)$ binding for the active
-  name $N$ is _verified_ or _formerly verified_. Historical names traversed via
-  `prev_rename` MUST NOT satisfy `allow` without current live verification under
-  this section. A former name carries no independent routing or admission
-  authority; admitting it without live verification would permit a former
-  principal to bypass ACLs after domain transfer.
-- _Formerly verified_ is scoped to the same pair: a DNS or TLS failure does not
-  evict a server that was already admitted, and it never admits a different
-  principal. A _contested_ pair is not admitted; the earlier principal is
-  admitted again if the name later resolves back to it.
+- A name `allow` entry matches only when it matches the origin name $N$ and the
+  $(N,P)$ binding is _verified_ or _formerly verified_. A historical name cannot
+  satisfy `allow`; live DNS for an old name does not make it the principal's
+  permitted origin name. _Formerly verified_ applies only to the same
+  origin-name and principal pair, preserving admission across transient lookup
+  failures without admitting a different principal.
+- A _contested_ binding never satisfies `allow`. It returns to _verified_ only
+  after a successful lookup again returns the earlier principal.
 
-A name `allow` entry is only as strong as current DNS/TLS control of that name:
-a new owner who verifies the name is a different principal and is admitted by
-the name entry. Rooms that must survive a change of domain control need
-principal entries.
+A name `allow` entry is only as strong as DNS/TLS control of the permitted
+origin name: a new owner who verifies that name is a different principal and is
+admitted by the name entry. Rooms that must survive a change of domain control
+need principal entries.
 
 A rename therefore does not require a room to rewrite ACLs that name the
 principal, but name-based `allow` entries do not follow the principal to a new
@@ -1152,7 +1185,11 @@ protocol guarantee.
   This is deliberate: it avoids a clock and prevents a DNS flap from evicting a
   live server. The cost is that a permanently dead name stays allow-listed until
   a room removes the entry or the name verifies for a different principal
-  (_contested_).
+  (_contested_). A one-shot takeover that verifies for a new principal and is
+  followed by a domain outage leaves that claimant _formerly verified_ and
+  eligible for name-based `allow` until a later successful lookup. Retrying
+  names with _formerly verified_ or _contested_ pairs is the recovery mechanism,
+  but gives no fixed recovery deadline.
 - **Moderation shifts.**
   - Bans follow a user across servers, which is stronger than today.
   - A fresh principal costs what a fresh account costs today.

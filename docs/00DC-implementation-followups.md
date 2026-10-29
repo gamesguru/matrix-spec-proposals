@@ -75,8 +75,17 @@ unchanged entry as removed and added (`diff_leaf_subtree`). The proposal's Fast
 delta isolation step 3 now specifies the full slot table and the cross-kind rule
 normatively, and a Conformance tests section lists the required oracle cases.
 
-- **rezzy:** done. Oracle tests in `src/hamt/tests.rs` cover the leaf<->subtree
-  case. The bench's `reference_delta` is a consistency check only, not an
-  oracle.
+- **rezzy:** the `8980b7dc` fix is confirmed. Its added
+  `test_isolate_delta_leaf_subtree_transition` compares both directions against
+  an independent flat-map oracle and covers an unchanged key, a changed value,
+  and an absent key. That test does not establish the full conformance suite.
+  Existing tests separately exercise lazy resolution, resolver errors,
+  maximum-depth rejection, and full-depth collision rejection; a case-by-case
+  audit against all cases in the revised proposal is still needed before marking
+  the suite complete. The benchmark's `reference_delta` is a consistency check
+  only, not an oracle.
 - **congruent, sithnapse:** audit their delta walks for the same cross-kind slot
-  bug and add conformance cases 3-7 from the proposal.
+  bug and cover proposal cases 3–8: one-level and deep push-down, reverse
+  collapse, changed-value and absent-key cross-kind cases, and nested cross-kind
+  traversal. Also cover cases 9–12 as applicable to each implementation's
+  resolver, node validation, collision policy, and canonical shape.

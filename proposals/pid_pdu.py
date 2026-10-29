@@ -314,6 +314,20 @@ def acl_denies(acl: dict, names: List[str]) -> bool:
     return not any(glob(g, n) for g in acl.get("allow", []) for n in names)
 
 
+def validate_server_acl(content: dict) -> None:
+    for field in ("allow", "deny"):
+        entries = content.get(field, [])
+        if not isinstance(entries, list) or any(
+            not isinstance(x, str) for x in entries
+        ):
+            raise Invalid(f"server ACL {field} must be a list of strings")
+        for entry in entries:
+            if entry.startswith("~"):
+                digest = principal_digest(entry)
+                if len(digest) != 32:
+                    raise Invalid("server ACL principal must encode 32 bytes")
+
+
 # --------------------------------------------------------------------------- room harness
 
 
@@ -587,6 +601,8 @@ class Room:
         return C
 
     def auth_other(self, ev: dict, A: dict):
+        if ev["type"] == "m.room.server_acl":
+            validate_server_acl(ev["content"])
         C = self.auth_signed_by_custodian(ev, A)  # 5.5 rule 1
         u = ev["sender"]
         ue = A.get((USER_EPOCH, u))
@@ -1991,6 +2007,20 @@ def run():
         G,
         "P7 non-integer device-certificate version is rejected",
         resign_after_mutation(boolver, alice, SA, 1, on1),
+        False,
+    )
+    attempt(
+        R,
+        "P1 malformed principal entry in server ACL is rejected",
+        R.build(
+            "m.room.server_acl",
+            alice,
+            {"allow": ["~*"], "deny": [], "allow_ip_literals": False},
+            SA,
+            1,
+            on1,
+            state_key="",
+        ),
         False,
     )
     return C, (R, vector_steps)
