@@ -86,7 +86,12 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   ordering. Its digest contribution MUST use a fixed canonical ordering (e.g.
   sort by raw key bytes) — an unordered digest is nondeterministic and breaks
   reproducibility across reloads (and, for the optional unkeyed variant below,
-  across implementations too).
+  across implementations too). Implementing collision nodes is OPTIONAL: an
+  implementation MAY instead reject a full-depth collision with an explicit
+  error at build and mutation time. Reaching full depth takes on the order of
+  $2^{256}$ hash work (see Fast delta isolation), so rejection is safe in
+  practice. Where it does so, no collision node ever exists, and every rule
+  below that mentions one is vacuous for that implementation.
 - **State-group root:** MUST cache the true, unkeyed `LtHash16` lattice for the
   entire state group — this is the wire-facing accumulator MSC4500 defines, and
   it is what makes the root reproducible across servers and safe to use as the
@@ -260,7 +265,8 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
 
    <!-- markdownlint-enable MD013 -->
 
-   A collision node is reached through the `nodemap` like any other child, so
+   Where an implementation stores collision nodes, a collision node is reached
+   through the `nodemap` like any other child, so
    for this table it is a *subtree*; its entries are its "reachable" entries,
    with no further internal structure. An entry facing a collision node is
    therefore a cross-kind slot, and two collision nodes in the same slot are
@@ -308,7 +314,12 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
    an implementation MUST NOT return a partial or unverified delta:
 
    - *Resolver failure:* a non-resident node cannot be fetched, or the fetched
-     node fails its integrity check against the digest that referenced it.
+     node fails its integrity check against the digest that referenced it. The
+     resolver is responsible for that check: it MUST recompute the node's
+     digest from the fetched bytes and reject a mismatch with the requested
+     digest, because the walk trusts whatever node the resolver returns. A
+     resolver that skips the check can make step 2 skip a subtree that
+     actually differs.
    - *Depth exceeded:* the walk would descend past the maximum routing depth
      (the same limit that makes insertion fail, below). A well-formed trie
      cannot reach this; hitting it means corrupt input.
@@ -753,7 +764,8 @@ bugs). At a minimum the suite MUST cover:
 8. **Non-resident children.** Cases 3–7 with the relevant subtrees reachable
    only through the resolver, including a resolver that fails (the call MUST
    abort with an error per Errors above, not return a partial delta).
-9. **Collision nodes.** A collision node on one side and an entry or subtree on
+9. **Collision nodes** (only for implementations that store them; others
+   MUST instead test that a full-depth collision is rejected with an error). A collision node on one side and an entry or subtree on
    the other, and collision nodes on both sides with overlapping keys.
 10. **Canonical shape.** The same logical state built by insertion only and by
     insertion followed by removal MUST produce identical node digests and an
