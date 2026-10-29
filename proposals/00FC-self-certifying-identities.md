@@ -90,8 +90,9 @@ cannot change an identity.
 | Offset | Field         | Size       | Rule                                                                                                                                                                                     |
 | ------ | ------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 106    | `online_key`  | 32         | Ed25519 public key for signing events at this height                                                                                                                                     |
-| 138    | `name_len`    | 2          | 1–255                                                                                                                                                                                    |
-| 140    | `server_name` | `name_len` | The server name as used in user IDs today: lowercase ASCII, IDNs as A-labels, optional port. This is the name, not the delegated federation endpoint; server discovery applies as usual. |
+| 138    | `prev_rename` | 8          | Height of the most recent link in this chain that had a different `server_name`, or `0xFFFFFFFFFFFFFFFF` (`2^64 - 1`) if the chain has never renamed                                     |
+| 146    | `name_len`    | 2          | 1–255                                                                                                                                                                                    |
+| 148    | `server_name` | `name_len` | The server name as used in user IDs today: lowercase ASCII, IDNs as A-labels, optional port. This is the name, not the delegated federation endpoint; server discovery applies as usual. |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -99,13 +100,13 @@ cannot change an identity.
 
 <!-- markdownlint-disable MD013 -->
 
-| Offset     | Field             | Size      | Rule                                                                             |
-| ---------- | ----------------- | --------- | -------------------------------------------------------------------------------- |
-| 106        | `custodian`       | 32        | $D_0$ of the custodian server principal                                          |
-| 138        | `msk_flag`        | 1         | `0x00` or `0x01`                                                                 |
-| 139        | `master_key`      | 0 or 32   | Present iff `msk_flag` is `0x01`: the user's cross-signing master key            |
-| 139 or 171 | `uid_len`         | 2         | 4–255                                                                            |
-| next       | `display_user_id` | `uid_len` | ASCII `@localpart:server_name`; §8 governs display verification                  |
+| Offset     | Field             | Size      | Rule                                                                  |
+| ---------- | ----------------- | --------- | --------------------------------------------------------------------- |
+| 106        | `custodian`       | 32        | $D_0$ of the custodian server principal                               |
+| 138        | `msk_flag`        | 1         | `0x00` or `0x01`                                                      |
+| 139        | `master_key`      | 0 or 32   | Present iff `msk_flag` is `0x01`: the user's cross-signing master key |
+| 139 or 171 | `uid_len`         | 2         | 4–255                                                                 |
+| next       | `display_user_id` | `uid_len` | ASCII `@localpart:server_name`; §8 governs display verification       |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -134,8 +135,8 @@ so every implementation must accept exactly the same signatures.
 #### 2.5 `verify_link(L, P)`
 
 $L$ is valid as genesis ($P$ absent) iff its body parses, `root` and `prev` are
-zero, and its trailer matches §2.4 (for a server, the proof-of-possession
-signature verifies).
+zero, for a server link `prev_rename` is `0xFFFFFFFFFFFFFFFF`, and its trailer
+matches §2.4 (for a server, the proof-of-possession signature verifies).
 
 $L$ is valid as the successor of $P$ iff its body parses, its trailer is 96
 bytes, and:
@@ -149,12 +150,26 @@ bytes, and:
   `master_key` (the flag is `0x00`); room version N does not: §5.2.1 and §5.6
   require one from genesis, and an event whose sender chain lacks it is
   rejected;
+- for a server link:
+  - if `server_name` equals $P$'s `server_name`, `prev_rename` equals $P$'s
+    `prev_rename`;
+  - if `server_name` differs from $P$'s `server_name`, `prev_rename` equals
+    $P$'s `height`;
 - the revealed key hashes to $P$'s `next_commit`;
 - the rotation signature verifies.
 
 A successor server link MAY change `server_name`. That is how a server renames
 itself (§7): the chain, not the name, is the identity. Nothing else in the link
 format ties a successor to the name in its parent.
+
+**Historical name traversal.** A verifier holding a validated chain slice
+through tip link $T$ can enumerate every distinct domain name the principal has
+ever claimed by following `prev_rename` backwards in $O(\text{renames})$ hops:
+starting at $T$, read `server_name`, jump to link height `curr.prev_rename`, and
+repeat until encountering the sentinel `0xFFFFFFFFFFFFFFFF`. Height `0` remains
+a valid jump target pointing to genesis (e.g. when the first rename occurred at
+height 1), whereas `0xFFFFFFFFFFFFFFFF` terminates the walk and confirms no
+further historical names exist.
 
 A sequence of links is a valid slice from $P$ if each link is valid as the
 successor of the one before it, starting from $P$.
@@ -753,9 +768,9 @@ require it to be constant, so a rename is an ordinary chain advancement:
 2. The operator signs $L_{h+1}$ whose server payload names `new.example`,
    commits to $K_{\text{rot},h+2}$, and destroys $K_{\text{rot},h+1}$. The
    `online_key` MAY change or stay the same.
-3. The operator publishes the chain through the new link at
-   `new.example`'s principal lookup endpoint (§8), and confirms that the
-   endpoint answers with the principal.
+3. The operator publishes the chain through the new link at `new.example`'s
+   principal lookup endpoint (§8), and confirms that the endpoint answers with
+   the principal.
 4. The server sends an active `m.room.server_epoch` advancement restating
    `server_name` as `new.example` to every room version N room where it has
    joined users, exactly as for a key rotation.
@@ -775,8 +790,8 @@ user link. An ID keeps the name carried by its current link, and §8 shows it as
 verified only while that name verifies for the user's custodian. Once the old
 name stops verifying, the principal, memberships and power levels are unchanged
 but those display IDs are no longer shown as verified. To move an ID to the new
-name, the user signs a user link whose `display_user_id` names `new.example`
-and whose `custodian` is unchanged, and the server relays the usual
+name, the user signs a user link whose `display_user_id` names `new.example` and
+whose `custodian` is unchanged, and the server relays the usual
 `m.room.user_epoch` advancement; for a custodial account the custodian signs
 that link. An operator SHOULD keep the old name verified until its users have
 had time to make that change. Clients SHOULD treat the principal as the stable
@@ -906,8 +921,8 @@ server records one of:
 - _unverified_: the pair has never verified;
 - _formerly verified_: the pair verified before, and the most recent lookup
   failed (DNS, TLS, timeout, or an unreachable endpoint);
-- _contested_: the pair verified before, and the most recent lookup for the
-  name returned a different principal.
+- _contested_: the pair verified before, and the most recent lookup for the name
+  returned a different principal.
 
 A name has at most one verified principal at a time. If a different principal
 later verifies for the same name, the earlier binding becomes _contested_ and
@@ -931,14 +946,19 @@ origin's principal $P$ and the name $N$ it presents. An entry beginning with `~`
 is a principal identifier and matches $P$ exactly, with no wildcard. Other
 entries are server names and keep the room version 12 wildcard semantics.
 
-- A `deny` entry matches if it matches either $P$ or $N$, whatever the binding
-  state. A principal entry follows $P$ across a rename; a name entry follows
-  only that name.
+- A `deny` entry matches if it matches either $P$ or $N$, or any historical
+  `server_name` in $P$'s validated chain (enumerated via `prev_rename`
+  traversal). A principal entry follows $P$ across a rename; a name entry
+  matches both current and former domains of that principal so that renaming
+  cannot evade a ban.
 - A principal `allow` entry matches $P$ exactly, independent of $N$ and its
   binding state. This is the rename-stable form.
-- A name `allow` entry matches only when the $(N, P)$ binding is _verified_ or
-  _formerly verified_. An _unverified_ or _contested_ name MUST NOT satisfy
-  `allow`.
+- A name `allow` entry matches only when the $(N, P)$ binding for the active
+  name $N$ is _verified_ or _formerly verified_. Historical names traversed via
+  `prev_rename` MUST NOT satisfy `allow` without current live verification under
+  this section. A former name carries no independent routing or admission
+  authority; admitting it without live verification would permit a former
+  principal to bypass ACLs after domain transfer.
 - _Formerly verified_ is scoped to the same pair: a DNS or TLS failure does not
   evict a server that was already admitted, and it never admits a different
   principal. A _contested_ pair is not admitted; the earlier principal is
@@ -1127,11 +1147,11 @@ protocol guarantee.
   controls DNS and TLS for that name, so rooms that need continuity across a
   change of domain control need principal entries.
 - **Formerly verified has no timeout.** A lookup failure does not revoke an
-  already-verified pair, so a `(server_name, principal)` that once verified stays
-  eligible for that principal indefinitely while the name is unreachable. This
-  is deliberate: it avoids a clock and prevents a DNS flap from evicting a live
-  server. The cost is that a permanently dead name stays allow-listed until a
-  room removes the entry or the name verifies for a different principal
+  already-verified pair, so a `(server_name, principal)` that once verified
+  stays eligible for that principal indefinitely while the name is unreachable.
+  This is deliberate: it avoids a clock and prevents a DNS flap from evicting a
+  live server. The cost is that a permanently dead name stays allow-listed until
+  a room removes the entry or the name verifies for a different principal
   (_contested_).
 - **Moderation shifts.**
   - Bans follow a user across servers, which is stronger than today.
