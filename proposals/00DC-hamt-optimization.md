@@ -7,6 +7,14 @@ the structure is an implementation detail servers MAY adopt locally, never
 transmitted over federation, and it requires no change to MSC4511
 canonicalization or any other normative text.
 
+The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this
+document are to be interpreted as described in
+[RFC 2119](https://datatracker.ietf.org/doc/html/rfc2119) and
+[RFC 8174](https://datatracker.ietf.org/doc/html/rfc8174) when, and only when,
+they appear in all capitals. Because nothing here is wire-facing, these terms
+bind an implementation only to the extent that it claims to implement this
+structure; an implementation that does not adopt the HAMT is unaffected.
+
 ## Background
 
 Matrix homeservers spend a massive portion of their CPU and I/O budget managing
@@ -227,8 +235,66 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
    described above, and implementations SHOULD compare the cached
    `BLAKE3-256(lattice)` there rather than the full 2048 bytes, for the same
    reason.
-3. **Deep diff:** Only when digests differ, iterate the 32-bit CHAMP bitmaps and
-   recurse into differing children to extract the exact mismatched leaves.
+3. **Deep diff:** Only when digests differ, walk the two nodes slot by slot (the
+   32 slots indexed by the 5-bit hash fragment at the current depth) and
+   classify each slot by what each side holds there: empty, an inlined entry
+   (`datamap` bit), or a child subtree (`nodemap` bit). The result is two lists:
+   `added` (entries present only in $B$, or whose value in $B$ differs) and
+   `removed` (entries present only in $A$, or whose value in $A$ differs). An
+   entry whose value changed MUST appear in both lists, with its respective
+   value. For each slot:
+
+   <!-- markdownlint-disable MD013 -->
+
+   | $A$ holds | $B$ holds | Action                                                    |
+   | --------- | --------- | --------------------------------------------------------- |
+   | empty     | empty     | Nothing.                                                  |
+   | entry     | empty     | `removed` ← the entry.                                    |
+   | empty     | entry     | `added` ← the entry.                                      |
+   | entry     | entry     | Equal key and value: nothing. Otherwise compare as below. |
+   | subtree   | empty     | `removed` ← every entry reachable under the subtree.      |
+   | empty     | subtree   | `added` ← every entry reachable under the subtree.        |
+   | subtree   | subtree   | Recurse (steps 1–3) on the pair of children.              |
+   | entry     | subtree   | **Cross-kind slot**; see below.                           |
+   | subtree   | entry     | **Cross-kind slot**; see below.                           |
+
+   <!-- markdownlint-enable MD013 -->
+
+   For two inlined entries in the same slot with different keys, both are
+   reported (the $A$ entry in `removed`, the $B$ entry in `added`). With the
+   same key and different values the key appears in both lists.
+
+   **Cross-kind slots.** A slot holds an inlined entry on one side and a child
+   subtree on the other whenever an insertion on one side forces an existing
+   entry down a level (or a removal on one side collapses a subtree back to an
+   entry, per the canonicality invariant above). The two sides cannot be paired
+   positionally, because the entry's key may or may not live inside the other
+   side's subtree. Implementations MUST NOT treat the slot as "entry removed,
+   subtree added" (or the reverse) wholesale: the entry is very often also
+   present, unchanged, inside the subtree, and reporting it as both removed and
+   added puts an unchanged key in $\Delta$. That is a false delta, not merely an
+   inefficiency: downstream consumers (forward repair, rollback, merge undo)
+   would treat an untouched state key as modified. Instead, implementations
+   MUST:
+   1. Enumerate every entry reachable under the subtree side, resolving
+      non-resident children as needed.
+   2. Let $(k, v)$ be the lone entry on the other side. If the subtree contains
+      exactly $(k, v)$ (same key **and** same value), the two cancel: emit
+      nothing for $(k, v)$.
+   3. Otherwise emit $(k, v)$ into the list matching the entry's side (`removed`
+      if the entry is in $A$, `added` if it is in $B$).
+   4. Emit every other subtree entry into the list matching the subtree's side
+      (`added` if the subtree is in $B$, `removed` if it is in $A$). This
+      includes an entry with key $k$ but a different value, which is what makes
+      a changed value appear in both lists.
+
+   This costs no more than the bound above. Every subtree entry other than at
+   most one cancelled entry is itself in $\Delta$, so the enumeration is charged
+   to $|\Delta|$.
+
+   An implementation that exceeds its maximum routing depth while descending
+   MUST return an error (see below) rather than truncate the walk. On a resolver
+   error the output lists are unspecified and MUST NOT be used.
 
 The `structural_key` is the room's `room_id`: fully public, not a secret, and
 known in advance to anyone who can address the room at all (via invite, alias,
@@ -263,11 +329,13 @@ panicking or silently overwriting entries.
 **Reference implementation.** This algorithm is not merely descriptive: `rezzy`
 implements it directly (`isolate_delta`/`diff_hamt_nodes` in `hamt/delta.rs`),
 including the lattice-then-structural-hash short-circuit in step 2 and the
-recursive bitmap walk in step 3, and its own doc comment states the same
-$O(|\Delta| \cdot \log_{32} S)$ bound. Production callers (`build_hamt`,
-`persist_mutations`) use `key_path_hash(structural_key, key)` with proper local
-re-keying; custom `key_hash` closures are test-only. Implementations targeting
-this MSC in Rust can use it as-is rather than re-deriving the walk.
+recursive bitmap walk in step 3 (cross-kind slots are handled by
+`diff_leaf_subtree`, rezzy commit `8980b7dc`), and its own doc comment states
+the same $O(|\Delta| \cdot \log_{32} S)$ bound. Production callers
+(`build_hamt`, `persist_mutations`) use `key_path_hash(structural_key, key)`
+with proper local re-keying; custom `key_hash` closures are test-only.
+Implementations targeting this MSC in Rust can use it as-is rather than
+re-deriving the walk.
 
 **Producer-tracked deltas dominate isolate_delta, not the reverse.** Delta
 isolation exists for the case where two states must be compared with no prior
@@ -502,6 +570,20 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
   sort the isolated $\Delta$; the auth-chain difference is a DAG problem, not a
   trie problem, and is not derivable from a trie diff.
 
+## Potential issues
+
+- **Cross-kind bugs are silent.** A delta algorithm that mishandles an entry
+  facing a subtree still produces plausible output: unchanged keys show up as
+  removed and re-added, and nothing fails until a consumer acts on the false
+  delta. The conformance tests above exist to catch this; do not rely on
+  round-trip or self-consistency tests alone.
+- **Shape-dependent code paths.** Any rule that depends on trie shape is only as
+  deterministic as the canonicality invariant. Cross-kind slots are expected
+  output of correct code, not a sign of corruption.
+- **Local-only guarantees.** None of the above is observable on the wire, so a
+  non-conforming implementation will not be detected by peers. Conformance is
+  the implementer's responsibility.
+
 ## Alternatives
 
 - **Raise or eliminate `MAX_STATE_DELTA_HOPS`.** Amortizes the $O(S)$ snapshot
@@ -623,6 +705,42 @@ lattice alongside the lattice itself — the `msc4500:lthash16:blake3:v1` collap
 — so the common-case convergence check (step 2 of delta isolation, applied at
 the root) is a cheap fixed-width comparison rather than a 2048-byte one, while
 the full lattice is retained for homomorphic updates.
+
+## Conformance tests
+
+A delta-isolation implementation claiming to follow this proposal MUST agree
+with an independent oracle: materialize both state maps as flat
+`(type, state_key) -> event_id` maps, compute the set differences directly, and
+compare against the implementation's `added`/`removed` as sets. The oracle MUST
+NOT share code with the implementation under test (comparing a function against
+itself, or against a reference built on the same walk, would reproduce its
+bugs). At a minimum the suite MUST cover:
+
+1. **Disjoint and identical maps.** Empty vs. empty, empty vs. populated,
+   identical content at distinct pointer identities.
+2. **Single edits.** One insert, one removal, one value change, at depth 0, at
+   interior depth, and at maximum depth.
+3. **Leaf becomes subtree.** $B = A \cup \{k'\}$ where $k'$ shares $A$'s routing
+   prefix with an existing key $k$ through at least one full level. Expected:
+   `added = {k'}`, `removed = {}`. $k$ MUST NOT appear in either list.
+4. **Subtree becomes leaf.** The reverse of case 3. Expected: `removed = {k'}`,
+   `added = {}`.
+5. **Cross-kind with a changed value.** As case 3, but $B$ also changes $k$'s
+   value. Expected: $k$ in both lists (old value in `removed`, new in `added`),
+   $k'$ in `added`.
+6. **Cross-kind with the entry absent from the subtree.** $A$ holds $(k, v)$ in
+   a slot where $B$ holds a subtree that does not contain $k$ at all. Expected:
+   $(k, v)$ in `removed`, every subtree entry in `added`.
+7. **Nested cross-kind.** A cross-kind slot reached through at least two levels
+   of subtree-vs-subtree recursion.
+8. **Non-resident children.** Cases 3–7 with the relevant subtrees reachable
+   only through the resolver, including a resolver that fails (the call MUST
+   return an error, not a partial delta).
+9. **Collision nodes.** A collision node on one side and an entry or subtree on
+   the other, and collision nodes on both sides with overlapping keys.
+10. **Canonical shape.** The same logical state built by insertion only and by
+    insertion followed by removal MUST produce identical node digests and an
+    empty delta.
 
 ## Unstable prefix
 

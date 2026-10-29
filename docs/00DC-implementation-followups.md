@@ -66,3 +66,17 @@ references remain outside a historical note in `incremental/lthash/mod.rs`.
    invalidates every persisted directory hash.
 5. **GC/retention.** Same constraint as congruent item 3: only multi-root
    reachability (or branch-safe refcounts with persisted edges) is sound.
+
+## Sync with rezzy `8980b7dc` (leaf/sub-tree delta fix)
+
+Status as of 2026-10-29. rezzy fixed `diff_nodes` so a slot holding an inlined
+entry on one side and a child subtree on the other no longer reports the
+unchanged entry as removed and added (`diff_leaf_subtree`). The proposal's Fast
+delta isolation step 3 now specifies the full slot table and the cross-kind rule
+normatively, and a Conformance tests section lists the required oracle cases.
+
+- **rezzy:** done. Oracle tests in `src/hamt/tests.rs` cover the leaf<->subtree
+  case. The bench's `reference_delta` is a consistency check only, not an
+  oracle.
+- **congruent, sithnapse:** audit their delta walks for the same cross-kind slot
+  bug and add conformance cases 3-7 from the proposal.
