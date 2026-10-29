@@ -524,9 +524,9 @@ IDs, so it can avoid materializing a union at all:
   conflicts that arise after the merge default to member priority order unless
   an explicit overlay resolution is added. Each member-room update probes the
   other $m-1$ member roots to detect newly shadowed keys. It subtracts the
-  lower-priority contribution and adds the winner (or restores the next
-  priority entry on deletion), for $O(m \cdot \log_{32} S)$ work; the overlay
-  need not be rebuilt.
+  lower-priority contribution and adds the winner (or restores the next priority
+  entry on deletion), for $O(m \cdot \log_{32} S)$ work; the overlay need not be
+  rebuilt.
 - **Materialized union root.** A flat HAMT over the union with a deterministic
   conflict policy (for example, greatest `origin_server_ts`, then lowest event
   ID). This costs one full pass over the union once, then $O(\log_{32} S)$ per

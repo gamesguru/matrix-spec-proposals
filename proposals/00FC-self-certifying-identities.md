@@ -982,10 +982,12 @@ response; every link is verified against its predecessor and principal $P$. A
 receiver that already has validated history through $T$ needs no lookup before
 evaluating ingress. Links extending $T$ may arrive in the transaction or
 through the epoch advancement. Link source does not change authority: room
-state still determines the accepted tip and fork handling. If the chain bundle
-exceeds the size limit, the receiver can obtain the complete history through the
-principal lookup endpoint; first contact may be deferred if no complete
-history is available.
+state still determines the accepted tip and fork handling. An origin whose
+bundle would exceed the limit MUST omit the field. A receiver MUST ignore an
+oversize field rather than reject the transaction. When the field is omitted
+or ignored, the receiver can obtain complete history through the principal
+lookup endpoint; first contact may be deferred if no complete history is
+available.
 
 - A `deny` entry matches if it matches $P$, $N$, or any `server_name` in any
   validated branch of $P$ the receiver has seen. Historical-name matching
@@ -2076,5 +2078,6 @@ certificates and signatures, are maintained in `pid_pdu_vectors.json`.
 after device keys moved to `m.room.device_root`. A leaked skip key that signs a
 target link body permits endpoint takeover; retained skip keys defeat
 forward-secure erasure. Pass 0 and burns cannot detect a fork between skip and
-linear paths without expanding the intervening links. MMR proofs do not remove
-these constraints.
+linear paths without expanding the intervening links. An MMR proves inclusion
+of a link, not that the intervening rotations verified, so it cannot replace
+`verify_slice` either.
