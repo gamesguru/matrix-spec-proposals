@@ -85,14 +85,17 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   implementations produce non-reproducible digests for identical content.
 - **Collision nodes:** Where the 5-bit hash-fragment path is exhausted (at
   maximum depth $\lceil 256 / 5 \rceil = 52$ levels) and distinct keys still
-  collide, entries are held in a node with no intrinsic ordering. Its digest
-  contribution MUST use a fixed canonical ordering (e.g. sort by raw key bytes)
-  — an unordered digest is nondeterministic and breaks reproducibility across
-  reloads (and, for the optional unkeyed variant below, across implementations
-  too). Implementing collision nodes is optional: an implementation MAY instead
-  reject a full-depth collision with an explicit error at build and mutation
-  time. Because `structural_key` is public (`room_id`) and an attacker can
-  choose state keys, forcing full-depth exhaustion is a birthday collision
+  collide, entries are held in a node with no intrinsic ordering. Where the
+  chosen digest is order-sensitive, its collision contribution MUST use a fixed
+  canonical ordering (e.g. sort by raw key bytes) — an unordered digest is
+  nondeterministic and breaks reproducibility across reloads (and, for the
+  optional unkeyed variant below, across implementations too). An
+  order-independent digest, such as the optional unkeyed lattice variant,
+  satisfies this by construction. Implementing collision nodes is optional: an
+  implementation MAY instead reject a full-depth collision with an explicit
+  error at build and mutation time. Because `structural_key` is public
+  (`room_id`) and an attacker can choose state keys, forcing full-depth
+  exhaustion is a birthday collision
   search costing about $2^{128}$ hash evaluations (see Fast delta isolation),
   not a $2^{256}$ second-preimage attack. Rejecting a collision means the
   resulting state group cannot be persisted locally, wedging the room on that
@@ -355,7 +358,8 @@ $k$ full 5-bit levels, subject to the final partial level. While a short
 collision prefix does not cause a rejection, it inflates per-key write
 amplification and cross-kind enumeration depth; mitigating targeted prefix
 grinding via rate-limiting or admission control remains an open operational
-concern. A full-depth collision MUST be rejected.
+concern. An implementation that does not store collision nodes MUST reject a
+full-depth collision.
 
 Rejecting a full-depth collision preserves correctness but can prevent that
 server from persisting an otherwise federation-accepted state group, wedging
@@ -367,9 +371,10 @@ precomputation: an attacker must submit chosen-key state events for the server
 to hash, making the search online and rate-limited; induced tree depth or write
 cost may reveal progress. The secret MUST remain stable across restarts or the
 persisted HAMT MUST be rebuilt. With the default public `room_id` key,
-namespacing alone does not raise the targeted collision cost. If maximum depth
-is reached during insertion, the builder MUST return an error rather than
-panicking or silently overwriting entries.
+namespacing alone does not raise the targeted collision cost. In an
+implementation that does not store collision nodes, if maximum depth is reached
+during insertion, the builder MUST return an error rather than panicking or
+silently overwriting entries.
 
 **Reference implementation.** `rezzy` implements the core delta walk
 (`isolate_delta`/`diff_hamt_nodes` in `hamt/delta.rs`), including the
@@ -838,8 +843,11 @@ oracle that does not share the implementation's trie walk. The suite covers:
     rejected with an error.
 12. **Canonical shape and insertion order.** Build the same logical map in
     multiple insertion orders and by insertion followed by removal of the
-    specific key that forced a push-down. The resulting digests MUST match and
-    the delta between equivalent roots MUST be empty.
+    specific key that forced a push-down. Within one implementation and digest
+    variant, the resulting digests MUST match and the delta between equivalent
+    roots MUST be empty. This is a determinism check, not a claim that unrelated
+    implementations produce equal internal-node digests (see Reference node
+    encoding).
 
 ## Unstable prefix
 
