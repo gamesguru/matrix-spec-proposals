@@ -1033,6 +1033,38 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
         == "reject",
     )
 
+    alias_rot_3 = sk_from_seed(seed(0x63))
+    alias_rot_4 = sk_from_seed(seed(0x64))
+    alias_3 = make_rotation(
+        renamed,
+        SRV_A_ROT2,
+        commitment(pub(alias_rot_3)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="third.example.org",
+    )
+    alias_4 = make_rotation(
+        alias_3,
+        alias_rot_3,
+        commitment(pub(alias_rot_4)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="fourth.example.org",
+    )
+    verify_link(alias_3, renamed)
+    verify_link(alias_4, alias_3)
+    ingress_bindings.observe("fourth.example.org", principal_id)
+    C.expect(
+        "ingress historical deny finds the oldest of multiple prior aliases",
+        admit(
+            {"allow": ["*"], "deny": ["chat.example.org"]},
+            A0.principal,
+            "fourth.example.org",
+            alias_4,
+            [[A0, renamed, alias_3, alias_4]],
+            ingress_bindings,
+        )
+        == "reject",
+    )
+
     first_contact_acl = {"allow": ["*"], "deny": ["blocked.example.org"]}
     C.expect(
         "first contact with complete supplied links evaluates ingress",

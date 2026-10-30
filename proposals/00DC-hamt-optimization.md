@@ -361,13 +361,22 @@ With a 256-bit BLAKE3 routing hash and 5-bit fragments, the maximum depth is 52
 levels: 51 levels consume 255 bits and the last consumes the remaining bit.
 Finding two attacker-chosen keys that collide across all 256 routing bits is a
 birthday search of about $2^{128}$ hash evaluations, not a second-preimage
-search of $2^{256}$. A shorter shared prefix costs about $2^{(5k/2)}$ work for
-$k$ full 5-bit levels, subject to the final partial level. While a short
-collision prefix does not cause a rejection, it inflates per-key write
-amplification and cross-kind enumeration depth; mitigating targeted prefix
-grinding via rate-limiting or admission control remains an open operational
-concern. A full-depth collision MUST be rejected with an explicit error at
-build and mutation time.
+search of $2^{256}$.
+
+A shorter shared prefix has two different costs. Aiming one chosen key at a
+fixed existing key's prefix of $k$ full 5-bit levels costs about $2^{5k}$ hash
+evaluations; finding _any_ pair that shares such a prefix costs about
+$2^{5k/2}$. The latter is the accidental-collision bound; the former applies to
+an attacker who controls state keys and targets a chosen honest key. Uniformly
+random keys already share prefixes by chance: in a room with $10^6$ state
+entries, some pair shares about 8 levels, so an attacker who pays for $k=10$
+gains only about two levels over the natural maximum in a large room. A short
+collision prefix does not cause a rejection, but it inflates per-key write
+amplification, storage, and cross-kind enumeration depth in the affected
+subtree only; it does not affect correctness or digests. Rate-limiting,
+admission control, and a per-room maximum-depth watchdog mitigate targeted
+grinding, but do not remove it. A full-depth collision MUST be rejected with an
+explicit error at build and mutation time.
 
 Rejecting a full-depth collision preserves correctness but can prevent that
 server from persisting an otherwise federation-accepted state group, wedging
@@ -377,11 +386,12 @@ BLAKE3's derive-key mode, using a fixed context string and
 `server_secret || room_id` as key material. This secret removes offline
 precomputation: an attacker must submit chosen-key state events for the server
 to hash, making the search online and rate-limited; induced tree depth or write
-cost may reveal progress. The secret MUST remain stable across restarts or the
-persisted HAMT MUST be rebuilt. With the default public `room_id` key,
-namespacing alone does not raise the targeted collision cost. If maximum depth
-is reached during insertion, the builder MUST return an error rather than
-panicking or silently overwriting entries.
+cost may reveal progress. That mode is a separate, server-local profile: it
+cannot claim `v1` cross-implementation digest equality. The secret MUST remain
+stable across restarts or the persisted HAMT MUST be rebuilt. With the default
+public `room_id` key, namespacing alone does not raise the targeted collision
+cost. If maximum depth is reached during insertion, the builder MUST return an
+error rather than panicking or silently overwriting entries.
 
 **Reference implementation.** `rezzy` implements the core delta walk
 (`isolate_delta`/`diff_hamt_nodes` in `hamt/delta.rs`), including the

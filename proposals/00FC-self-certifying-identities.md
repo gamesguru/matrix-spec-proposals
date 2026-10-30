@@ -1897,10 +1897,11 @@ does not have, and are printed as `SPEC`.
 | 30  | rename arrives before the room advances its epoch tip                              | admitted                                                                      |
 | 31  | pre-tip alias cannot be the origin name                                             | rejected                                                                       |
 | 32  | historical deny on another validated fork branch                                  | rejected                                                                       |
-| 33  | first contact with supplied complete links evaluates ingress                      | admitted                                                                      |
-| 34  | first contact without complete links defers ingress                               | deferred                                                                      |
-| 35  | name on a branch that does not contain the room tip                               | rejected                                                                      |
-| 36  | same, with the tip branch also supplied                                           | rejected                                                                      |
+| 33  | name on a branch that does not contain the room tip                               | rejected                                                                       |
+| 34  | same, with the tip branch also supplied                                           | rejected                                                                       |
+| 35  | historical deny finds the oldest of multiple prior aliases                       | rejected                                                                       |
+| 36  | first contact with supplied complete links evaluates ingress                      | admitted                                                                      |
+| 37  | first contact without complete links defers ingress                               | deferred                                                                      |
 
 <!-- markdownlint-enable MD013 -->
 

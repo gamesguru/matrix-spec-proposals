@@ -140,6 +140,11 @@
       "detail": ""
     },
     {
+      "name": "ingress historical deny finds the oldest of multiple prior aliases",
+      "pass": true,
+      "detail": ""
+    },
+    {
       "name": "first contact with complete supplied links evaluates ingress",
       "pass": true,
       "detail": ""
