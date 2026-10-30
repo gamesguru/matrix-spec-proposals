@@ -447,6 +447,48 @@ extension can verify the equivalence with a direct test — construct the same
 logical state both ways and assert identical `state_group_id` — rather than
 assume the composition is correct by inspection.
 
+### Reference node encoding (profile `v1`)
+
+Internal-node digests are local (they are never compared across servers), so
+this proposal does not require byte-for-byte agreement between unrelated
+implementations. It does require that one implementation's digests be
+reproducible across its own reloads, and the reference implementation's encoding
+is given here so that independent implementations can match it, and so tooling
+can inspect a store written by another. An implementation that claims the `v1`
+profile MUST produce exactly these bytes. All integers are little-endian.
+
+```text
+node_bytes = "MTHN" || 0x01
+          || datamap  (u32) || nodemap (u32)
+          || leaf_count (u32) || child_count (u32)
+          || for each inlined entry, in ascending slot order:
+                 enc(key) || enc(value)
+          || for each child, in ascending slot order:
+                 child_digest (32 bytes)
+
+digest = BLAKE3( u64(len(structural_key)) || structural_key
+              || "rezzy:hamt:structural-hash:v1" || 0x00
+              || node_bytes )
+```
+
+`leaf_count` and `child_count` MUST equal the population counts of `datamap` and
+`nodemap`, the two maps MUST NOT overlap, and a decoder MUST reject a node that
+violates any of these. `enc` for a byte string or UTF-8 string is a `u32` length
+followed by the bytes. The digest covers the child digests, not the child
+contents, so a node's digest commits to its whole subtree.
+
+Two things are deliberately **not** pinned down by `v1`:
+
+- **Routing.** Which slot an entry occupies depends on the routing hash of its
+  key. The reference implementation derives it from the language's own hashing
+  trait over the key, which is not portable between languages. Because slot
+  order determines `node_bytes`, two implementations only produce the same
+  digests if they also route identically. A cross-language `v1` profile needs a
+  defined routing-key serialization; until one exists, digest equality between
+  unrelated implementations is not claimed.
+- **Collision nodes.** `v1` has no encoding for them; an implementation storing
+  them MUST use a different version byte.
+
 ### Bounded forward repair
 
 Where an implementation retroactively repairs descendant state groups after a
@@ -580,7 +622,7 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
 - **Write amplification:** Each state append writes $\log_{32} S$ nodes instead
   of one delta row (see Write-path cost, above). On an LSM-backed store this is
   compounded further by compaction, which typically rewrites each node an
-  additional 10–30× over its lifetime; the write multiplier should be evaluated
+  additional 10–30× over its lifetime; the write multiplier SHOULD be evaluated
   against the specific storage engine, not assumed away by the $\log_{32} S$
   figure alone.
 - **Subtree-digest memory footprint:** Caching a digest at every internal node,
@@ -613,7 +655,7 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
   append-only segments, or LSM levels is a separate backing-store
   responsibility.
 - **Auth-chain sorting:** While this structure optimizes state resolution delta
-  extraction, implementations must still fetch the auth-chain to topologically
+  extraction, implementations MUST still fetch the auth-chain to topologically
   sort the isolated $\Delta$; the auth-chain difference is a DAG problem, not a
   trie problem, and is not derivable from a trie diff.
 
@@ -657,7 +699,7 @@ Replacing legacy delta chains with a persistent HAMT introduces specific costs:
   lattice slot count and existing 32-bit bitmap conventions in comparable HAMT
   implementations, keeping the per-level bitmap machinery (`datamap`/`nodemap`)
   a single machine word; the byte-comparison figures in Write-path cost scale
-  with this choice and should be re-derived for a different branching factor,
+  with this choice and need to be re-derived for a different branching factor,
   not assumed to hold.
 - **Plain HAMT instead of CHAMP.** A plain HAMT boxes every entry as a child
   node regardless of subtree occupancy; CHAMP's compression — inlining leaf
@@ -746,7 +788,7 @@ lattice, not a substitute for it:
   key-independent lattice-strength equality at every level (not just the root),
   and composes homomorphically the same way the root does. Implementations that
   want that uniform guarantee, or `O(1)`-updatable digests at every level rather
-  than just the root, should pick this variant and budget the memory cost
+  than just the root, SHOULD pick this variant and budget the memory cost
   accordingly (see Trade-offs).
 
 Either way, implementations SHOULD cache a 32-byte `BLAKE3-256` of the root
