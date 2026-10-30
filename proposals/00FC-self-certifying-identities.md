@@ -965,12 +965,12 @@ common prefix with $T$ reaches $T$ and whose matching link is at height at least
 $T$'s height. This permits a rename advancement to arrive under its new name
 before that room has processed the advancement, while excluding aliases from
 before the room's accepted tip. If no epoch tip exists, use the tip of the
-validated origin chain used for this ingress as $T$. The
-epoch event's restated name follows §4.1. An entry beginning with `~` is a
-principal identifier encoded as `~` followed by the canonical, unpadded
-base64url encoding of the 32-byte principal digest; matching is case-sensitive.
-The §5.7 event-auth rule rejects malformed principal entries. Other entries are
-server names and keep the room version 12 wildcard semantics.
+validated origin chain used for this ingress as $T$. The epoch event's restated
+name follows §4.1. An entry beginning with `~` is a principal identifier encoded
+as `~` followed by the canonical, unpadded base64url encoding of the 32-byte
+principal digest; matching is case-sensitive. The §5.7 event-auth rule rejects
+malformed principal entries. Other entries are server names and keep the room
+version 12 wildcard semantics.
 
 The federation transaction MAY include `tk.nutra.cygnus.origin_link_chains`, an
 array of complete ordered link arrays, each beginning at genesis and extending
@@ -978,17 +978,16 @@ through a link that carries the origin name. The origin SHOULD send this field
 only when it has reason to believe the receiver lacks its history, such as on
 first contact or just after a rename. Its serialized UTF-8 JSON value MUST NOT
 exceed 65,536 bytes in one transaction. A receiver may instead use locally held
-validated links, including links learned from epoch events or a lookup
-response; every link is verified against its predecessor and principal $P$. A
-receiver that already has validated history through $T$ needs no lookup before
-evaluating ingress. Links extending $T$ may arrive in the transaction or
-through the epoch advancement. Link source does not change authority: room
-state still determines the accepted tip and fork handling. An origin whose
-bundle would exceed the limit MUST omit the field. A receiver MUST ignore an
-oversize field rather than reject the transaction. When the field is omitted
-or ignored, the receiver can obtain complete history through the principal
-lookup endpoint; first contact may be deferred if no complete history is
-available.
+validated links, including links learned from epoch events or a lookup response;
+every link is verified against its predecessor and principal $P$. A receiver
+that already has validated history through $T$ needs no lookup before evaluating
+ingress. Links extending $T$ may arrive in the transaction or through the epoch
+advancement. Link source does not change authority: room state still determines
+the accepted tip and fork handling. An origin whose bundle would exceed the
+limit MUST omit the field. A receiver MUST ignore an oversize field rather than
+reject the transaction. When the field is omitted or ignored, the receiver can
+obtain complete history through the principal lookup endpoint; first contact may
+be deferred if no complete history is available.
 
 - A `deny` entry matches if it matches $P$, $N$, or any `server_name` in any
   validated branch of $P$ the receiver has seen. Historical-name matching
@@ -1894,14 +1893,14 @@ does not have, and are printed as `SPEC`.
 | 27  | T6 burn anchored on the frozen genesis passes auth                                  | accepted                                                                      |
 | 28  | T6 Pass 0 then selects the burn                                                     | as expected                                                                   |
 | 29  | T7 freeze across sweep heights 1..10 is order-independent and finds common ancestor | as expected                                                                   |
-| 30  | rename arrives before the room advances its epoch tip                              | admitted                                                                      |
-| 31  | pre-tip alias cannot be the origin name                                             | rejected                                                                       |
-| 32  | historical deny on another validated fork branch                                  | rejected                                                                       |
-| 33  | name on a branch that does not contain the room tip                               | rejected                                                                       |
-| 34  | same, with the tip branch also supplied                                           | rejected                                                                       |
-| 35  | historical deny finds the oldest of multiple prior aliases                       | rejected                                                                       |
-| 36  | first contact with supplied complete links evaluates ingress                      | admitted                                                                      |
-| 37  | first contact without complete links defers ingress                               | deferred                                                                      |
+| 30  | rename arrives before the room advances its epoch tip                               | admitted                                                                      |
+| 31  | pre-tip alias cannot be the origin name                                             | rejected                                                                      |
+| 32  | historical deny on another validated fork branch                                    | rejected                                                                      |
+| 33  | name on a branch that does not contain the room tip                                 | rejected                                                                      |
+| 34  | same, with the tip branch also supplied                                             | rejected                                                                      |
+| 35  | historical deny finds the oldest of multiple prior aliases                          | rejected                                                                      |
+| 36  | first contact with supplied complete links evaluates ingress                        | admitted                                                                      |
+| 37  | first contact without complete links defers ingress                                 | deferred                                                                      |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -2083,10 +2082,10 @@ certificates and signatures, are maintained in `pid_pdu_vectors.json`.
 
 ## Appendix D: Linear link validation
 
-`00FC` retains linear `verify_slice` validation because chains stay short
-after device keys moved to `m.room.device_root`. A leaked skip key that signs a
-target link body permits endpoint takeover; retained skip keys defeat
-forward-secure erasure. Pass 0 and burns cannot detect a fork between skip and
-linear paths without expanding the intervening links. An MMR proves inclusion
-of a link, not that the intervening rotations verified, so it cannot replace
-`verify_slice` either.
+`00FC` retains linear `verify_slice` validation because chains stay short after
+device keys moved to `m.room.device_root`. A leaked skip key that signs a target
+link body permits endpoint takeover; retained skip keys defeat forward-secure
+erasure. Pass 0 and burns cannot detect a fork between skip and linear paths
+without expanding the intervening links. An MMR proves inclusion of a link, not
+that the intervening rotations verified, so it cannot replace `verify_slice`
+either.

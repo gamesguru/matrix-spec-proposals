@@ -372,11 +372,11 @@ random keys already share prefixes by chance: in a room with $10^6$ state
 entries, some pair shares about 8 levels, so an attacker who pays for $k=10$
 gains only about two levels over the natural maximum in a large room. A short
 collision prefix does not cause a rejection, but it inflates per-key write
-amplification, storage, and cross-kind enumeration depth in the affected
-subtree only; it does not affect correctness or digests. Rate-limiting,
-admission control, and a per-room maximum-depth watchdog mitigate targeted
-grinding, but do not remove it. A full-depth collision MUST be rejected with an
-explicit error at build and mutation time.
+amplification, storage, and cross-kind enumeration depth in the affected subtree
+only; it does not affect correctness or digests. Rate-limiting, admission
+control, and a per-room maximum-depth watchdog mitigate targeted grinding, but
+do not remove it. A full-depth collision MUST be rejected with an explicit error
+at build and mutation time.
 
 Rejecting a full-depth collision preserves correctness but can prevent that
 server from persisting an otherwise federation-accepted state group, wedging
@@ -405,9 +405,9 @@ Its doc comment states the same $O(|\Delta| \cdot \log_{32} S)$ bound.
 Production callers (`build_hamt`, `persist_mutations`) use
 `key_path_hash(structural_key, key)`, which hashes keys in the public `room_id`
 namespace and does not use a local secret; custom `key_hash` closures are
-test-only. `rezzy` rejects bucket overflow at maximum depth with `HashCollision`.
-Implementations targeting this MSC in Rust can use the walk while implementing
-the integrity and canonical-format checks required by Errors.
+test-only. `rezzy` rejects bucket overflow at maximum depth with
+`HashCollision`. Implementations targeting this MSC in Rust can use the walk
+while implementing the integrity and canonical-format checks required by Errors.
 
 **Producer-tracked deltas dominate isolate_delta, not the reverse.** Delta
 isolation exists for the case where two states must be compared with no prior
@@ -473,8 +473,8 @@ assume the composition is correct by inspection.
 Internal-node digests are local (they are never compared across servers), but
 the `v1` profile defines their exact bytes and routing so that independent
 implementations produce identical digests for identical logical content. An
-implementation that claims the `v1` profile MUST produce exactly these bytes
-and MUST route keys as specified in Routing (profile `v1`). The encoding is also
+implementation that claims the `v1` profile MUST produce exactly these bytes and
+MUST route keys as specified in Routing (profile `v1`). The encoding is also
 given so tooling can inspect a store written by another implementation. All
 integers are little-endian. The optional unkeyed sub-lattice variant is a
 different digest profile and cannot claim `v1`.
@@ -872,8 +872,8 @@ oracle that does not share the implementation's trie walk. The suite covers:
     logical map in multiple insertion orders and by insertion followed by
     removal of the specific key that forced a push-down. The resulting digests
     MUST match the published `v1` vectors and MUST be equal across `v1`
-    implementations for the same logical map; the delta between equivalent
-    roots MUST be empty.
+    implementations for the same logical map; the delta between equivalent roots
+    MUST be empty.
 
 ## Unstable prefix
 
