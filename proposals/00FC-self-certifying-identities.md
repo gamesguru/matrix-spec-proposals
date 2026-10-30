@@ -36,12 +36,13 @@ user chain commits to. Epoch events and burns keep their chain-based/server
 signing rules. Epoch events resolve in a new pass that runs before power events
 and depends only on each event's own auth events.
 
-The link and event-authorization rules are exercised by two reference models:
-`pid_ref.py` covers links, burns, Pass 0 and the pure name-binding transition
-function; `pid_pdu.py` covers PDUs and event authorization. Appendices A and C
-are generated from them, and Appendix B lists the scenarios they check. Live
-federation lookup, DNS/TLS, and transport policy in §8 remain outside those
-models.
+The link and authorization rules are exercised by two reference models:
+`pid_ref.py` covers links, burns, Pass 0, name-binding transitions and pure §8
+ingress decisions; `pid_pdu.py` covers PDUs and event authorization. Appendices
+A and C are generated from them, and Appendix B lists the scenarios they check.
+Live federation lookup, DNS/TLS and transaction transport remain outside the
+models; ingress checks operate on validated chain bundles and observed binding
+states.
 
 ## Proposal
 
@@ -1857,7 +1858,7 @@ quietly relied on. G1 and G2 are executable; G3–G7 depend on finality, device
 revocation, a per-signer chain, or a self-sealing rule that this room version
 does not have, and are printed as `SPEC`.
 
-### B.1 Links, burns and Pass 0 (`pid_ref.py`)
+### B.1 Links, burns, Pass 0 and ingress (`pid_ref.py`)
 
 <!-- markdownlint-disable MD013 -->
 
@@ -1893,6 +1894,13 @@ does not have, and are printed as `SPEC`.
 | 27  | T6 burn anchored on the frozen genesis passes auth                                  | accepted                                                                      |
 | 28  | T6 Pass 0 then selects the burn                                                     | as expected                                                                   |
 | 29  | T7 freeze across sweep heights 1..10 is order-independent and finds common ancestor | as expected                                                                   |
+| 30  | rename arrives before the room advances its epoch tip                              | admitted                                                                      |
+| 31  | pre-tip alias cannot be the origin name                                             | rejected                                                                       |
+| 32  | historical deny on another validated fork branch                                  | rejected                                                                       |
+| 33  | first contact with supplied complete links evaluates ingress                      | admitted                                                                      |
+| 34  | first contact without complete links defers ingress                               | deferred                                                                      |
+| 35  | name on a branch that does not contain the room tip                               | rejected                                                                      |
+| 36  | same, with the tip branch also supplied                                           | rejected                                                                      |
 
 <!-- markdownlint-enable MD013 -->
 

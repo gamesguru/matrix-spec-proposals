@@ -115,6 +115,41 @@
       "detail": ""
     },
     {
+      "name": "ingress admits rename before room processes epoch advancement",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress rejects alias from before the room epoch tip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress deny matches a name on another validated fork branch",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress rejects a name on a branch that does not contain the room tip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress still rejects it when the tip branch is also supplied",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "first contact with complete supplied links evaluates ingress",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "first contact without complete links defers ingress",
+      "pass": true,
+      "detail": ""
+    },
+    {
       "name": "server genesis verifies",
       "pass": true,
       "detail": "accepted"

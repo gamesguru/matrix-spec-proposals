@@ -2,8 +2,8 @@
 """Reference model for MSCxxxx: self-certifying server and portable user identities.
 
 Scope: the link layer (serialization, digests, verify_link), the auth rules for
-active and burn epoch events, Pass 0 resolution, and the pure §8 name-binding
-state transition model. Running the file regenerates
+active and burn epoch events, Pass 0 resolution, and pure §8 name-binding and
+ingress policy models. Running the file regenerates
 the Appendix A test vectors (pid_vectors.json) and checks the threat-model
 scenarios, including two attacks that succeed against the previous draft's rules
 (height inflation in Pass 0, and burns built on a chain the room never accepted).
@@ -708,6 +708,117 @@ class NameBindingModel:
         return self.state(name, principal) in {"verified", "formerly verified"}
 
 
+def _acl_name_matches(pattern: str, name: str) -> bool:
+    regex = "".join(
+        ".*" if char == "*" else "." if char == "?" else re.escape(char)
+        for char in pattern
+    )
+    return re.fullmatch(regex, name, re.S) is not None
+
+
+def _complete_server_branch(branch: List[Link], principal: bytes) -> bool:
+    """Check the shape of a complete branch already validated cryptographically."""
+    if (
+        not branch
+        or branch[0].kind != KIND_SERVER
+        or branch[0].height != 0
+        or branch[0].root != ZERO32
+        or branch[0].prev != ZERO32
+        or branch[0].principal != principal
+    ):
+        return False
+    for parent, link in zip(branch, branch[1:]):
+        if (
+            link.kind != KIND_SERVER
+            or link.height != parent.height + 1
+            or link.prev != parent.digest
+            or link.principal != principal
+        ):
+            return False
+    return True
+
+
+def admit(
+    acl: dict,
+    principal: bytes,
+    origin_name: str,
+    room_tip: Optional[Link],
+    known_branches: Optional[List[List[Link]]],
+    bindings: NameBindingModel,
+) -> str:
+    """Model §8 ingress policy over complete, cryptographically validated chains.
+
+    `known_branches` contains complete, validated branches from genesis; None
+    denotes true first contact with no complete history available or supplied.
+    The result is `admit`, `reject`, or `defer` for that first-contact case.
+    """
+    principal_id = "~" + b64u(principal)
+    deny = acl.get("deny", [])
+    allow = acl.get("allow", [])
+
+    def matches_entry(entry: str, names: List[str]) -> bool:
+        if entry.startswith("~"):
+            return entry == principal_id
+        return any(_acl_name_matches(entry, name) for name in names)
+
+    # Direct denies do not need chain history.
+    if any(matches_entry(entry, [origin_name]) for entry in deny):
+        return "reject"
+
+    branches = [
+        branch
+        for branch in (known_branches or [])
+        if _complete_server_branch(branch, principal)
+    ]
+    if not branches:
+        return "defer"
+
+    # The origin must be named on a branch that extends the room's accepted tip.
+    origin_is_on_accepted_branch = False
+    for branch in branches:
+        if room_tip is None:
+            # With no room epoch, only the tip of the validated origin branch is T.
+            origin_is_on_accepted_branch |= branch[-1].server_name == origin_name
+            continue
+        if room_tip.principal != principal:
+            continue
+        tip_index = next(
+            (
+                i
+                for i, link in enumerate(branch)
+                if link.height == room_tip.height and link.digest == room_tip.digest
+            ),
+            None,
+        )
+        if tip_index is None:
+            continue
+        origin_is_on_accepted_branch |= any(
+            link.height >= room_tip.height and link.server_name == origin_name
+            for link in branch[tip_index:]
+        )
+    if not origin_is_on_accepted_branch:
+        return "reject"
+
+    historical_names = [
+        link.server_name
+        for branch in branches
+        for link in branch
+        if link.server_name is not None
+    ]
+    if any(matches_entry(entry, [origin_name, *historical_names]) for entry in deny):
+        return "reject"
+
+    for entry in allow:
+        if entry.startswith("~"):
+            if entry == principal_id:
+                return "admit"
+        elif _acl_name_matches(entry, origin_name) and bindings.admits_name_allow(
+            origin_name, principal_id
+        ):
+            return "admit"
+    return "reject"
+
+
 def report(checks: Checks) -> int:
     """Print results and known gaps; return the process exit status."""
     rows = [("PASS" if ok else "FAIL", n, d) for n, ok, d in checks.results]
@@ -811,6 +922,141 @@ def run_checks(A0, A1, B0, U0, U1) -> Checks:
         "name-binding formerly verified pair recovers to verified on same result",
         single.state("single.example", "P3") == "verified"
         and single.admits_name_allow("single.example", "P3"),
+    )
+
+    # §8 ingress decisions over complete validated branches.
+    principal_id = "~" + b64u(A0.principal)
+    new_name = "new.example.org"
+    renamed = make_rotation(
+        A0,
+        SRV_A_ROT1,
+        commitment(pub(SRV_A_ROT2)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name=new_name,
+    )
+    verify_link(renamed, A0)
+    known_rename = [[A0, renamed]]
+    ingress_bindings = NameBindingModel()
+    ingress_bindings.observe(new_name, principal_id)
+    C.expect(
+        "ingress admits rename before room processes epoch advancement",
+        admit(
+            {"allow": ["*"], "deny": []},
+            A0.principal,
+            new_name,
+            A0,
+            known_rename,
+            ingress_bindings,
+        )
+        == "admit",
+    )
+    ingress_bindings.observe("chat.example.org", principal_id)
+    C.expect(
+        "ingress rejects alias from before the room epoch tip",
+        admit(
+            {"allow": ["*"], "deny": []},
+            A0.principal,
+            "chat.example.org",
+            renamed,
+            known_rename,
+            ingress_bindings,
+        )
+        == "reject",
+    )
+
+    fork_key = sk_from_seed(seed(0x61))
+    fork_a = make_rotation(
+        renamed,
+        SRV_A_ROT2,
+        commitment(pub(fork_key)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="current.example.org",
+    )
+    fork_b = make_rotation(
+        renamed,
+        SRV_A_ROT2,
+        commitment(pub(fork_key)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="forked-deny.example.org",
+    )
+    verify_link(fork_a, renamed)
+    verify_link(fork_b, renamed)
+    fork_branches = [[A0, renamed, fork_a], [A0, renamed, fork_b]]
+    ingress_bindings.observe("current.example.org", principal_id)
+    C.expect(
+        "ingress deny matches a name on another validated fork branch",
+        admit(
+            {"allow": ["*"], "deny": ["forked-deny.example.org"]},
+            A0.principal,
+            "current.example.org",
+            renamed,
+            fork_branches,
+            ingress_bindings,
+        )
+        == "reject",
+    )
+
+    # A branch sharing a prefix with the room tip but not containing it cannot
+    # supply the origin name, even though the name is on a validated branch.
+    divergent = make_rotation(
+        A0,
+        SRV_A_ROT1,
+        commitment(pub(SRV_A_ROT2)),
+        online_key=pub(SRV_A_ONLINE1),
+        server_name="divergent.example.org",
+    )
+    verify_link(divergent, A0)
+    assert divergent.digest != renamed.digest
+    ingress_bindings.observe("divergent.example.org", principal_id)
+    C.expect(
+        "ingress rejects a name on a branch that does not contain the room tip",
+        admit(
+            {"allow": ["*"], "deny": []},
+            A0.principal,
+            "divergent.example.org",
+            renamed,
+            [[A0, divergent]],
+            ingress_bindings,
+        )
+        == "reject",
+    )
+    C.expect(
+        "ingress still rejects it when the tip branch is also supplied",
+        admit(
+            {"allow": ["*"], "deny": []},
+            A0.principal,
+            "divergent.example.org",
+            renamed,
+            [[A0, renamed], [A0, divergent]],
+            ingress_bindings,
+        )
+        == "reject",
+    )
+
+    first_contact_acl = {"allow": ["*"], "deny": ["blocked.example.org"]}
+    C.expect(
+        "first contact with complete supplied links evaluates ingress",
+        admit(
+            first_contact_acl,
+            A0.principal,
+            new_name,
+            None,
+            known_rename,
+            ingress_bindings,
+        )
+        == "admit",
+    )
+    C.expect(
+        "first contact without complete links defers ingress",
+        admit(
+            first_contact_acl,
+            A0.principal,
+            new_name,
+            None,
+            None,
+            ingress_bindings,
+        )
+        == "defer",
     )
 
     # --- link layer --------------------------------------------------------
