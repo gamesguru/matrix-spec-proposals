@@ -83,26 +83,17 @@ The state map `(type, state_key) -> event_id` is stored in the HAMT.
   from the front of a single backing array and child pointers from the back;
   that packing choice MUST NOT leak into the digest, or independently-written
   implementations produce non-reproducible digests for identical content.
-- **Collision nodes:** Where the 5-bit hash-fragment path is exhausted (at
-  maximum depth $\lceil 256 / 5 \rceil = 52$ levels) and distinct keys still
-  collide, entries are held in a node with no intrinsic ordering. Where the
-  chosen digest is order-sensitive, its collision contribution MUST use a fixed
-  canonical ordering (e.g. sort by raw key bytes) — an unordered digest is
-  nondeterministic and breaks reproducibility across reloads (and, for the
-  optional unkeyed variant below, across implementations too). An
-  order-independent digest, such as the optional unkeyed lattice variant,
-  satisfies this by construction. Implementing collision nodes is optional: an
-  implementation MAY instead reject a full-depth collision with an explicit
-  error at build and mutation time. Because `structural_key` is public
+- **Full-depth collisions:** At maximum depth (52 levels; see Routing (profile
+  `v1`)), distinct keys can still share all 256 routing bits. `v1` has no
+  collision node: an implementation MUST reject such a collision with an
+  explicit error at build and mutation time. Because `structural_key` is public
   (`room_id`) and an attacker can choose state keys, forcing full-depth
-  exhaustion is a birthday collision
-  search costing about $2^{128}$ hash evaluations (see Fast delta isolation),
-  not a $2^{256}$ second-preimage attack. Rejecting a collision means the
-  resulting state group cannot be persisted locally, wedging the room on that
-  server (a local liveness failure). Because $2^{128}$ remains computationally
-  infeasible, this liveness risk is accepted as an implementation trade-off.
-  Where an implementation rejects collisions, no collision node ever exists, and
-  every rule below that mentions one is vacuous for that implementation.
+  exhaustion is a birthday collision search costing about $2^{128}$ hash
+  evaluations (see Fast delta isolation), not a $2^{256}$ second-preimage
+  attack. Rejecting a collision means the resulting state group cannot be
+  persisted locally, wedging the room on that server (a local liveness failure).
+  Because $2^{128}$ remains computationally infeasible, this liveness risk is
+  accepted as an implementation trade-off.
 - **State-group root:** MUST cache the true, unkeyed `LtHash16` lattice for the
   entire state group — this is the wire-facing accumulator MSC4500 defines, and
   it is what makes the root reproducible across servers and safe to use as the
@@ -276,15 +267,6 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
 
    <!-- markdownlint-enable MD013 -->
 
-   Where an implementation stores collision nodes, a collision node is reached
-   through the `nodemap` like any other child, so for this table it is a
-   _subtree_; its entries are its "reachable" entries, with no further internal
-   structure. An entry facing a collision node is therefore a cross-kind slot,
-   and two collision nodes in the same slot are a subtree/subtree pair.
-   Comparing two collision nodes MUST be a set comparison on `(key, value)`
-   pairs, never positional, since their entry order is not meaningful (see
-   Collision nodes, above).
-
    For two inlined entries in the same slot with different keys, both are
    reported (the $A$ entry in `removed`, the $B$ entry in `added`). With the
    same key and different values the key appears in both lists.
@@ -342,12 +324,38 @@ decompression in $O(|\Delta| \cdot \log_{32} S)$ time:
      insertion fail, below). A well-formed trie cannot reach this; hitting it
      means corrupt input.
 
+### Routing (profile `v1`)
+
 The `structural_key` is the room's `room_id`: public and known to anyone who can
 address the room. It gives every server processing the same room the same
 namespace without key distribution or rotation. It provides no secrecy against
-an attacker targeting that room. Implementations derive routing hashes by
-hashing each key in the `structural_key` namespace; they MUST NOT accept a
-wire-supplied routing hash in place of hashing the state key locally.
+an attacker targeting that room. Implementations MUST derive routing hashes
+locally; they MUST NOT accept a wire-supplied routing hash in place of hashing
+the state key locally.
+
+For profile `v1`, the routing hash of a state-map key is:
+
+```text
+route_hash = BLAKE3( u64le(len(structural_key)) || structural_key
+                   || "rezzy:hamt:route:v1" || 0x00
+                   || key_bytes )
+
+key_bytes  = u32le(len(type_utf8)) || type_utf8
+          || u32le(len(state_key_utf8)) || state_key_utf8
+```
+
+All lengths are byte lengths, and `type` and `state_key` are encoded as UTF-8.
+The routing domain string differs from the node-digest domain, so routing and
+node-digest inputs cannot be confused. For non-state-map uses, `key_bytes` is
+the key's canonical HAMT codec encoding; the state-map encoding above is the
+only one `v1` defines.
+
+At depth $d$ (0-based), the slot is bits $5d$ through $5d+4$ of the routing
+hash, where bit 0 is the least-significant bit of the first hash byte and the
+32-byte BLAKE3 output is interpreted as a 256-bit little-endian integer.
+Equivalently, `slot = (route_hash_as_u256_le >> (5 * d)) & 0x1f`. Depths 0
+through 50 use five bits each; depth 51 uses the single remaining bit (bit 255),
+so its slot is 0 or 1. This yields 52 levels.
 
 With a 256-bit BLAKE3 routing hash and 5-bit fragments, the maximum depth is 52
 levels: 51 levels consume 255 bits and the last consumes the remaining bit.
@@ -358,8 +366,8 @@ $k$ full 5-bit levels, subject to the final partial level. While a short
 collision prefix does not cause a rejection, it inflates per-key write
 amplification and cross-kind enumeration depth; mitigating targeted prefix
 grinding via rate-limiting or admission control remains an open operational
-concern. An implementation that does not store collision nodes MUST reject a
-full-depth collision.
+concern. A full-depth collision MUST be rejected with an explicit error at
+build and mutation time.
 
 Rejecting a full-depth collision preserves correctness but can prevent that
 server from persisting an otherwise federation-accepted state group, wedging
@@ -371,10 +379,9 @@ precomputation: an attacker must submit chosen-key state events for the server
 to hash, making the search online and rate-limited; induced tree depth or write
 cost may reveal progress. The secret MUST remain stable across restarts or the
 persisted HAMT MUST be rebuilt. With the default public `room_id` key,
-namespacing alone does not raise the targeted collision cost. In an
-implementation that does not store collision nodes, if maximum depth is reached
-during insertion, the builder MUST return an error rather than panicking or
-silently overwriting entries.
+namespacing alone does not raise the targeted collision cost. If maximum depth
+is reached during insertion, the builder MUST return an error rather than
+panicking or silently overwriting entries.
 
 **Reference implementation.** `rezzy` implements the core delta walk
 (`isolate_delta`/`diff_hamt_nodes` in `hamt/delta.rs`), including the
@@ -388,10 +395,9 @@ Its doc comment states the same $O(|\Delta| \cdot \log_{32} S)$ bound.
 Production callers (`build_hamt`, `persist_mutations`) use
 `key_path_hash(structural_key, key)`, which hashes keys in the public `room_id`
 namespace and does not use a local secret; custom `key_hash` closures are
-test-only. `rezzy` rejects bucket overflow at maximum depth with `HashCollision`
-rather than storing collision nodes. Implementations targeting this MSC in Rust
-can use the walk while implementing the integrity and canonical-format checks
-required by Errors.
+test-only. `rezzy` rejects bucket overflow at maximum depth with `HashCollision`.
+Implementations targeting this MSC in Rust can use the walk while implementing
+the integrity and canonical-format checks required by Errors.
 
 **Producer-tracked deltas dominate isolate_delta, not the reverse.** Delta
 isolation exists for the case where two states must be compared with no prior
@@ -454,13 +460,14 @@ assume the composition is correct by inspection.
 
 ### Reference node encoding (profile `v1`)
 
-Internal-node digests are local (they are never compared across servers), so
-this proposal does not require byte-for-byte agreement between unrelated
-implementations. It does require that one implementation's digests be
-reproducible across its own reloads, and the reference implementation's encoding
-is given here so that independent implementations can match it, and so tooling
-can inspect a store written by another. An implementation that claims the `v1`
-profile MUST produce exactly these bytes. All integers are little-endian.
+Internal-node digests are local (they are never compared across servers), but
+the `v1` profile defines their exact bytes and routing so that independent
+implementations produce identical digests for identical logical content. An
+implementation that claims the `v1` profile MUST produce exactly these bytes
+and MUST route keys as specified in Routing (profile `v1`). The encoding is also
+given so tooling can inspect a store written by another implementation. All
+integers are little-endian. The optional unkeyed sub-lattice variant is a
+different digest profile and cannot claim `v1`.
 
 ```text
 node_bytes = "MTHN" || 0x01
@@ -503,20 +510,8 @@ one inlined entry plus one child digest of 0x42 × 32:
   digest = 26958d9d40561768e634674135dc1a12f368d1fb2b8e6cac217e6b41ea15804b
 ```
 
-These vectors cover encoding and digest framing only; they do not exercise
-routing, which is not portable as described next.
-
-Two things are deliberately **not** pinned down by `v1`:
-
-- **Routing.** Which slot an entry occupies depends on the routing hash of its
-  key. The reference implementation derives it from the language's own hashing
-  trait over the key, which is not portable between languages. Because slot
-  order determines `node_bytes`, two implementations only produce the same
-  digests if they also route identically. A cross-language `v1` profile needs a
-  defined routing-key serialization; until one exists, digest equality between
-  unrelated implementations is not claimed.
-- **Collision nodes.** `v1` has no encoding for them; an implementation storing
-  them MUST use a different version byte.
+These vectors cover node encoding and digest framing; conformance case 12 also
+exercises routing and slot ordering.
 
 ### Bounded forward repair
 
@@ -861,17 +856,14 @@ oracle that does not share the implementation's trie walk. The suite covers:
    either error aborts without returning a partial delta.
 10. **Malformed nodes.** Reject overlapping bitmaps, bitmap popcounts that do
     not match packed-array lengths, and a non-canonical single-entry subtree.
-11. **Collision handling.** For implementations that store collision nodes,
-    compare a collision node with an entry or subtree and compare two collision
-    nodes with overlapping keys. Otherwise, test that a full-depth collision is
-    rejected with an error.
-12. **Canonical shape and insertion order.** Build the same logical map in
-    multiple insertion orders and by insertion followed by removal of the
-    specific key that forced a push-down. Within one implementation and digest
-    variant, the resulting digests MUST match and the delta between equivalent
-    roots MUST be empty. This is a determinism check, not a claim that unrelated
-    implementations produce equal internal-node digests (see Reference node
-    encoding).
+11. **Full-depth collision.** Test that a full-depth collision is rejected with
+    an error at both build and mutation time.
+12. **Canonical shape, insertion order, and `v1` agreement.** Build the same
+    logical map in multiple insertion orders and by insertion followed by
+    removal of the specific key that forced a push-down. The resulting digests
+    MUST match the published `v1` vectors and MUST be equal across `v1`
+    implementations for the same logical map; the delta between equivalent
+    roots MUST be empty.
 
 ## Unstable prefix
 
