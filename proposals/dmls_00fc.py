@@ -32,6 +32,7 @@ from dmls_merge import (
     Branch,
     ExtremityId,
     IdentityMismatch,
+    LeafVerifier,
     MemberId,
     MergePlan,
     PrincipalDevice,
@@ -200,6 +201,7 @@ def plan_with_device_roots(
     held: Mapping[ExtremityId, Branch],
     group_id: bytes,
     registry: DeviceRootRegistry,
+    verify_leaf: LeafVerifier,
 ) -> MergePlan:
     """Plan a merge while reconciling active certificates and stale leaves.
 
@@ -207,9 +209,14 @@ def plan_with_device_roots(
     branch wins base selection. A stale leaf is removed only when the resolved
     member state is inactive; stale historical leaves do not evict a valid
     re-certification from another branch.
+
+    ``verify_leaf`` is mandatory on this path: the device-root bridge never
+    plans without LeafNode signature checks.
     """
+    if verify_leaf is None:
+        raise ValueError("plan_with_device_roots requires a LeafNode verifier")
     requested_ids = tuple(requested)
-    plan = plan_merge(requested_ids, held, group_id, registry.identity_of)
+    plan = plan_merge(requested_ids, held, group_id, registry.identity_of, verify_leaf)
 
     active_anywhere: Set[MemberId] = set()
     for extremity in requested_ids:

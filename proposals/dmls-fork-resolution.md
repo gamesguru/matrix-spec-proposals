@@ -103,6 +103,68 @@ extremity set and held ancestry records, not proof of global room state:
 - `ORPHANED` requires every current tip to be held, provably descended from the
   join commit, and to exclude the joiner.
 
+## Slot placement, truncation and leaf signatures
+
+These rules are modelled by `dmls_tree.py` and `dmls_merge.py`.
+
+### Add placement and concurrent joins
+
+A joiner does not choose its leaf. An Add, including the Add inside an external
+commit, is placed at the leftmost blank leaf, or the tree is extended when none
+exists (RFC 9420 §7.7). `first_blank_or_extend()` returns that index, or
+`leaf_count` when the tree must grow. Every member derives the same slot, so a
+non-RFC placement rule would split the group.
+
+Two branches may place different new members at the same leaf. Planning is
+identity-keyed, so both survive: the base occupant keeps its slot and the other
+branch's joiner is emitted as an `Add` whose `LeafRecord.leaf_index` is cleared,
+leaving the applier to place it. Existing members never move between branches; a
+differing `leaf_index` for a member present in both is a `MembershipConflict`.
+
+### Remove and truncation
+
+`remove_leaf()` blanks the leaf and its direct path.
+`truncate_trailing_blanks()` only drops array slots. In the RFC 9420 tree this
+drops the old root and the empty right half and leaves the surviving left
+subtree untouched. In the draft-11 tree, a nonblank parent over a dropped leaf
+means Remove was skipped, and truncation raises `InvalidTree` instead of
+blanking it.
+
+### Leaf signatures
+
+A `LeafNode` carries `signature` over `leaf_tbs`, modelled on RFC 9420 §7.2.
+Leaves with source `key_package` omit `group_id` and `leaf_index`; `update` and
+`commit` leaves bind both, so a validly signed leaf cannot be replanted at
+another position or group. `generation` is a u64 and out-of-range values are
+rejected, so the strict-increase check cannot wrap.
+
+Planning takes an injected `verify_leaf(leaf, leaf_index, for_update)` callback.
+When it is supplied, an UpdateOther leaf MUST pass it at its slot, else
+`SignatureError`. The verifier owns leaf validity: for `for_update` it MUST also
+reject a `key_package`-sourced leaf. Identity is still `(principal, device_id)`,
+so another certified device of the same user cannot UpdateOther a sibling's
+leaf. The callback is optional in the model; a real deployment MUST supply it.
+Only the device itself can inflate its own generation, so the check stays
+`generation > old` rather than `old + 1`.
+
+Non-goals: this does not define the wire encoding of the signed payload.
+
+Known divergence: RFC 9420's tree hash covers the whole `LeafNode`, signature
+included. The model's `tree_hash` does not, so a re-signed but otherwise
+identical leaf changes the real tree hash and not the model's. This is harmless
+for merge planning, but model hashes MUST NOT be compared with an MLS
+implementation's.
+
+### Resync at a new slot
+
+An RFC 9420 external-commit resync can move a member to a new leaf while the old
+leaf is removed. When the selected base holds such a leaf, a copy of that member
+at the old slot on another branch is stale and ignored, unless it is at least as
+new; then planning aborts with `MembershipConflict` because a signed update
+cannot be moved to another slot and the member must re-issue it. Without a
+resync, a member at a different slot on two branches is a `MembershipConflict`,
+even when the leaf contents are identical.
+
 ## MSC00FC device-root bridge
 
 MSC00FC resolves principal identity and device authorization; DMLS resolves

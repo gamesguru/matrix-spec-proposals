@@ -30,6 +30,9 @@ class InvalidTree(ValueError):
     """The tree shape or a requested tree operation is invalid."""
 
 
+U64_MAX = (1 << 64) - 1
+
+
 @dataclass(frozen=True)
 class LeafNode:
     identity: bytes
@@ -40,6 +43,13 @@ class LeafNode:
     group_id: bytes = b""
     # RFC 9420 LeafNode.signature_key, kept distinct from the HPKE key above.
     signature_key: bytes = b""
+    # RFC 9420 LeafNode.signature over ``leaf_tbs``; ``source`` is
+    # leaf_node_source ("key_package", "update" or "commit").
+    signature: bytes = b""
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.generation <= U64_MAX:
+            raise InvalidTree("leaf generation must fit in an unsigned 64-bit integer")
 
 
 @dataclass(frozen=True)
@@ -69,6 +79,27 @@ def _digest(tag: bytes, *parts: bytes) -> bytes:
     for part in parts:
         h.update(_lp(part))
     return h.digest()
+
+
+def leaf_tbs(leaf: LeafNode, leaf_index: Optional[int] = None) -> bytes:
+    """Model of RFC 9420 §7.2 LeafNodeTBS (model encoding, not TLS).
+
+    A "key_package" leaf is signed before its slot is known, so ``group_id`` and
+    ``leaf_index`` are omitted; "update" and "commit" leaves bind both, so a
+    valid signed leaf cannot be replanted at another position or group.
+    """
+    parts = [
+        leaf.source.encode(),
+        leaf.identity,
+        leaf.encryption_key,
+        leaf.signature_key,
+        leaf.generation.to_bytes(8, "big"),
+    ]
+    if leaf.source != "key_package":
+        if leaf_index is None:
+            raise InvalidTree("update/commit leaves are signed with a leaf_index")
+        parts += [leaf.group_id, leaf_index.to_bytes(4, "big")]
+    return _digest(b"DMLS-model-leaf-tbs-v1", *parts)
 
 
 class RatchetTree:
@@ -234,6 +265,58 @@ class RatchetTree:
             right, excluded_leaves
         )
 
+    def highest_occupied_leaf(self) -> Optional[int]:
+        """Return the highest nonblank leaf index, or None if all are blank."""
+        for leaf_index in range(self.leaf_count - 1, -1, -1):
+            if self.leaf(leaf_index) is not None:
+                return leaf_index
+        return None
+
+    def first_blank_or_extend(self) -> int:
+        """RFC 9420 §7.7 Add placement: leftmost blank leaf, else extend.
+
+        Every member derives the same slot, so joiners never choose one. A
+        return value of ``leaf_count`` means the tree must grow.
+        """
+        for leaf_index in range(self.leaf_count):
+            if self.leaf(leaf_index) is None:
+                return leaf_index
+        return self.leaf_count
+
+    def remove_leaf(self, leaf_index: int) -> None:
+        """Blank a leaf and its direct path (RFC 9420 §7.7 Remove)."""
+        self.set_leaf(leaf_index, None)
+        for parent in self.direct_path(leaf_index):
+            self.nodes[parent] = None
+
+    def truncate_trailing_blanks(self) -> bool:
+        """Shrink past trailing blank leaves; return whether the tree shrank.
+
+        Truncation only drops array slots. ``remove_leaf`` has already blanked
+        the direct path of every removed leaf, so no surviving parent can have a
+        changed span; a nonblank one means the caller skipped Remove, and the
+        tree is left untouched.
+        """
+        top = self.highest_occupied_leaf()
+        return self._shrink_to(1 if top is None else top + 1)
+
+    def _shrink_to(self, new_count: int) -> bool:
+        if new_count >= self.leaf_count:
+            return False
+        keep = 2 * new_count - 1
+        for leaf_index in range(new_count, self.leaf_count):
+            for parent in self.direct_path(leaf_index):
+                if parent < keep and self.nodes[parent] is not None:
+                    raise InvalidTree(
+                        f"parent {parent} spans a truncated leaf but is not blank"
+                    )
+        self.nodes = self.nodes[:keep]
+        self.leaf_count = new_count
+        self._children = {}
+        self._parent = {}
+        self._build_shape(0, new_count)
+        return True
+
     def blank_count(self) -> int:
         """Count blank leaf and parent slots for diagnostics only."""
         return sum(node is None for node in self.nodes)
@@ -384,6 +467,24 @@ class Rfc9420Tree(RatchetTree):
     def blank_leaf_indices(self) -> List[int]:
         """Leaf indices reserved as padding (all blank)."""
         return list(range(self.member_count, self.capacity))
+
+    def _shrink_to(self, new_count: int) -> bool:
+        """Shrink to the smallest power-of-two capacity holding ``new_count``.
+
+        The kept left subtree keeps its node indices and spans; the old root and
+        right half are dropped, so nothing is blanked.
+        """
+        capacity = rfc9420_capacity(new_count)
+        self.member_count = new_count
+        if capacity >= self.capacity:
+            return False
+        self.nodes = self.nodes[: 2 * capacity - 1]
+        self.capacity = capacity
+        self.leaf_count = capacity
+        self._children = {}
+        self._parent = {}
+        self._build_shape(0, capacity)
+        return True
 
 
 if __name__ == "__main__":

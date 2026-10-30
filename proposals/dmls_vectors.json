@@ -17,6 +17,10 @@
     "diamond_join_status": "orphaned",
     "incomplete_ancestry_remains_unknown": true
   },
+  "concurrent_join_same_slot": {
+    "adds": ["yara:D1"],
+    "members": 3
+  },
   "device_root_resolution_boundary": {
     "conflict_falls_back_to": "root-h1-g2",
     "linear_generation_2_installed": true,
@@ -803,6 +807,9 @@
       "topology_sha256": "49732116219276bd0ac6a0272c0803ae30c542377d293cc545df90bcc87d83c2"
     }
   ],
+  "leaf_signature_guards": {
+    "negative_cases": 7
+  },
   "merge_invariants": {
     "bob_final_generation": 3,
     "consuming_merge_status": "orphaned",
@@ -900,6 +907,9 @@
     "blanked_cost_right": 4,
     "clean_cost_left": 4,
     "clean_cost_right": 1
+  },
+  "resync_and_device_isolation": {
+    "resync_ok": true
   },
   "rfc_member_counts": [
     {
@@ -3980,5 +3990,9 @@
     "sha256": "c19ebe0957f03b447c5d133feffcdcd42e2f84a9bc1dd800e61deb41208c240f"
   },
   "tree_math_source": "mlswg/mls-implementations tree-math vectors",
-  "version": 1
+  "version": 1,
+  "wire_cost_513_and_truncation": {
+    "blank_one_snapshot": [11, 9],
+    "clean": [10, 1]
+  }
 }

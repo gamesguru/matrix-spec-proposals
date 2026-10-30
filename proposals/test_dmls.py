@@ -79,6 +79,13 @@ def _lbbt_right(node_index: int, leaf_count: int) -> int:
     return right
 
 
+def _accept_all_leaves(
+    leaf: LeafNode, leaf_index: Optional[int], for_update: bool
+) -> bool:
+    """Stub verifier for structural tests whose leaves are unsigned."""
+    return True
+
+
 def _mock_principal_of(leaf: LeafNode) -> PrincipalDevice:
     """Decode test-only ``principal:device`` identities."""
     user, device = leaf.identity.decode("utf-8").split(":", maxsplit=1)
@@ -756,7 +763,11 @@ def check_00fc_leaf_binding() -> dict:
     )
     assert not registry.is_active(leaf)
     plan = plan_with_device_roots(
-        [branch.extremity], {branch.extremity: branch}, group_id, registry
+        [branch.extremity],
+        {branch.extremity: branch},
+        group_id,
+        registry,
+        verify_leaf=_accept_all_leaves,
     )
     assert plan.removes == (member_id,)
     assert member_id not in plan.members
@@ -857,6 +868,7 @@ def check_00fc_rotation_rejects_update() -> dict:
         {stale_base.extremity: stale_base, active_update.extremity: active_update},
         group_id,
         registry,
+        verify_leaf=_accept_all_leaves,
     )
     assert recertified.base == stale_base.extremity
     assert recertified.members[member_id].leaf == active_update_leaf
@@ -884,6 +896,7 @@ def check_00fc_rotation_rejects_update() -> dict:
                 {first.extremity: first, second.extremity: second},
                 group_id,
                 registry,
+                verify_leaf=_accept_all_leaves,
             )
         except UncertifiedDevice:
             pass
@@ -913,6 +926,7 @@ def check_00fc_rotation_rejects_update() -> dict:
         },
         group_id,
         registry,
+        verify_leaf=_accept_all_leaves,
     )
     assert revoked.removes == (member_id,)
     assert member_id not in revoked.members
@@ -938,6 +952,7 @@ def check_00fc_rotation_rejects_update() -> dict:
         },
         group_id,
         registry,
+        verify_leaf=_accept_all_leaves,
     )
     assert stale_add_plan.members == {}
     assert stale_add_plan.adds == ()
@@ -1086,7 +1101,11 @@ def check_device_root_resolution_boundary() -> dict:
         members={member_id: LeafRecord(leaf)},
     )
     plan = plan_with_device_roots(
-        [branch.extremity], {branch.extremity: branch}, leaf.group_id, registry
+        [branch.extremity],
+        {branch.extremity: branch},
+        leaf.group_id,
+        registry,
+        verify_leaf=_accept_all_leaves,
     )
     assert plan.removes == (member_id,)
     return {
@@ -1096,6 +1115,366 @@ def check_device_root_resolution_boundary() -> dict:
         "reanchor_installed": reanchor.eid,
         "stale_device_remove_planned": True,
     }
+
+
+def _populated(tree):
+    for i in range(tree.leaf_count):
+        tree.set_leaf(i, LeafNode(b"u%d" % i, b"k%d" % i))
+    for ni in list(tree._children):
+        tree.set_parent(ni, ParentNode(b"p%d" % ni))
+    return tree
+
+
+def check_513_wire_cost_and_truncation():
+    # Independent derivation of the clean case: leaf 0 sits at depth
+    # ceil(log2 513) = 10, one copath node per level, all intact. Leaf 512 is a
+    # direct child of the root, so its only copath node is the intact left
+    # subtree root (node 511) and it needs one ciphertext.
+    assert (513 - 1).bit_length() == 10
+    tree = _populated(RatchetTree(513))
+    assert tree.copath(512) == [511]
+    assert (tree.wire_cost(0), tree.wire_cost(512)) == (10, 1)
+    # Regression snapshot of this model's output, not an oracle: blanking one
+    # left-subtree path raises the left fringe to 11 and the right fringe to 9.
+    # The right fringe does not become costlier than the left.
+    tree.remove_leaf(5)
+    after = (tree.wire_cost(0), tree.wire_cost(512))
+    assert after == (11, 9)
+    # RFC 9420 §7.7 placement is deterministic: leftmost blank, else extend.
+    assert tree.first_blank_or_extend() == 5
+    assert _populated(RatchetTree(4)).first_blank_or_extend() == 4
+
+    # Draft-11 truncation only drops slots; Remove has already blanked paths.
+    t2 = _populated(RatchetTree(600))
+    for i in range(500, 600):
+        t2.remove_leaf(i)
+    assert t2.truncate_trailing_blanks() and t2.leaf_count == 500
+    assert len(t2.nodes) == 999
+    # Skipping Remove leaves a nonblank parent over a dropped leaf: refuse.
+    t2b = _populated(RatchetTree(600))
+    for i in range(500, 600):
+        t2b.set_leaf(i, None)
+    try:
+        t2b.truncate_trailing_blanks()
+    except InvalidTree:
+        assert t2b.leaf_count == 600
+    else:
+        raise AssertionError("truncated over a nonblank parent")
+
+    # RFC 9420: the surviving left subtree is untouched, nothing is blanked.
+    t3 = _populated(Rfc9420Tree(600))
+    for i in range(300, 1024):
+        t3.remove_leaf(i)
+    left = list(t3.nodes[: 2 * 512 - 1])
+    left_before = [n for i, n in enumerate(left)]
+    t3.truncate_trailing_blanks()
+    assert t3.capacity == 512 and t3.member_count == 300
+    assert t3.nodes[: 2 * 512 - 1] == left_before
+    return {"clean": [10, 1], "blank_one_snapshot": list(after)}
+
+
+def test_513_wire_cost_and_truncation() -> None:
+    check_513_wire_cost_and_truncation()
+
+
+def check_concurrent_join_same_slot():
+    """Two identities joining the same leftmost-blank slot on two branches."""
+    group_id = b"g" * 8
+    common = LeafNode(b"alice:D1", b"a", group_id=group_id)
+    x = LeafNode(b"xavier:D1", b"x", source="key_package", group_id=group_id)
+    y = LeafNode(b"yara:D1", b"y", source="key_package", group_id=group_id)
+    alice_id = MemberId(b"alice", "D1")
+    x_id, y_id = MemberId(b"xavier", "D1"), MemberId(b"yara", "D1")
+    base = _make_branch(
+        2,
+        1,
+        {
+            alice_id: LeafRecord(common, leaf_index=0),
+            x_id: LeafRecord(x, origin="add", leaf_index=1),
+        },
+    )
+    other = _make_branch(
+        2,
+        2,
+        {
+            alice_id: LeafRecord(common, leaf_index=0),
+            y_id: LeafRecord(y, origin="add", leaf_index=1),
+        },
+    )
+    held = {base.extremity: base, other.extremity: other}
+    plan = plan_merge(held, held, group_id, _mock_principal_of)
+    assert plan.base == base.extremity
+    assert set(plan.members) == {alice_id, x_id, y_id}
+    assert [m for m, _ in plan.adds] == [y_id]
+    assert plan.members[x_id].leaf_index == 1
+    assert plan.members[y_id].leaf_index is None  # applier reassigns the slot
+    return {"members": 3, "adds": ["yara:D1"]}
+
+
+def test_concurrent_join_same_slot() -> None:
+    check_concurrent_join_same_slot()
+
+
+def check_resync_and_device_isolation():
+    """Resync at a new slot must not wedge the merge; sibling devices stay apart."""
+    g = b"g" * 8
+    a1_old = LeafNode(b"alice:D1", b"a1", generation=1, group_id=g)
+    a1_resync = LeafNode(b"alice:D1", b"a1r", source="commit", generation=2, group_id=g)
+    a2 = LeafNode(b"alice:D2", b"b1", generation=1, group_id=g)
+    a2_new = LeafNode(b"alice:D2", b"b2", source="update", generation=2, group_id=g)
+    d1, d2 = MemberId(b"alice", "D1"), MemberId(b"alice", "D2")
+
+    # Base: D1 resynced via external commit at slot 5 (old slot 1 removed).
+    base = _make_branch(
+        3,
+        1,
+        {
+            d1: LeafRecord(a1_resync, origin="external_commit", leaf_index=5),
+            d2: LeafRecord(a2, leaf_index=2),
+        },
+    )
+    # Other branch still has the pre-resync D1 at slot 1 and updates D2 only.
+    other = _make_branch(
+        3,
+        2,
+        {
+            d1: LeafRecord(a1_old, leaf_index=1),
+            d2: LeafRecord(a2_new, leaf_index=2),
+        },
+    )
+    held = {base.extremity: base, other.extremity: other}
+    plan = plan_merge(held, held, g, _mock_principal_of)
+    assert plan.members[d1].leaf == a1_resync and plan.members[d1].leaf_index == 5
+    assert [m for m, _ in plan.update_other] == [d2]  # D2 updated, D1 untouched
+    assert plan.members[d2].leaf == a2_new
+
+    # A genuine move of an ordinary member (no resync) is still a conflict.
+    moved = _make_branch(
+        3,
+        3,
+        {d1: LeafRecord(a1_old, leaf_index=9), d2: LeafRecord(a2, leaf_index=2)},
+    )
+    plain = _make_branch(
+        3,
+        4,
+        {d1: LeafRecord(a1_old, leaf_index=1), d2: LeafRecord(a2, leaf_index=2)},
+    )
+    held2 = {moved.extremity: moved, plain.extremity: plain}
+    try:
+        plan_merge(held2, held2, g, _mock_principal_of)
+    except MembershipConflict:
+        pass
+    else:
+        raise AssertionError("unexplained leaf index move accepted")
+
+    # An update authored on the pre-resync slot cannot be moved: conflict.
+    stale_update = LeafNode(
+        b"alice:D1", b"a1u", source="update", generation=3, group_id=g
+    )
+    other2 = _make_branch(
+        3,
+        5,
+        {d1: LeafRecord(stale_update, leaf_index=1), d2: LeafRecord(a2, leaf_index=2)},
+    )
+    held3 = {base.extremity: base, other2.extremity: other2}
+    try:
+        plan_merge(held3, held3, g, _mock_principal_of)
+    except MembershipConflict:
+        pass
+    else:
+        raise AssertionError("update on a pre-resync slot was merged")
+    # Resync on the incoming branch only: the base keeps its own leaf and the
+    # external-commit copy is discarded, not orphaned (the base has the member).
+    base_plain = _make_branch(
+        3,
+        6,
+        {d1: LeafRecord(a1_old, leaf_index=1), d2: LeafRecord(a2, leaf_index=2)},
+    )
+    incoming_resync = _make_branch(
+        3,
+        7,
+        {
+            d1: LeafRecord(a1_resync, origin="external_commit", leaf_index=5),
+            d2: LeafRecord(a2, leaf_index=2),
+        },
+    )
+    held4 = {
+        base_plain.extremity: base_plain,
+        incoming_resync.extremity: incoming_resync,
+    }
+    p4 = plan_merge(held4, held4, g, _mock_principal_of)
+    assert p4.members[d1].leaf == a1_old and p4.members[d1].leaf_index == 1
+    assert not p4.orphaned_external_joiners and not p4.update_other
+
+    # The same member resyncs on both branches to different slots: the base's
+    # resync wins and the other is discarded.
+    other_resync = LeafNode(
+        b"alice:D1", b"a1s", source="commit", generation=2, group_id=g
+    )
+    left = _make_branch(
+        3,
+        8,
+        {
+            d1: LeafRecord(a1_resync, origin="external_commit", leaf_index=5),
+            d2: LeafRecord(a2, leaf_index=2),
+        },
+    )
+    right = _make_branch(
+        3,
+        9,
+        {
+            d1: LeafRecord(other_resync, origin="external_commit", leaf_index=6),
+            d2: LeafRecord(a2, leaf_index=2),
+        },
+    )
+    held5 = {left.extremity: left, right.extremity: right}
+    p5 = plan_merge(held5, held5, g, _mock_principal_of)
+    assert p5.members[d1].leaf == a1_resync and p5.members[d1].leaf_index == 5
+
+    # A resync that restarts the generation sequence is not silently dropped in
+    # favour of the stale copy: the old-slot copy is at least as new, so abort.
+    restarted = LeafNode(b"alice:D1", b"a1x", source="commit", generation=0, group_id=g)
+    base_restart = _make_branch(
+        3,
+        10,
+        {
+            d1: LeafRecord(restarted, origin="external_commit", leaf_index=5),
+            d2: LeafRecord(a2, leaf_index=2),
+        },
+    )
+    old_copy = _make_branch(
+        3,
+        11,
+        {d1: LeafRecord(a1_old, leaf_index=1), d2: LeafRecord(a2, leaf_index=2)},
+    )
+    held6 = {base_restart.extremity: base_restart, old_copy.extremity: old_copy}
+    try:
+        plan_merge(held6, held6, g, _mock_principal_of)
+    except MembershipConflict:
+        pass
+    else:
+        raise AssertionError("restarted resync generation was merged silently")
+
+    # Identical leaves at different slots are a conflict, with or without a
+    # verifier: the signature binds the slot, so one copy cannot be valid.
+    for verifier in (None, _ed25519_verifier):
+        try:
+            plan_merge(held2, held2, g, _mock_principal_of, verifier)
+        except MembershipConflict:
+            pass
+        else:
+            raise AssertionError("identical leaf at two slots accepted")
+
+    # The 00FC path refuses to run without a verifier.
+    try:
+        plan_with_device_roots([], {}, g, DeviceRootRegistry(master_keys={}), None)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("plan_with_device_roots ran without a verifier")
+    return {"resync_ok": True}
+
+
+def test_resync_and_device_isolation() -> None:
+    check_resync_and_device_isolation()
+
+
+def _signed_leaf(sk, identity, enc, generation, group_id, leaf_index, source="update"):
+    from dataclasses import replace
+
+    from dmls_tree import leaf_tbs
+
+    leaf = LeafNode(
+        identity,
+        enc,
+        source=source,
+        generation=generation,
+        group_id=group_id,
+        signature_key=pid_crypto.pub(sk),
+    )
+    return replace(leaf, signature=sk.sign(leaf_tbs(leaf, leaf_index)))
+
+
+def _ed25519_verifier(leaf, leaf_index, for_update=False):
+    from dmls_tree import leaf_tbs
+
+    if for_update and leaf.source not in ("update", "commit"):
+        return False
+    try:
+        msg = leaf_tbs(leaf, leaf_index)
+    except InvalidTree:
+        return False
+    return pid_crypto.verify_sig(leaf.signature_key, msg, leaf.signature)
+
+
+def check_leaf_signature_guards():
+    from dataclasses import replace
+
+    from dmls_merge import GenerationError, SignatureError
+
+    g = b"g" * 8
+    sk, other_sk = (
+        pid_crypto.sk_from_seed(b"\x01" * 32),
+        pid_crypto.sk_from_seed(b"\x02" * 32),
+    )
+    old = _signed_leaf(sk, b"alice:D1", b"a1", 1, g, 3)
+    new = _signed_leaf(sk, b"alice:D1", b"a2", 2, g, 3)
+    args = (old, new, g, _mock_principal_of)
+    kw = dict(leaf_index=3, verify_leaf=_ed25519_verifier)
+    assert validate_update_other(*args, **kw) == MemberId(b"alice", "D1")
+
+    def expect(exc, *a, **k):
+        try:
+            validate_update_other(*a, **k)
+        except exc:
+            return
+        raise AssertionError(f"expected {exc.__name__}")
+
+    # (a) bad signature
+    expect(
+        SignatureError,
+        old,
+        replace(new, signature=b"\0" * 64),
+        g,
+        _mock_principal_of,
+        **kw,
+    )
+    # (b) replayed old generation, validly signed
+    expect(GenerationError, new, old, g, _mock_principal_of, **kw)
+    # (c) signature by a key other than the leaf's signature_key
+    forged = replace(
+        new, signature=other_sk.sign(__import__("dmls_tree").leaf_tbs(new, 3))
+    )
+    expect(SignatureError, old, forged, g, _mock_principal_of, **kw)
+    # (d) valid signed leaf replayed at a different leaf_index
+    expect(
+        SignatureError,
+        old,
+        new,
+        g,
+        _mock_principal_of,
+        leaf_index=7,
+        verify_leaf=_ed25519_verifier,
+    )
+    # (e) another certified device of the same user cannot UpdateOther D1
+    d2 = _signed_leaf(other_sk, b"alice:D2", b"b1", 2, g, 3)
+    expect(IdentityMismatch, old, d2, g, _mock_principal_of, **kw)
+    # key_package-sourced leaves cannot serve as an UpdateOther
+    kp = _signed_leaf(sk, b"alice:D1", b"a3", 3, g, 3, source="key_package")
+    expect(SignatureError, old, kp, g, _mock_principal_of, **kw)
+    # generation is a u64
+    for bad in (-1, 1 << 64):
+        try:
+            LeafNode(b"alice:D1", b"k", generation=bad)
+        except InvalidTree:
+            pass
+        else:
+            raise AssertionError("out-of-range generation accepted")
+    return {"negative_cases": 7}
+
+
+def test_leaf_signature_guards() -> None:
+    check_leaf_signature_guards()
 
 
 def test_official_tree_math() -> None:
@@ -1428,6 +1807,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "rfc_member_counts": build_member_count_vectors(),
         "draft11_depths": check_draft11_depth_distribution(),
         "resolution_cost": check_resolution_and_wire_cost(),
+        "wire_cost_513_and_truncation": check_513_wire_cost_and_truncation(),
+        "concurrent_join_same_slot": check_concurrent_join_same_slot(),
+        "leaf_signature_guards": check_leaf_signature_guards(),
+        "resync_and_device_isolation": check_resync_and_device_isolation(),
         "merge_invariants": check_merge_invariants(),
         "ancestry_diamond": check_ancestry_diamond(),
         "00fc_leaf_binding": check_00fc_leaf_binding(),

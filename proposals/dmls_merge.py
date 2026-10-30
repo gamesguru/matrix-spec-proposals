@@ -51,6 +51,10 @@ class GenerationError(MergeError):
     """An UpdateOther leaf is stale or belongs to another MLS group."""
 
 
+class SignatureError(MergeError):
+    """A LeafNode signature, source or position binding did not verify."""
+
+
 class MembershipConflict(MergeError):
     """Concurrent branches disagree on a member at the same MLS generation."""
 
@@ -74,6 +78,11 @@ class PrincipalDevice:
 
 
 PrincipalOf = Callable[[LeafNode], PrincipalDevice]
+# Verifies a LeafNode at ``leaf_index``; injected so the model carries no
+# signature scheme. ``for_update`` is True when the leaf is offered as an
+# UpdateOther replacement, where the verifier MUST also reject a
+# "key_package"-sourced leaf. It owns the whole leaf-validity decision.
+LeafVerifier = Callable[[LeafNode, Optional[int], bool], bool]
 
 
 @dataclass(frozen=True)
@@ -94,6 +103,9 @@ class ExtremityId:
 class LeafRecord:
     leaf: LeafNode
     origin: str = "member"
+    # Slot in this branch's tree. Existing members never move between branches;
+    # slots of members added on a losing branch are discarded by the merge.
+    leaf_index: Optional[int] = None
 
     def __post_init__(self) -> None:
         if self.origin not in {"member", "add", "external_commit"}:
@@ -162,8 +174,14 @@ def validate_update_other(
     group_id: bytes,
     principal_of: PrincipalOf,
     require_newer: bool = True,
+    leaf_index: Optional[int] = None,
+    verify_leaf: Optional[LeafVerifier] = None,
 ) -> MemberId:
-    """Validate same certified device plus a strictly newer group leaf generation."""
+    """Validate same certified device plus a strictly newer group leaf generation.
+
+    With ``verify_leaf``, ``new_leaf`` must also pass the verifier at
+    ``leaf_index``; see ``LeafVerifier``.
+    """
     old_identity = principal_of(old_leaf)
     new_identity = principal_of(new_leaf)
     if old_identity.member_id != new_identity.member_id:
@@ -172,6 +190,11 @@ def validate_update_other(
         raise GenerationError("leaf generation extension has the wrong group_id")
     if require_newer and new_leaf.generation <= old_leaf.generation:
         raise GenerationError("UpdateOther generation must strictly increase")
+    if verify_leaf is not None:
+        if new_leaf.source != "key_package" and leaf_index is None:
+            raise SignatureError("leaf_index is required to verify this leaf")
+        if not verify_leaf(new_leaf, leaf_index, require_newer):
+            raise SignatureError("LeafNode does not verify at this position")
     return old_identity.member_id
 
 
@@ -215,6 +238,7 @@ def plan_merge(
     held: Mapping[ExtremityId, Branch],
     group_id: bytes,
     principal_of: PrincipalOf,
+    verify_leaf: Optional[LeafVerifier] = None,
 ) -> MergePlan:
     """Plan identity-keyed membership reconciliation across held extremities.
 
@@ -268,6 +292,8 @@ def plan_merge(
                     group_id,
                     principal_of,
                     require_newer=False,
+                    leaf_index=other_record.leaf_index,
+                    verify_leaf=verify_leaf,
                 )
                 if (
                     other_record.leaf != removed_leaf
@@ -310,10 +336,37 @@ def plan_merge(
                         )
                     if existing.leaf.generation > record.leaf.generation:
                         continue
-                merged[member_id] = record
+                # The applier places the joiner at the leftmost blank leaf of the
+                # merged tree, so a slot taken on this branch is dropped.
+                merged[member_id] = replace(record, leaf_index=None)
                 add_ops[member_id] = record.leaf
                 continue
 
+            if (
+                record.leaf_index is not None
+                and base_record.leaf_index is not None
+                and record.leaf_index != base_record.leaf_index
+            ):
+                if base_record.origin != "external_commit":
+                    raise MembershipConflict("an existing member moved leaf index")
+                # The base holds an RFC 9420 resync: the member rejoined at a new
+                # slot and removed its old leaf. A copy at the old slot is stale
+                # unless it is at least as new, and a signed update cannot be
+                # moved to another slot, so that case needs a fresh update.
+                validate_update_other(
+                    base_record.leaf,
+                    record.leaf,
+                    group_id,
+                    principal_of,
+                    require_newer=False,
+                    leaf_index=record.leaf_index,
+                    verify_leaf=verify_leaf,
+                )
+                if record.leaf.generation >= base_record.leaf.generation:
+                    raise MembershipConflict(
+                        "update authored on a pre-resync slot must be re-issued"
+                    )
+                continue
             if record.leaf == base_record.leaf:
                 continue
             if record.leaf.generation < base_record.leaf.generation:
@@ -325,6 +378,8 @@ def plan_merge(
                     group_id,
                     principal_of,
                     require_newer=False,
+                    leaf_index=record.leaf_index,
+                    verify_leaf=verify_leaf,
                 )
                 continue
             if record.leaf.generation == base_record.leaf.generation:
@@ -332,7 +387,12 @@ def plan_merge(
                     "same member has different leaves at the same generation"
                 )
             member_id_from_update = validate_update_other(
-                base_record.leaf, record.leaf, group_id, principal_of
+                base_record.leaf,
+                record.leaf,
+                group_id,
+                principal_of,
+                leaf_index=record.leaf_index,
+                verify_leaf=verify_leaf,
             )
             if member_id_from_update != member_id:
                 raise IdentityMismatch("UpdateOther member identity mismatch")
@@ -448,5 +508,12 @@ class DmlsMergeState:
             apply_resolved_set(self.extremities, branch.extremity, resolved)
         )
 
-    def plan(self, group_id: bytes, principal_of: PrincipalOf) -> MergePlan:
-        return plan_merge(self.extremities, self.held, group_id, principal_of)
+    def plan(
+        self,
+        group_id: bytes,
+        principal_of: PrincipalOf,
+        verify_leaf: Optional[LeafVerifier] = None,
+    ) -> MergePlan:
+        return plan_merge(
+            self.extremities, self.held, group_id, principal_of, verify_leaf
+        )
