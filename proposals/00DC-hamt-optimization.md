@@ -482,6 +482,30 @@ violates any of these. `enc` for a byte string or UTF-8 string is a `u32` length
 followed by the bytes. The digest covers the child digests, not the child
 contents, so a node's digest commits to its whole subtree.
 
+**Test vectors.** For `structural_key = "msc00dc-v1-vector"` and `u32` keys /
+`u64` values (both encoded as fixed-width little-endian), the following pin the
+framing above:
+
+```text
+empty node (all four bitmaps/counts zero):
+  bytes  = 4d54484e0100000000000000000000000000000000
+  digest = f0cb00d917e34157ac77194aef5f8d5c08e3354cc1e906e9e27aacd694f66f39
+
+one inlined entry, key 7, value 11:
+  bytes  = 4d54484e0101000000000000000100000000000000070000
+           000b00000000000000
+  digest = ed8046385b1f534b200a30bfd03969e6db750985bf0bde30e3a3aed6b44d3ea1
+
+one inlined entry plus one child digest of 0x42 × 32:
+  bytes  = 4d54484e0101000000020000000100000001000000070000
+           000b00000000000000424242424242424242424242424242
+           42424242424242424242424242424242
+  digest = 26958d9d40561768e634674135dc1a12f368d1fb2b8e6cac217e6b41ea15804b
+```
+
+These vectors cover encoding and digest framing only; they do not exercise
+routing, which is not portable as described next.
+
 Two things are deliberately **not** pinned down by `v1`:
 
 - **Routing.** Which slot an entry occupies depends on the routing hash of its
