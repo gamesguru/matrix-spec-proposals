@@ -219,3 +219,39 @@ dot -Tsvg proposals/dmls-fork-resolution.dot \
 The JSONL schema is the stable interface; the daggraph path is outside this
 repository. Generating the trace does not change the default `dmls_vectors.json`
 output.
+
+## References
+
+These works provide background for MLS and decentralized group key agreement.
+They do not prove the security of this document's fork policy, base-selection
+rule, or synthetic `UpdateOther` operations. The reference model checks
+structural merge decisions; it does not implement MLS commit cryptography or
+establish forward secrecy or post-compromise security for the merged result.
+
+The structural tree and credential responsibilities draw on MLS RFCs 9420 and
+9750 [^ref-rfc9420] [^ref-rfc9750]. Decentralized group key agreement is related
+work [^ref-dcgka]. These works use different constructions and do not specify or
+prove this document's merge policy.
+
+[^ref-rfc9420]:
+    **Barnes, R., Beurdouche, B., Robert, R., Millican, J., Omara, E., &
+    Cohn-Gordon, K. (2023).** _The Messaging Layer Security (MLS) Protocol._
+    RFC 9420. The base protocol and ratchet-tree behavior used as the structural
+    reference here; this document's fork-resolution extensions are not part of
+    RFC 9420. [RFC 9420](https://www.rfc-editor.org/rfc/rfc9420.html).
+
+[^ref-rfc9750]:
+    **Beurdouche, B., Rescorla, E., Omara, E., Inguva, S., & Duric, A. (2025).**
+    _The Messaging Layer Security (MLS) Architecture._ RFC 9750. Architecture
+    and application responsibilities around MLS deployments.
+    [RFC 9750](https://www.rfc-editor.org/rfc/rfc9750.html).
+
+[^ref-dcgka]:
+    **Weidner, M., Kleppmann, M., Hugenroth, D., & Beresford, A. R. (2021).**
+    _Key Agreement for Decentralized Secure Group Messaging with Strong Security
+    Guarantees._ Proceedings of the 2021 ACM SIGSAC Conference on Computer and
+    Communications Security (CCS '21).
+    [doi:10.1145/3460120.3484562](https://doi.org/10.1145/3460120.3484562).
+    DCGKA is related work on decentralized group key agreement; it uses a
+    distinct construction and does not specify this document's MLS-tree merge
+    algorithm.

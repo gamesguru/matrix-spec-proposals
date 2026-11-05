@@ -2089,3 +2089,75 @@ erasure. Pass 0 and burns cannot detect a fork between skip and linear paths
 without expanding the intervening links. An MMR proves inclusion of a link, not
 that the intervening rotations verified, so it cannot replace `verify_slice`
 either.
+
+## References
+
+These references describe related systems and primitives that inform this
+proposal. They establish prior art for individual mechanisms; they do not
+provide a security proof of 00FC's composition or of its room-local Pass 0,
+freeze, and burn rules. Those rules are proposal-specific and are exercised by
+the reference models and vectors in this repository.
+
+The identity model draws on self-certifying identifiers and pre-rotated
+key-event chains [^ref-sfs] [^ref-keri]. Its signature-validation rule is
+specified by ZIP-215 [^ref-zip215]. FROST is an optional threshold-signing
+approach for rotation keys [^ref-frost]. The discussion of Merkle history
+structures is informed by Certificate Transparency [^ref-ct]. PeerReview is
+related background for the candidate per-signer event chains in Open Problem 2;
+it does not establish their security [^ref-peerreview]. The companion DMLS
+bridge's application-defined credential validation, built on the
+`m.room.device_root` direction in Open Problem 3, draws on RFC 9420 [^ref-mls].
+The room-identity portability context includes MSC4291 [^ref-msc4291].
+
+[^ref-sfs]:
+    **Mazières, D., Kaminsky, M., Kaashoek, M. F., & Witchel, E. (1999).**
+    _Separating Key Management from File System Security._ Proceedings of the
+    17th ACM Symposium on Operating Systems Principles (SOSP '99).
+    [doi:10.1145/319151.319153](https://doi.org/10.1145/319151.319153).
+
+[^ref-keri]:
+    **Smith, S. M. (2019).** _Key Event Receipt Infrastructure (KERI)._
+    arXiv:1907.02143. Related work on self-certifying identifiers, pre-rotated
+    keys, and chained key-event logs; 00FC does not adopt KERI's witness-receipt
+    model. [arXiv](https://arxiv.org/abs/1907.02143).
+
+[^ref-zip215]:
+    **Zcash.** _ZIP 215: Explicitly Defining and Modifying Ed25519 Validation
+    Rules._ Specifies signature-validation rules used by 00FC where signature
+    validity affects deterministic room state.
+    [ZIP 215](https://zips.z.cash/zip-0215).
+
+[^ref-frost]:
+    **Connolly, D., Komlo, C., Goldberg, I., & Wood, C. A. (2024).** _The
+    Flexible Round-Optimized Schnorr Threshold (FROST) Protocol for Two-Round
+    Schnorr Signatures._ RFC 9591. Informational RFC, Crypto Forum Research
+    Group. FROST is a possible threshold-control mechanism for rotation keys; it
+    is not required by this proposal.
+    [RFC 9591](https://www.rfc-editor.org/rfc/rfc9591.html).
+
+[^ref-ct]:
+    **Laurie, B., Langley, A., & Kasper, E. (2021).** _Certificate Transparency
+    Version 2.0._ RFC 9162. Background on append-only Merkle logs and
+    consistency proofs. 00FC's per-principal chains and room-state resolution
+    have different semantics; an inclusion proof does not validate every chain
+    transition. [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html).
+
+[^ref-mls]:
+    **Barnes, R., Beurdouche, B., Robert, R., Millican, J., Omara, E., &
+    Cohn-Gordon, K. (2023).** _The Messaging Layer Security (MLS) Protocol._ RFC
+    9420, especially §5.3 on credentials and application-defined validation.
+    [RFC 9420](https://www.rfc-editor.org/rfc/rfc9420.html).
+
+[^ref-msc4291]:
+    **Matrix.org.** _MSC4291: Room IDs as hashes of the create event._ Design
+    context for making Matrix room identifiers independent of server names; 00FC
+    applies a related portability goal to principals in rooms.
+    [MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291).
+
+[^ref-peerreview]:
+    **Haeberlen, A., Kouznetsov, P., & Druschel, P. (2007).** _PeerReview:
+    Practical Accountability for Distributed Systems._ Proceedings of the 21st
+    ACM Symposium on Operating Systems Principles (SOSP '07), pp. 175–188.
+    [doi:10.1145/1294261.1294279](https://doi.org/10.1145/1294261.1294279).
+    Related accountability work; it does not analyze 00FC's proposed signer
+    chains or room-state resolution.
