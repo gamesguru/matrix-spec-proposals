@@ -23,6 +23,9 @@ clean ingress defenses at the network layer.
 
 The `testnet` operates under a "wild west" philosophy:
 
+- **Open membership:** Anyone may operate a node or join a room. The `testnet`
+  is not a confidential environment, and undisclosed security testing MUST NOT
+  be conducted there (see _The private networks_, below).
 - **Anything goes:** This network is designed for abuse. Spam waves, intentional
   state-resolution forks, malicious federation payloads, and crafted attacks by
   constructed PDU are permitted within reason.
@@ -48,6 +51,47 @@ environment:
 - **State preservation:** State is ideally preserved across software upgrades.
   Wipes are rare and coordinated only around major specification milestones or
   permitted by smaller instances.
+
+### The private networks (embargoed testing - networkID: `3+`)
+
+`testnet` and `stagenet` are not confidential environments. Every homeserver
+that federates with a room must process its payloads in the clear, so any
+participant can observe the traffic, event graph, and timing. Undisclosed
+vulnerabilities therefore cannot be tested there without disclosing them.
+
+Private networks exist for tests whose details must remain under embargo:
+
+- **Need-to-know only:** Membership is limited to the roles listed in _Access
+  and participation_. Adding a participant is a disclosure event and requires
+  approval from the Foundation security team.
+- **Per-exercise provisioning:** Each network is created for a specific test or
+  advisory, with a network ID allocated out-of-band. It is torn down once the
+  embargo is lifted.
+- **Non-discoverable:** Private networks MUST NOT publish `.well-known`
+  endpoints, SRV records, room directories, or notary records. Peers are
+  configured out-of-band only.
+- **Isolated trust root:** Private networks MUST use signing keys and a notary
+  that are distinct from `mainnet`, `testnet`, and `stagenet`, and MUST destroy
+  them at teardown.
+- **Zero-day containment:** Tests involving an undisclosed vulnerability MUST
+  NOT be conducted on `testnet` (network ID `1`) or `stagenet` (network ID `2`).
+
+Private networks are operationally identical to `testnet` and `stagenet` at the
+protocol level; only their discovery, membership, and lifecycle differ.
+
+### Access and participation
+
+Access to a private network is restricted to individuals with a need to know,
+drawn from:
+
+- Maintainers of the core homeserver implementations;
+- Protocol maintainers;
+- Members of the Matrix.org Foundation security team;
+- A representative for each of encryption, state resolution, and client
+  development, where that domain is not already covered by the roles above.
+
+Operators of the specific nodes under test may be granted access only for the
+duration of the exercise and only to the extent required to run those nodes.
 
 ## Motivation
 
@@ -314,6 +358,11 @@ during major specification milestones.
 - **Client Implementation:** Clients wishing to support parallel networks must
   register separate URI handlers (`matrix-testnet:` / `matrix-stagenet:`) and
   toggle their server selection accordingly.
+- **Private network fidelity:** Restricting a private network to vetted
+  participants reduces topology diversity relative to the public `testnet`.
+  Security testing SHOULD accept lower fidelity in exchange for a smaller
+  disclosure boundary, and SHOULD prefer local multi-server simulation where
+  that is sufficient to reproduce the behaviour under test.
 
 ## Security considerations
 
@@ -324,6 +373,30 @@ Furthermore, the cryptographic key separation guarantees that an attacker cannot
 cross-pollinate event graphs or fork state by introducing `testnet` events into
 the `mainnet`. The strict no-fallback discovery also prevents resource
 starvation attacks against production infrastructure.
+
+### Confidentiality and zero-day testing
+
+Containment and confidentiality are distinct properties. Containment protects
+`mainnet` from parallel-network traffic; confidentiality protects test details
+from the people participating in the test. This MSC provides the former and
+requires private networks to provide the latter.
+
+- **Membership is the disclosure boundary.** Because every federating homeserver
+  must process payloads in the clear, confidentiality is achieved by limiting
+  membership, not by encryption or obscurity.
+- **No test announcement.** Embargoed tests MUST NOT be announced, scheduled in
+  public channels, or committed to public branches in a way that identifies the
+  affected software, versions, or trigger conditions.
+- **Log hygiene.** Private network operators MUST NOT ship logs or telemetry to
+  shared infrastructure, and SHOULD configure short retention for the duration
+  of the exercise.
+- **Designated victim.** Exploit traffic MUST be directed at a designated server
+  within the private network and MUST NOT be replayed against `testnet`,
+  `stagenet`, or `mainnet`.
+- **Coordinated disclosure.** Test details remain embargoed until the relevant
+  vulnerability is remediated, after which a sanitized reproducer or incident
+  note SHOULD be published in accordance with the Matrix Security Disclosure
+  Policy.
 
 ## Alternatives
 
