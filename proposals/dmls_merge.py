@@ -44,11 +44,11 @@ class MissingBaseState(MergeError):
 
 
 class IdentityMismatch(MergeError):
-    """An UpdateOther leaf does not identify the member occupying that slot."""
+    """An update candidate does not match the member identity."""
 
 
 class GenerationError(MergeError):
-    """An UpdateOther leaf is stale or belongs to another MLS group."""
+    """An update candidate is stale or belongs to another MLS group."""
 
 
 class SignatureError(MergeError):
@@ -79,9 +79,9 @@ class PrincipalDevice:
 
 PrincipalOf = Callable[[LeafNode], PrincipalDevice]
 # Verifies a LeafNode at ``leaf_index``; injected so the model carries no
-# signature scheme. ``for_update`` is True when the leaf is offered as an
-# UpdateOther replacement, where the verifier MUST also reject a
-# "key_package"-sourced leaf. It owns the whole leaf-validity decision.
+# signature scheme. ``for_update`` is True when the leaf is checked as an
+# update candidate, where the verifier MUST also reject a "key_package"-sourced
+# leaf. It owns the whole leaf-validity decision.
 LeafVerifier = Callable[[LeafNode, Optional[int], bool], bool]
 
 
@@ -129,7 +129,7 @@ class Branch:
 class MergePlan:
     base: ExtremityId
     members: Mapping[MemberId, LeafRecord]
-    update_other: Tuple[Tuple[MemberId, LeafNode], ...]
+    required_self_updates: Tuple[MemberId, ...]
     adds: Tuple[Tuple[MemberId, LeafNode], ...]
     removes: Tuple[MemberId, ...]
     orphaned_external_joiners: Tuple[MemberId, ...]
@@ -168,7 +168,7 @@ def select_base(
     return min((held[ext] for ext in requested_set), key=extremity_score)
 
 
-def validate_update_other(
+def validate_update_candidate(
     old_leaf: LeafNode,
     new_leaf: LeafNode,
     group_id: bytes,
@@ -177,7 +177,7 @@ def validate_update_other(
     leaf_index: Optional[int] = None,
     verify_leaf: Optional[LeafVerifier] = None,
 ) -> MemberId:
-    """Validate same certified device plus a strictly newer group leaf generation.
+    """Validate device/group continuity and optionally a higher generation.
 
     With ``verify_leaf``, ``new_leaf`` must also pass the verifier at
     ``leaf_index``; see ``LeafVerifier``.
@@ -185,11 +185,15 @@ def validate_update_other(
     old_identity = principal_of(old_leaf)
     new_identity = principal_of(new_leaf)
     if old_identity.member_id != new_identity.member_id:
-        raise IdentityMismatch("UpdateOther changes the certified member identity")
+        raise IdentityMismatch(
+            "other-branch update candidate changes the certified member identity"
+        )
     if new_leaf.group_id != group_id or old_leaf.group_id != group_id:
         raise GenerationError("leaf generation extension has the wrong group_id")
     if require_newer and new_leaf.generation <= old_leaf.generation:
-        raise GenerationError("UpdateOther generation must strictly increase")
+        raise GenerationError(
+            "other-branch update candidate generation must strictly increase"
+        )
     if verify_leaf is not None:
         if new_leaf.source != "key_package" and leaf_index is None:
             raise SignatureError("leaf_index is required to verify this leaf")
@@ -242,13 +246,15 @@ def plan_merge(
 ) -> MergePlan:
     """Plan identity-keyed membership reconciliation across held extremities.
 
-    The chosen base's tree indexing is retained. Updates are represented as
-    UpdateOther operations against the member's identity, not by copying a
-    losing branch's leaf index. Removals are compared symmetrically across all
-    held branches, including the base, using each branch's retained evicted
-    leaf. External joiners found only on non-base branches are orphaned and
-    deliberately omitted so callers can require a fresh external commit rather
-    than reuse their old LeafNode/KeyPackage.
+    The chosen base's membership and tree indexing are retained. A valid,
+    higher-generation leaf on another branch is checked as a candidate and
+    recorded as a requirement for that member to issue its own Update after
+    applying the base Commit; the candidate leaf is never installed by the
+    merge. Removals are compared symmetrically across all held branches,
+    including the base, using each branch's retained evicted leaf. External
+    joiners found only on non-base branches are orphaned and deliberately
+    omitted so callers can require a fresh external commit rather than reuse
+    their old LeafNode/KeyPackage.
     """
     requested_ids = tuple(set(requested))
     base = select_base(requested_ids, held)
@@ -263,7 +269,7 @@ def plan_merge(
     }
     base_members = members_by_extremity[base.extremity]
     merged = dict(base_members)
-    update_ops: Dict[MemberId, LeafNode] = {}
+    required_self_updates: Set[MemberId] = set()
     add_ops: Dict[MemberId, LeafNode] = {}
     remove_ops: Set[MemberId] = set()
     orphaned: Set[MemberId] = set()
@@ -286,7 +292,7 @@ def plan_merge(
                     # External joins are discarded during merge; they are not
                     # competing updates to the removed member.
                     continue
-                validate_update_other(
+                validate_update_candidate(
                     removed_leaf,
                     other_record.leaf,
                     group_id,
@@ -306,7 +312,7 @@ def plan_merge(
             if member_id in base_members:
                 merged.pop(member_id, None)
                 remove_ops.add(member_id)
-                update_ops.pop(member_id, None)
+                required_self_updates.discard(member_id)
 
     for branch in branches:
         if branch.extremity == base.extremity:
@@ -353,7 +359,7 @@ def plan_merge(
                 # slot and removed its old leaf. A copy at the old slot is stale
                 # unless it is at least as new, and a signed update cannot be
                 # moved to another slot, so that case needs a fresh update.
-                validate_update_other(
+                validate_update_candidate(
                     base_record.leaf,
                     record.leaf,
                     group_id,
@@ -372,7 +378,7 @@ def plan_merge(
             if record.leaf.generation < base_record.leaf.generation:
                 # A branch that never applied the newer update is stale, not
                 # invalid. Verify its identity binding, then keep the base leaf.
-                validate_update_other(
+                validate_update_candidate(
                     base_record.leaf,
                     record.leaf,
                     group_id,
@@ -386,7 +392,7 @@ def plan_merge(
                 raise MembershipConflict(
                     "same member has different leaves at the same generation"
                 )
-            member_id_from_update = validate_update_other(
+            member_id_from_update = validate_update_candidate(
                 base_record.leaf,
                 record.leaf,
                 group_id,
@@ -395,7 +401,9 @@ def plan_merge(
                 verify_leaf=verify_leaf,
             )
             if member_id_from_update != member_id:
-                raise IdentityMismatch("UpdateOther member identity mismatch")
+                raise IdentityMismatch(
+                    "other-branch update candidate identity mismatch"
+                )
             current = merged[member_id].leaf
             if record.leaf.generation == current.generation:
                 if record.leaf != current:
@@ -404,14 +412,15 @@ def plan_merge(
                     )
                 continue
             if record.leaf.generation > current.generation:
-                merged[member_id] = record
-                update_ops[member_id] = record.leaf
+                # The other branch's leaf is evidence that the member needs
+                # to refresh, not a LeafNode this committer may install.
+                required_self_updates.add(member_id)
                 add_ops.pop(member_id, None)
 
     return MergePlan(
         base=base.extremity,
         members=merged,
-        update_other=tuple(sorted(update_ops.items())),
+        required_self_updates=tuple(sorted(required_self_updates)),
         adds=tuple(sorted(add_ops.items())),
         removes=tuple(sorted(remove_ops)),
         orphaned_external_joiners=tuple(sorted(orphaned)),

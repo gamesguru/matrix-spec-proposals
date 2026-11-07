@@ -811,7 +811,8 @@
     "negative_cases": 7
   },
   "merge_invariants": {
-    "bob_final_generation": 3,
+    "bob_base_generation": 1,
+    "bob_self_update_required": true,
     "consuming_merge_status": "orphaned",
     "equivocated_extremities": 3,
     "losing_external_joiner": "orphaned_without_add",

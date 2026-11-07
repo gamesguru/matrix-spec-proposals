@@ -40,7 +40,7 @@ from dmls_merge import (
     external_join_status,
     plan_merge,
     select_base,
-    validate_update_other,
+    validate_update_candidate,
 )
 from dmls_tree import InvalidTree, LeafNode, ParentNode, RatchetTree, Rfc9420Tree
 from pid_cutover import Event as CutoverEvent
@@ -432,8 +432,8 @@ def check_merge_invariants() -> dict:
     )
     assert plan == reverse_plan
     assert plan.base == ext_base
-    assert plan.members[bob_id].leaf == bob_newest
-    assert plan.update_other == ((bob_id, bob_newest),)
+    assert plan.members[bob_id].leaf == bob_old
+    assert plan.required_self_updates == (bob_id,)
 
     # A requested but unheld extremity defers instead of selecting a partial base.
     missing = ExtremityId(3, b"\x04" * 32)
@@ -445,7 +445,7 @@ def check_merge_invariants() -> dict:
         raise AssertionError("select_base did not defer for missing local state")
 
     try:
-        validate_update_other(
+        validate_update_candidate(
             alice_old,
             bob_new,
             group_id,
@@ -454,7 +454,9 @@ def check_merge_invariants() -> dict:
     except IdentityMismatch:
         pass
     else:
-        raise AssertionError("UpdateOther accepted a different device identity")
+        raise AssertionError(
+            "other-branch update candidate accepted a different device identity"
+        )
 
     # The losing external-commit LeafNode is reported as orphaned, never added.
     ext_join = ExtremityId(3, b"\x05" * 32)
@@ -612,7 +614,8 @@ def check_merge_invariants() -> dict:
     return {
         "equivocated_extremities": len(state.extremities),
         "selected_base": plan.base.commit_id.hex(),
-        "bob_final_generation": plan.members[bob_id].leaf.generation,
+        "bob_base_generation": plan.members[bob_id].leaf.generation,
+        "bob_self_update_required": bob_id in plan.required_self_updates,
         "losing_external_joiner": "orphaned_without_add",
         "unrelated_merge_status": ExternalJoinStatus.PENDING.value,
         "consuming_merge_status": ExternalJoinStatus.ORPHANED.value,
@@ -852,7 +855,8 @@ def check_00fc_rotation_rejects_update() -> dict:
         signature_key=pid_crypto.pub(new_dev),
     )
 
-    # A stale base leaf must not evict a higher-generation re-certification.
+    # An inactive base leaf cannot be replaced with another branch's active
+    # leaf. The merge must stop rather than install that leaf as UpdateOther.
     stale_base = Branch(
         extremity=ExtremityId(1, b"a" * 32),
         parent_transcript_hash=b"p" * 32,
@@ -863,22 +867,27 @@ def check_00fc_rotation_rejects_update() -> dict:
         parent_transcript_hash=b"p" * 32,
         members={member_id: LeafRecord(active_update_leaf)},
     )
-    recertified = plan_with_device_roots(
-        [stale_base.extremity, active_update.extremity],
-        {stale_base.extremity: stale_base, active_update.extremity: active_update},
-        group_id,
-        registry,
-        verify_leaf=_accept_all_leaves,
-    )
-    assert recertified.base == stale_base.extremity
-    assert recertified.members[member_id].leaf == active_update_leaf
-    assert recertified.update_other == ((member_id, active_update_leaf),)
-    assert member_id not in recertified.removes
+    try:
+        plan_with_device_roots(
+            [stale_base.extremity, active_update.extremity],
+            {stale_base.extremity: stale_base, active_update.extremity: active_update},
+            group_id,
+            registry,
+            verify_leaf=_accept_all_leaves,
+        )
+    except UncertifiedDevice:
+        pass
+    else:
+        raise AssertionError(
+            "inactive base leaf was replaced by another branch's active leaf"
+        )
 
-    # A stale higher-generation leaf is rejected whichever branch is base.
-    for first_leaf, second_leaf in (
-        (active_leaf, stale_leaf),
-        (stale_leaf, active_leaf),
+    # A stale higher-generation leaf never replaces an active leaf, and never
+    # justifies a self-update requirement. With the stale leaf as base, the
+    # active leaf on the other branch cannot be installed, so the plan aborts.
+    for first_leaf, second_leaf, aborts in (
+        (active_leaf, stale_leaf, False),
+        (stale_leaf, active_leaf, True),
     ):
         first = Branch(
             extremity=ExtremityId(1, b"a" * 32),
@@ -891,7 +900,7 @@ def check_00fc_rotation_rejects_update() -> dict:
             members={member_id: LeafRecord(second_leaf)},
         )
         try:
-            plan_with_device_roots(
+            ordered = plan_with_device_roots(
                 [first.extremity, second.extremity],
                 {first.extremity: first, second.extremity: second},
                 group_id,
@@ -899,11 +908,11 @@ def check_00fc_rotation_rejects_update() -> dict:
                 verify_leaf=_accept_all_leaves,
             )
         except UncertifiedDevice:
-            pass
+            assert aborts, "active base leaf was rejected"
         else:
-            raise AssertionError(
-                "stale higher-generation update was accepted for one base ordering"
-            )
+            assert not aborts, "stale base leaf superseded an active leaf"
+            assert ordered.members[member_id].leaf == active_leaf
+            assert member_id not in ordered.required_self_updates
 
     # If all branches hold stale certificates, remove the resolved stale leaf.
     stale_gen1 = stale_base_leaf
@@ -930,7 +939,7 @@ def check_00fc_rotation_rejects_update() -> dict:
     )
     assert revoked.removes == (member_id,)
     assert member_id not in revoked.members
-    assert not revoked.update_other
+    assert not revoked.required_self_updates
 
     # A stale leaf present only as a losing-branch Add is dropped without a
     # Remove targeting a leaf that never existed in the selected base.
@@ -1245,8 +1254,8 @@ def check_resync_and_device_isolation():
     held = {base.extremity: base, other.extremity: other}
     plan = plan_merge(held, held, g, _mock_principal_of)
     assert plan.members[d1].leaf == a1_resync and plan.members[d1].leaf_index == 5
-    assert [m for m, _ in plan.update_other] == [d2]  # D2 updated, D1 untouched
-    assert plan.members[d2].leaf == a2_new
+    assert plan.required_self_updates == (d2,)  # D2 must self-update; D1 untouched
+    assert plan.members[d2].leaf == a2
 
     # A genuine move of an ordinary member (no resync) is still a conflict.
     moved = _make_branch(
@@ -1304,7 +1313,7 @@ def check_resync_and_device_isolation():
     }
     p4 = plan_merge(held4, held4, g, _mock_principal_of)
     assert p4.members[d1].leaf == a1_old and p4.members[d1].leaf_index == 1
-    assert not p4.orphaned_external_joiners and not p4.update_other
+    assert not p4.orphaned_external_joiners and not p4.required_self_updates
 
     # The same member resyncs on both branches to different slots: the base's
     # resync wins and the other is discarded.
@@ -1421,11 +1430,11 @@ def check_leaf_signature_guards():
     new = _signed_leaf(sk, b"alice:D1", b"a2", 2, g, 3)
     args = (old, new, g, _mock_principal_of)
     kw = dict(leaf_index=3, verify_leaf=_ed25519_verifier)
-    assert validate_update_other(*args, **kw) == MemberId(b"alice", "D1")
+    assert validate_update_candidate(*args, **kw) == MemberId(b"alice", "D1")
 
     def expect(exc, *a, **k):
         try:
-            validate_update_other(*a, **k)
+            validate_update_candidate(*a, **k)
         except exc:
             return
         raise AssertionError(f"expected {exc.__name__}")
@@ -1456,10 +1465,10 @@ def check_leaf_signature_guards():
         leaf_index=7,
         verify_leaf=_ed25519_verifier,
     )
-    # (e) another certified device of the same user cannot UpdateOther D1
+    # (e) another certified device of the same user cannot update D1's leaf
     d2 = _signed_leaf(other_sk, b"alice:D2", b"b1", 2, g, 3)
     expect(IdentityMismatch, old, d2, g, _mock_principal_of, **kw)
-    # key_package-sourced leaves cannot serve as an UpdateOther
+    # key_package-sourced leaves cannot serve as update candidates
     kp = _signed_leaf(sk, b"alice:D1", b"a3", 3, g, 3, source="key_package")
     expect(SignatureError, old, kp, g, _mock_principal_of, **kw)
     # generation is a u64
@@ -1560,7 +1569,7 @@ def build_daggraph_trace() -> List[dict]:
             }
         )
 
-    # DMLS fork: three same-epoch commits, base selection, UpdateOther merge.
+    # DMLS fork: three same-epoch commits, base selection and self-update need.
     add_ev(
         "$d1_init",
         [],
@@ -1603,10 +1612,10 @@ def build_daggraph_trace() -> List[dict]:
         2,
         "@bob:example.org",
         "NEWER",
-        "UPDATE_OTHER",
+        "UPDATE_CANDIDATE",
         mls_epoch=2,
         commit_id="03" * 32,
-        label="epoch 2 0x03..: bob:D1 g3",
+        label="epoch 2 0x03..: bob:D1 g3 candidate",
     )
     add_ev(
         "$d3_merge",
@@ -1618,7 +1627,8 @@ def build_daggraph_trace() -> List[dict]:
         "MERGED",
         mls_epoch=3,
         resolves=["$d2_base", "$d2_stale", "$d2_new"],
-        label="epoch 3: base 0x01.., UpdateOther bob:D1 g3",
+        required_self_updates=["bob:D1"],
+        label="epoch 3: base 0x01.., retain bob:D1 g1; self-update required",
     )
 
     # External join on a losing branch stays PENDING, then is ORPHANED.

@@ -45,10 +45,48 @@ For a member present in the base and a non-base branch:
   verifies identity and group continuity and keeps the newer leaf.
 - A different leaf at the same generation as the current winning leaf is a
   `MembershipConflict`; an identical leaf is a no-op.
-- A higher-generation leaf is eligible for `UpdateOther` only after its identity
-  and group continuity are validated. The merge plan records the operation at
-  the base member's slot. The model does not itself blank paths or mutate a
-  ratchet tree.
+- A higher-generation leaf is validated as evidence that the member must
+  self-update. The merge plan retains the base leaf and records the member in
+  `required_self_updates`; it never installs the candidate leaf. After
+  processing the merge Commit, that member must send its own Update in a
+  subsequent epoch. The model does not create that Commit or mutate a ratchet
+  tree.
+
+#### RFC 9420 conformance of `UpdateOther`
+
+`UpdateOther` is not an RFC 9420 Update. RFC 9420 §12.1.2 defines an Update
+proposal as replacing the _sender's_ own `LeafNode`, so a committer cannot
+install another member's leaf. A deployment can therefore choose among:
+
+- a new, explicitly negotiated proposal type (an extension, not RFC 9420);
+- a Remove plus Add of the member from a fresh `key_package` leaf, which loses
+  generation continuity; or
+- a requirement that the member first apply the base branch's Commit and then
+  send its own Update, which produces a further epoch; a member cannot update in
+  a past epoch.
+
+This model uses the self-update option. The requirement is advisory state in the
+merge plan; enforcing completion and handling a member that never returns are
+outside the model.
+
+A copied `commit`-source leaf also carries a `parent_hash` bound to the parent
+node of the tree it was created in. RFC 9420 §7.9.2 accepts it only if its
+parent hash and the parent-hash chain to the root match the destination tree
+(encryption keys, unmerged leaves and sibling-subtree hashes). It normally fails
+when the base branch changed any node on that path. A conformance argument for
+this proposal must name the source and destination trees and the first differing
+parent node; this is not a requirement on implementations. An openmls test
+(`test_dmls_merge.rs` in `uhoreg-openmls`) shows the transplant rejected with
+`ParentHashMismatch`, and Bob's own self-update on the base branch accepted. The
+model's `tree_hash` excludes the leaf signature and cannot detect this class of
+failure.
+
+RFC 9420 §14 requires applications to avoid or resolve conflicting Commits and
+to minimise how long forked or previous group states are retained. It does not
+say whether a member on a non-canonical branch can recover. Recovery is
+unspecified here: which epoch secrets the losing member retains, and how it
+obtains the winning epoch (an external commit needs a GroupInfo and fresh key
+material). The model does not show recovery for every losing-branch member.
 
 ### Removals
 
@@ -139,13 +177,13 @@ another position or group. `generation` is a u64 and out-of-range values are
 rejected, so the strict-increase check cannot wrap.
 
 Planning takes an injected `verify_leaf(leaf, leaf_index, for_update)` callback.
-When it is supplied, an UpdateOther leaf MUST pass it at its slot, else
-`SignatureError`. The verifier owns leaf validity: for `for_update` it MUST also
-reject a `key_package`-sourced leaf. Identity is still `(principal, device_id)`,
-so another certified device of the same user cannot UpdateOther a sibling's
-leaf. The callback is optional in the model; a real deployment MUST supply it.
-Only the device itself can inflate its own generation, so the check stays
-`generation > old` rather than `old + 1`.
+When it is supplied, an other-branch update candidate MUST pass it at its slot,
+else `SignatureError`. The verifier owns leaf validity: for `for_update` it MUST
+also reject a `key_package`-sourced leaf. Identity is still
+`(principal, device_id)`, so another certified device of the same user cannot
+trigger a self-update for a sibling's leaf. The callback is optional in the
+model; a real deployment MUST supply it. Only the device itself can inflate its
+own generation, so the check stays `generation > old` rather than `old + 1`.
 
 Non-goals: this does not define the wire encoding of the signed payload.
 
@@ -181,15 +219,15 @@ matches the active resolved device root.
 
 During merge planning:
 
-- If the base has a stale leaf and another branch has an active re-certified
-  leaf for the same member at a higher MLS generation, preserve the active leaf
-  via `UpdateOther`; do not remove the member.
+- If the base has an active leaf and another branch has a valid
+  higher-generation leaf for the same member, retain the base leaf and require
+  that member to self-update after the merge.
 - If any requested branch has an active leaf but the resolved winning leaf is
   inactive, abort with `UncertifiedDevice`, regardless of base-selection order.
 - If the resolved leaf is inactive and no requested branch has an active leaf
   for that member, drop it from the resulting membership and pending
-  `UpdateOther`/`Add` operations. Emit `Remove` only if the member existed in
-  the selected base; an inactive non-base `Add` is simply discarded.
+  self-update/`Add` operations. Emit `Remove` only if the member existed in the
+  selected base; an inactive non-base `Add` is simply discarded.
 
 The model's tests cover these rules, including stale non-base additions and
 remove/update conflicts in both base-selection orderings. They do not define
@@ -200,10 +238,11 @@ the wire-level encoding of DMLS extensions.
 
 `test_dmls.py --emit-jsonl PATH` writes `dmls-fork-resolution.jsonl`, a graph
 trace of the verified scenarios: the three-way epoch fork, base selection,
-`UpdateOther`, external-join orphaning, device-root freeze and re-anchor, and
-the resulting stale-device `Remove`. The trace uses daggraph's `event_id` /
-`prev_events` / `depth` schema plus DMLS metadata and a short `alias` for each
-node. It is visualization data, not serialized MLS commits or room events.
+required self-updates, external-join orphaning, device-root freeze and
+re-anchor, and the resulting stale-device `Remove`. The trace uses daggraph's
+`event_id` / `prev_events` / `depth` schema plus DMLS metadata and a short
+`alias` for each node. It is visualization data, not serialized MLS commits or
+room events.
 
 Regenerate the committed JSONL, DOT, and SVG after changing the trace:
 
@@ -224,9 +263,9 @@ output.
 
 These works provide background for MLS and decentralized group key agreement.
 They do not prove the security of this document's fork policy, base-selection
-rule, or synthetic `UpdateOther` operations. The reference model checks
-structural merge decisions; it does not implement MLS commit cryptography or
-establish forward secrecy or post-compromise security for the merged result.
+rule, or the DMLS self-update requirement. The reference model checks structural
+merge decisions; it does not implement MLS commit cryptography or establish
+forward secrecy or post-compromise security for the merged result.
 
 The structural tree and credential responsibilities draw on MLS RFCs 9420 and
 9750 [^ref-rfc9420] [^ref-rfc9750]. Decentralized group key agreement is related

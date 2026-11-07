@@ -1,6 +1,6 @@
-digraph "DAG - dmls-fork-resolution\ndepth 1..6" {
+digraph "DAG – dmls-fork-resolution\ndepth 1..6" {
   rankdir=TB;
-  label="DAG - dmls-fork-resolution\ndepth 1..6";
+  label="DAG – dmls-fork-resolution\ndepth 1..6";
   labelloc=t;
   labeljust=c;
   fontsize=14;
@@ -13,8 +13,8 @@ digraph "DAG - dmls-fork-resolution\ndepth 1..6" {
   "e_d1_init" [label="$d1_init\n[ACCEPTED: epoch 1: alice:D1 g1, bob:D1 g1] d=1 m.dmls.commit alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
   "e_d2_base" [label="$d2_base\n[BASE_SELECTED: epoch 2 0x01..: base, alice:D1 g2] d=2 m.dmls.commit alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
   "e_d2_stale" [label="$d2_stal\n[STALE_VIEW_DROPPED: epoch 2 0x02..: alice:D1 g1 is stale, bob:D1 g2] d=2 m.dmls.commit bob", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
-  "e_d2_new" [label="$d2_new\n[UPDATE_OTHER: epoch 2 0x03..: bob:D1 g3] d=2 m.dmls.commit bob", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
-  "e_d3_merge" [label="$d3_merg\n[MERGED: epoch 3: base 0x01.., UpdateOther bob:D1 g3] d=3 m.dmls.merge alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=2.0];
+  "e_d2_new" [label="$d2_new\n[UPDATE_CANDIDATE: epoch 2 0x03..: bob:D1 g3 candidate] d=2 m.dmls.commit bob", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
+  "e_d3_merge" [label="$d3_merg\n[MERGED: epoch 3: base 0x01.., retain bob:D1 g1; self-update required] d=3 m.dmls.merge alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=2.0];
   "e_d3_join" [label="$d3_join\n[PENDING: epoch 3 0x05..: carol:D1 external commit] d=3 m.dmls.external_commit carol", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
   "e_d4_sib" [label="$d4_sib\n[PENDING: epoch 4 0x07..: unrelated merge, carol still pending] d=4 m.dmls.commit alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];
   "e_d5_orph" [label="$d5_orph\n[ORPHANED_EXTERNAL_JOINER: epoch 5 0x08..: consumes 0x05.. without carol] d=5 m.dmls.merge alice", style="filled,rounded", fillcolor="#bdc3c7", penwidth=1.0];

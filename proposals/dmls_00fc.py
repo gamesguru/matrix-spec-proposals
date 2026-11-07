@@ -15,8 +15,9 @@ module supplies that callback from room-level MSC00FC state:
 * ``DeviceRootRegistry.identity_of`` resolves identity without requiring the
   certificate to still be active. Merge planning needs this so it can *plan a
   removal* for a device that has been revoked or rotated.
-* ``plan_with_device_roots`` turns those inactive devices into Remove
-  operations and refuses an UpdateOther that moves to a stale device key.
+* ``plan_with_device_roots`` turns inactive devices into Remove operations,
+  refuses a stale base leaf when another branch has an active leaf for that
+  device, and filters self-update requirements for removed devices.
 
 MLS leaf generation and ``device_root.generation`` remain separate: the former
 is group-scoped and advances on a re-join, the latter is room identity state.
@@ -235,6 +236,27 @@ def plan_with_device_roots(
                 "stale or revoked leaf supersedes an active certificate for the same device"
             )
 
+    # A self-update is only worth requiring when some branch holds an active,
+    # newer leaf for the member; a stale or revoked candidate never justifies it.
+    def _has_active_newer(member_id: MemberId) -> bool:
+        base_gen = plan.members[member_id].leaf.generation
+        for extremity in requested_ids:
+            record = held[extremity].members.get(member_id)
+            if (
+                record is not None
+                and registry.is_active(record.leaf)
+                and record.leaf.generation > base_gen
+            ):
+                return True
+        return False
+
+    plan = replace(
+        plan,
+        required_self_updates=tuple(
+            m for m in plan.required_self_updates if _has_active_newer(m)
+        ),
+    )
+
     removed = set(plan.removes)
     inactive = {
         member_id
@@ -252,9 +274,9 @@ def plan_with_device_roots(
             for member_id, record in plan.members.items()
             if member_id not in inactive
         },
-        update_other=tuple(
-            (member_id, leaf)
-            for member_id, leaf in plan.update_other
+        required_self_updates=tuple(
+            member_id
+            for member_id in plan.required_self_updates
             if member_id not in inactive
         ),
         adds=tuple(
