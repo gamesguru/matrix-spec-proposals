@@ -1,149 +1,39 @@
-# MSC4521: Set Reconciliation: `libminisketch` primitive
+# MSC4521: Sketch-based Set Reconciliation primitive
 
-One of the current gaps in federation is partition tolerance and catch up.
-Sometimes we would like to forward-fill events, but we don't even know which
-events (and there is not, at this time, a forward-fill endpoint).
+Gaps in federation today include lack of catch up and partition intolerance.
 
-Other times we may wish to compare sets, for example over `/state_ids`, without
-sending the full set or list over federation. The protocol in this MSC allows
-quickly synchronizing small to medium divergences (1 to 1000 events).
+This proposal defines a set reconciliation primitive for syncing small diffs.
 
-This MSC also enhances passive message, timeline, and state recovery: the
-integrity accumulator and strata estimator are local summaries, updated as
-elements enter or leave a population (see
-[Passive operation and local policy](#passive-operation-and-local-policy)), so a
-peer can answer a comparison, or notice a mismatch from data it already holds,
-without any scheduled or outbound exchange.
+This PR also optimizes the `/state_ids` endpoint during federated state res. It
+lays the ground work for real-time reconciliation, adds admin tooling for
+monitoring and diagnosing divergence, and enables more general "catch up" like
+forward fills or a future missed EDU reconciliation proposal.
 
-This MSC defines `algebraic_v1.0.0`, a protocol profile for reconciling
-divergent sets between federation peers. It specifies the element-to-digest
-bindings, PinSketch syndrome encoding, a 128-bit XOR accumulator for
-verification, cardinality estimation, bounded dynamic-tree extraction, and
-recovery behavior. MSC0501 uses this profile for room event sets; other
-consumers may define additional bindings under this profile.
+The proposal defines a 256-bit Galois field over which "sketch" decoding occurs,
+the same size as today's eventIDs (256 bits, `base64url` unpadded). A
+spec-compliant library returns either the symmetric difference (missing IDs, and
+ones you have extra) or a `DecodeError`.
 
-The decoder returns 64-bit element roots, not full identifiers. A decoded
-difference MUST NOT be accepted until it passes the phase-one checks and the
-authenticated phase-two identifier and accumulator checks below. This provides
-probabilistic integrity: the 128-bit accumulator is not a binding commitment,
-and distinct identifiers can collide on the 64-bit root. Therefore the profile
-does not claim unconditional exactness; consumers MUST use the specified
-fallback when verification fails or the depth/capacity bounds are reached.
+In summary, the MSC defines an fast way to diff two sets below a critical
+capacity. Reconciling above this is perhaps a job for a Merkle-based sync.
 
 ## Scope
 
-The 64-bit profile is compatible byte-for-byte with `libminisketch`, but the
-128-bit spec is not.
+One of the core changes shipped with the primitive is a new endpoint used
+actively only by admins (state res in general sends the sketches passively on
+transactions). The `/room_diff` endpoint not only shows events your server has
+that the other lacks (and vice versa), but it also proposes partitioning them
+into four parts: rejected, soft-failed, other outlier, and timeline. This
+information is now sharable and it is hoped to provide some usefulness to
+administrators. Potential leaks should be considered, although this endpoint in
+general should defer to visibility checks based on permissions and state at.
 
 One of the challenges in implementing this MSC is defining start and endpoints
 (and agreeable topological orders, if not a linear population or flat set).
-Implementations should maintain a new (e.g., `h64_sketch_v1`) database column;
-the library code can sum/xor the inputs in near real time (encoding is cheap).
-Servers can optionally maintain a live "resident kernel" per-room, avoiding the
-live computation and persisting a strata and sketch across the room.
 
-Since 64-bit prefixes are not universally unique, this MSC applies itself twice
-(more efficient than a single 128-bit pass) to bytes `31..24` and then to bytes
-`23..16`.
+## Element hashing
 
-```python
-import base64
-# room: !nD4Jy1hp0We0VmIM9ubjqWLBX_uV8YlTBBPa3a_v2uk  (#matrix-spec:matrix.org)
-e = "nD4Jy1hp0We0VmIM9ubjqWLBX_uV8YlTBBPa3a_v2uk"
-d = base64.urlsafe_b64decode(e  + "=" * (-len(e) % 4))
-print(d.hex())
-# Decoded bytes:
-# 0x9c3e09cb5869d167b456620cf6e6e3a962c15ffb95f189530413daddafefdae9
-# Split in four 8-byte chunks:
-# 0x9c3e09cb5869d167   <----\ we take the
-# 0xb456620cf6e6e3a9   <----/ largest two.
-# 0x62c15ffb95f18953
-# 0x0413daddafefdae9
-# h64_q4_sketch_v1 processes 0x9c3e09cb5869d167. h64_q3_sketch_v1 processes 0xb456620cf6e6e3a9
-# There is no h64_q2, nor h64_q1.
-q4 = d[0:8]  # bytes 0–7: most-significant 64 bits
-q3 = d[8:16] # bytes 8–15: next 64 bits
-q4i = int.from_bytes(q4, "big")  # 0x9c3e09cb5869d167
-q3i = int.from_bytes(q3, "big")  # 0xb456620cf6e6e3a9
-prefix16 = q4 + q3
-print(prefix16.hex())
-print(d[:16].hex())  # the same
-# print encoded prefix
-prefix15_b64u = base64.urlsafe_b64encode(d[:15]).rstrip(b"=").decode()
-print(prefix15_b64u)
-# nD4Jy1hp0We0VmIM9ubj
-```
-
-## Expected performance / input sizes
-
-A PinSketch’s capacity k is the number of differing event-ID roots it can
-decode. It does not carry the PDUs. The requester uses the decoded roots to
-identify which events to fetch and validate afterward.
-
-The sketch itself is exactly 8k bytes. MSC4521’s sizing rule allows slack for
-uncertainty and events arriving during the round trip: k = min(32, ceil(1.5c) +
-4 + ceil(r_obs × RTT)), where c is the estimated difference size. The table
-below omits the final in-flight-events term, so it shows the baseline sketch
-size; real requests may need more capacity.
-
-| Estimated diff c |  Capacity k | Sketch bytes |
-| ---------------: | ----------: | -----------: |
-|                1 |           6 |         48 B |
-|                2 |           7 |         56 B |
-|                4 |          10 |         80 B |
-|                8 |          16 |        128 B |
-|               12 |          22 |        176 B |
-|               16 |          28 |        224 B |
-|               20 | 32 (capped) |        256 B |
-
-## Summary of protocol bounds and recommendations
-
-The following summary consolidates the shared bounds used throughout this MSC.
-
-<!-- markdownlint-disable MD013 -->
-
-| Bound                                |  Value | Normative meaning                                                                           |
-| ------------------------------------ | -----: | ------------------------------------------------------------------------------------------- |
-| Request depth cap                    |   `32` | A node MUST NOT split past depth 32.                                                        |
-| Per-entry capacity cap               |   `32` | A single entry's `capacity` MUST NOT exceed 32.                                             |
-| Aggregate exchange capacity          | `4096` | The sum of `capacity` across an exchange MUST NOT exceed 4096.                              |
-| Strata count (trailing-zero buckets) |   `32` | Implementations SHOULD maintain 32 strata entries.                                          |
-| Requester round limit (default)      |   `20` | A requester MUST enforce a round limit; the default is 20.                                  |
-| Fallback population threshold        |   `64` | A requester SHOULD stop splitting a failed node whose larger side count is at most 2k = 64. |
-
-<!-- markdownlint-enable MD013 -->
-
-The first three rows are hard protocol bounds. The strata entry count is
-advisory sizing guidance for implementations that expose the pre-decode
-estimator. The last two rows are requester-side policy with no wire encoding;
-see [Round limits](#round-limits).
-
-### Terminology
-
-- **exchange:** one or more extraction requests sent together as an antichain in
-  a single HTTP request/response cycle; the unit the 4096 aggregate cap applies
-  to (see [Capacity bounds](#dynamic-tree-extraction)).
-- **extraction request:** a single `(depth, prefix, capacity)` triple asking for
-  one tree node's sketch. Not the same as an HTTP `Request` (the whole wire
-  call), which carries a `requests` array of these.
-- **round:** one request/response cycle, waiting on a network round trip. In
-  this protocol one exchange costs exactly one round; "round" is used where the
-  latency cost is the point, "exchange" where the capacity-bounded request batch
-  is the point.
-- **capacity:** the number of elements' worth of syndrome data a sketch can
-  decode: per-node ($k \le 32$) and aggregate across an exchange ($\le 4096$).
-- **strata / stratum:** the 32-entry pre-decode estimator; each stratum groups
-  elements by trailing-zero count of $h_{64}(e)$ and is a 64-byte sketch (see
-  [Strata estimator](#strata-estimator)).
-- **bucket:** informal name for a strata entry (a trailing-zero-count grouping).
-  It does not name a dynamic-tree node: there is no separate "bucket" primitive
-  in tree extraction, only `(depth, prefix)` nodes.
-- **extend / additive extension:** retrying decode at a higher capacity, or
-  continuing an over-capacity comparison, by XOR-subtracting sketches instead of
-  restarting; valid only when frame, hash mapping, field, and coordinate order
-  are unchanged.
-
-## Element derivation
+<!-- Edit marker. commit: f7a924d9f -->
 
 The profile operates over a set $S$ of opaque elements. Each element MUST be
 mapped to a canonical 32-byte digest via a cryptographic hash, or a fixed-length
@@ -929,8 +819,8 @@ offline grind, implementations MUST NOT treat residual-verified failure as
 permanent. Implementations MUST cache a ladder-failed prefix with a bounded TTL
 (RECOMMENDED to be no longer than the consuming protocol's own state lifetime)
 and MUST re-probe the sketch ladder on TTL expiry. (`room_id` is not mixed into
-$D(e)$; see [Element derivation](#element-derivation) for why that is
-unnecessary for room versions 3 and later.)
+$D(e)$; see [Element hashing](#element-hashing) for why that is unnecessary for
+room versions 3 and later.)
 
 **Resident state on many small populations.** 2 KiB per population is cheap even
 in aggregate for a server participating in very many mostly-idle rooms.
