@@ -625,7 +625,8 @@ event is valid only if:
 in room version 12: `!` followed by the create event's reference hash. That
 binds both chains into the room ID.
 
-The creator then sends, in order:
+Then, in order (the creator's custodian sends the epoch events, which carry no
+device signature, §5.2.1; the creator's device signs the join):
 
 1. its `m.room.user_epoch` introduction, with `signer_links`;
 2. its server's `m.room.server_epoch` introduction, with `signer_links`;
@@ -1168,6 +1169,128 @@ protocol guarantee.
   `m.principal.rotation_key` and is also kept locally on at least one device the
   user controls. Secret storage is hosted by the custodian; a client that has
   only the server copy loses the key with the server.
+
+#### Homeserver API contract
+
+This collects what a custodian MUST do for a client using this room version.
+All endpoints are under `/_matrix/client/unstable/tk.nutra.cygnus` and require
+an access token. The authenticated account maps to at most one user principal.
+
+<!-- markdownlint-disable MD013 -->
+
+| Endpoint                    | Request                                                                                  | Response                                                      |
+| --------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `POST /principal`           | `master_key`, `next_commit`                                                              | `principal`, `links` (genesis only)                           |
+| `POST /principal/import`    | `links`, `revoked_device_ids`                                                            | `principal`, `links` (the full chain the custodian now holds) |
+| `GET /principal?user_id=…`  | —                                                                                        | `principal`                                                   |
+| `GET /tip_bundle/{room_id}` | —                                                                                        | the bundle defined above                                      |
+| `POST /event_draft`         | `type`, `content`, `transaction_id`, `device_certificate`; `room_id`, `state_key`, `via` | `event` (an event signing object)                             |
+| `PUT /send_signed/{txn_id}` | `event`                                                                                  | `event_id`                                                    |
+
+<!-- markdownlint-enable MD013 -->
+
+Servers advertise all of these together through `unstable_features` (see Stable
+and unstable identifiers); a client MUST NOT assume a partial implementation.
+
+**`POST /principal`.** The server builds a user genesis link with the supplied
+`master_key` and `next_commit`, its own principal as `custodian`, and the
+account's Matrix user ID as `display_user_id`. It MUST refuse (`M_FORBIDDEN`)
+if the account already has a principal, and MUST refuse a `master_key` that is
+not the account's published cross-signing master key, since §5.2.1 binds the
+two. It never receives a rotation key.
+
+**`POST /principal/import`.** The body carries user-signed links: either a
+complete chain from genesis, or links that extend the chain the server already
+holds for this account. The server MUST verify the result under §2.5 and MUST
+check that the tip names it as `custodian` and that its `display_user_id` is the
+authenticated account's user ID. Two cases use this endpoint:
+
+- _A move_ (§7): the tip changes `custodian` to this server. A client moving
+  servers SHOULD send the complete chain, since the new server may never have
+  seen it.
+- _An advancement under the same custodian_: a rotation or a
+  `display_user_id` rename. The client sends only the new links.
+
+In both cases the server then sends an active `m.room.user_epoch` advancement
+(and, on a move, its own `m.room.server_epoch` introduction) to every room
+version N room the principal is joined to. The rebinding join that §7 lists is a
+user-authored event and needs a device signature (§5.2.1), so the client sends
+it, per room, through `event_draft` and `send_signed` once the import succeeds.
+It
+MUST store `revoked_device_ids` as part of the refusal list for `send_signed`.
+The call MUST be idempotent: resubmitting links the server already holds
+succeeds with the same chain, because a client that lost the response has
+already destroyed the rotation key and can only resend.
+
+**`GET /principal`.** Returns the principal for a local or remote Matrix user
+ID, using the federation lookup (§8) for remote users, and `M_NOT_FOUND` if the
+user has none. The client MUST check that the value is a canonical principal.
+
+**`POST /event_draft`.** The server returns, without storing or sending
+anything the client has not signed:
+
+- `sender` set to the account's principal;
+- the requested `type`, `state_key`, `content` and `device_certificate`,
+  unchanged;
+- `room_id`, `prev_events`, `auth_events`, `depth`, `origin_server_ts` and
+  `hashes` chosen by the server, with `prev_events` including the device floor
+  when the server knows it;
+- no `event_id`, `signatures` or `unsigned`.
+
+For `m.room.create` the server fills in `content.creator_links.server` with its
+own chain from genesis and leaves the rest of the content as requested. It MUST
+NOT add or change any other content field; the client rejects a draft whose
+content differs from its request.
+
+For an `m.room.member` join to a room the server has no joined user in, the
+server runs `make_join` against a resident server, taken from `via` (a list of
+server names) or from the room ID's creator server, before answering. It builds
+the epoch introductions that §7 lists for a join and returns a draft of the join
+that cites them in `prev_events` and `auth_events`. It keeps those epoch events
+for that `transaction_id` and sends them with the signed join through
+`send_join`.
+
+**`PUT /send_signed/{txn_id}`.** The server verifies and authorizes as specified
+under _Sending_, adds its custodian signature, persists the event, federates it,
+and returns the event ID the client computes from the signed event. In addition:
+
+- After it accepts an `m.room.create`, and before it returns, the server MUST
+  send the creator's `m.room.user_epoch` introduction and its own
+  `m.room.server_epoch` introduction (and advancements for either chain past
+  genesis), in the order of §5.6. They carry no device signature (§5.2.1), so
+  the client cannot send them, and the creator's next `event_draft` (the join)
+  cites them.
+- For a join that `event_draft` prepared through `make_join`, the server sends
+  the stored epoch events and the signed join through `send_join`, and returns
+  only once the join is accepted.
+- Retries follow _Sending_: the same `transaction_id` and the same event return
+  the same `event_id`.
+
+**Errors.** Rejections use the standard error format so that a client can tell
+a definite rejection (discard the signed event and draft again) from a transport
+failure (resend the same event):
+
+<!-- markdownlint-disable MD013 -->
+
+| Condition                                                    | Status | `errcode`                                  |
+| ------------------------------------------------------------ | ------ | ------------------------------------------ |
+| No principal for this account                                | 404    | `M_NOT_FOUND`                              |
+| Device revoked, certificate or signature invalid             | 403    | `M_FORBIDDEN`                              |
+| Event not authorized at its `prev_events`                    | 403    | `M_FORBIDDEN`                              |
+| Stale placement or `origin_server_ts` outside the skew bound | 409    | `TK_NUTRA_CYGNUS_STALE`, with `tip_bundle` |
+| Transaction ID reused with different signed material         | 409    | `TK_NUTRA_CYGNUS_TXN_CONFLICT`             |
+| Links do not verify, or do not name this server              | 400    | `M_INVALID_PARAM`                          |
+
+<!-- markdownlint-enable MD013 -->
+
+**`/sync`.** In room version N rooms, the server includes the members'
+`m.room.user_epoch` state, so a client can render `display_user_id`, and sets
+`unsigned["tk.nutra.cygnus.name_verified"]` on those events per §8.
+
+**Secret storage and devices.** The server needs no endpoint of its own for
+`m.principal.rotation_key`: it is ordinary secret-storage account data. Device
+revocation is the existing device-management API (`DELETE /devices/{id}`); a
+deleted device ID joins the refusal list for `send_signed`.
 
 ## Potential issues
 
