@@ -822,8 +822,11 @@ identity and the display ID as a label.
    - the `m.room.user_epoch` advancement, with `signer_links` if it is new to
      the room;
    - its own `m.room.server_epoch` introduction (and advancement), if it is new
-     to the room, with the user as sender;
-   - a rebinding join.
+     to the room, with the user as sender.
+
+   The rebinding join is a user-authored event and needs the user's device
+   signature (§5.2.1), so the client sends it per room through `event_draft` and
+   `send_signed` after the import succeeds.
 
 The request carries the device IDs the user has revoked so the new custodian
 starts with the same refusal list (§9); otherwise a move forgets the revocation.
@@ -1126,7 +1129,9 @@ POST /_matrix/client/unstable/tk.nutra.cygnus/event_draft
 ```
 
 The body contains `room_id` when applicable, `type`, `content`, an optional
-`state_key`, `transaction_id` and `device_certificate`. The response is
+`state_key`, `transaction_id` and `device_certificate`. When joining a room the
+server has no joined user in, it also carries `via`, a list of server names the
+server may use to reach a resident server. The response is
 `{"event": <event signing object>}`, with the homeserver's choice of `sender`,
 `origin_server_ts`, `depth`, `prev_events`, `auth_events` and `hashes`, and no
 `event_id`, `signatures` or `unsigned`. The client MUST verify that the room,
@@ -1229,8 +1234,8 @@ In both cases the server then sends an active `m.room.user_epoch` advancement
 version N room the principal is joined to. The rebinding join that §7 lists is a
 user-authored event and needs a device signature (§5.2.1), so the client sends
 it, per room, through `event_draft` and `send_signed` once the import succeeds.
-It
-MUST store `revoked_device_ids` as part of the refusal list for `send_signed`.
+The server MUST store `revoked_device_ids` as part of the refusal list for
+`send_signed`.
 The call MUST be idempotent: resubmitting links the server already holds
 succeeds with the same chain, because a client that lost the response has
 already destroyed the rotation key and can only resend.
@@ -1262,10 +1267,11 @@ or advancement, and its own), keeps them under that `transaction_id`, and
 returns a draft of the join that cites them in `prev_events` and
 `auth_events`. They need no device signature (§5.2.1), so the client never
 builds them. If the server has no joined user in the room, it first runs
-`make_join` against a resident server, taken from `via` (a list of server names)
-or from the room ID's creator server. The client has no tip bundle for a room it
-has not joined, so it checks such a draft only against its request and its
-device certificate; there is no device floor yet.
+`make_join` against a resident server named in `via` (a list of server names).
+`via` is REQUIRED unless the server already knows a resident server for the room
+from local state; a room version 12 room ID does not name one. The client has no
+tip bundle for a room it has not joined, so it checks such a draft only against
+its request and its device certificate; there is no device floor yet.
 
 The plain Matrix `/join`, `/invite`, `/leave`, `/kick` and `/ban` endpoints
 cannot produce a device-signed membership event. For room version N rooms the
