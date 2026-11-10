@@ -1273,6 +1273,15 @@ from local state; a room version 12 room ID does not name one. The client has no
 tip bundle for a room it has not joined, so it checks such a draft only against
 its request and its device certificate; there is no device floor yet.
 
+`event_draft` is also valid for a leave sent while the user is `invite` or
+`knock` in a room the server has no joined user in, such as rejecting an
+invite. The server runs the federation leave handshake against a resident
+server chosen as for a join, builds the same sender epoch events if the room
+lacks them, keeps them under the transaction ID, and returns a leave draft. On
+`send_signed` it sends those epoch events and then the signed leave through the
+federation leave handshake. The client sends the leave through `event_draft`
+and `send_signed`; it never uses the plain `/leave`.
+
 The plain Matrix `/join`, `/invite`, `/leave`, `/kick` and `/ban` endpoints
 cannot produce a device-signed membership event. For room version N rooms the
 server MUST refuse them (`M_FORBIDDEN`) rather than send a custodian-only
