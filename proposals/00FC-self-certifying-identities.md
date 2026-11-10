@@ -1615,7 +1615,7 @@ junk join today. Relays require a joined sender.
 
 | Stable (room version N)                      | Unstable (Cygnus)                                                  |
 | -------------------------------------------- | ------------------------------------------------------------------ |
-| Room version `N`                             | `tk.nutra.cygnus.1`                                                |
+| Room version `N`                             | `tk.nutra.cygnus.12`                                               |
 | `m.room.server_epoch`                        | (same event type)                                                  |
 | `m.room.user_epoch`                          | (same event type)                                                  |
 | `creator_links` (in `m.room.create`)         | (same field)                                                       |
