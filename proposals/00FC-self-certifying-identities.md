@@ -1110,15 +1110,16 @@ revoked through the client-server device management API, even when the
 certificate verifies. Revocation is by device ID and is permanent for the
 principal: a revoked ID stays refused even if a later certificate binds it to a
 new key, so a client MUST pick a fresh device ID for a new device. The client
-MUST retain the revoked device IDs and present them on import (§7). That refusal is a local control, not a room-level
-revocation (see Security considerations). The homeserver then runs ordinary
-event authorization at the chosen `prev_events`, requires `origin_server_ts`
-within its skew bound of its own clock, adds its custodian signature, and
-federates. It MUST NOT alter any signed field or replace the device signature.
-If it rejects the event for stale or unauthorized placement or for skew, it
-returns a fresh tip bundle with the error. Retrying a transaction with the same
-`transaction_id` and event MUST return the same event; reusing the transaction
-ID with different signed material MUST fail.
+MUST retain the revoked device IDs and present them on import (§7). That refusal
+is a local control, not a room-level revocation (see Security considerations).
+The homeserver then runs ordinary event authorization at the chosen
+`prev_events`, requires `origin_server_ts` within its skew bound of its own
+clock, adds its custodian signature, and federates. It MUST NOT alter any signed
+field or replace the device signature. If it rejects the event for stale or
+unauthorized placement or for skew, it returns a fresh tip bundle with the
+error. Retrying a transaction with the same `transaction_id` and event MUST
+return the same event; reusing the transaction ID with different signed material
+MUST fail.
 
 #### Assisted mode
 
@@ -1137,8 +1138,8 @@ server may use to reach a resident server. The response is
 `event_id`, `signatures` or `unsigned`. The client MUST verify that the room,
 sender, type, state key and content match what it retained, MUST verify the
 content hash, MUST apply the device floor, SHOULD apply the stale-epoch check
-below, and MUST authorize the content under its normal UI policy before signing and
-submitting through `send_signed`. Assisted mode gives the custodian back the
+below, and MUST authorize the content under its normal UI policy before signing
+and submitting through `send_signed`. Assisted mode gives the custodian back the
 choice of tip; the device floor is then the only defence against a stale one.
 Both modes need the device online when it signs; offline clients may prepare
 content, but cannot pre-sign its eventual DAG position.
@@ -1190,9 +1191,9 @@ protocol guarantee.
 
 #### Homeserver API contract
 
-This collects what a custodian MUST do for a client using this room version.
-All endpoints are under `/_matrix/client/unstable/tk.nutra.cygnus` and require
-an access token. The authenticated account maps to at most one user principal.
+This collects what a custodian MUST do for a client using this room version. All
+endpoints are under `/_matrix/client/unstable/tk.nutra.cygnus` and require an
+access token. The authenticated account maps to at most one user principal.
 
 <!-- markdownlint-disable MD013 -->
 
@@ -1212,10 +1213,10 @@ and unstable identifiers); a client MUST NOT assume a partial implementation.
 
 **`POST /principal`.** The server builds a user genesis link with the supplied
 `master_key` and `next_commit`, its own principal as `custodian`, and the
-account's Matrix user ID as `display_user_id`. It MUST refuse (`M_FORBIDDEN`)
-if the account already has a principal, and MUST refuse a `master_key` that is
-not the account's published cross-signing master key, since §5.2.1 binds the
-two. It never receives a rotation key.
+account's Matrix user ID as `display_user_id`. It MUST refuse (`M_FORBIDDEN`) if
+the account already has a principal, and MUST refuse a `master_key` that is not
+the account's published cross-signing master key, since §5.2.1 binds the two. It
+never receives a rotation key.
 
 **`POST /principal/import`.** The body carries user-signed links: either a
 complete chain from genesis, or links that extend the chain the server already
@@ -1226,8 +1227,8 @@ authenticated account's user ID. Two cases use this endpoint:
 - _A move_ (§7): the tip changes `custodian` to this server. A client moving
   servers SHOULD send the complete chain, since the new server may never have
   seen it.
-- _An advancement under the same custodian_: a rotation or a
-  `display_user_id` rename. The client sends only the new links.
+- _An advancement under the same custodian_: a rotation or a `display_user_id`
+  rename. The client sends only the new links.
 
 In both cases the server then sends an active `m.room.user_epoch` advancement
 (and, on a move, its own `m.room.server_epoch` introduction) to every room
@@ -1235,30 +1236,31 @@ version N room the principal is joined to. The rebinding join that §7 lists is 
 user-authored event and needs a device signature (§5.2.1), so the client sends
 it, per room, through `event_draft` and `send_signed` once the import succeeds.
 The server MUST store `revoked_device_ids` as part of the refusal list for
-`send_signed`.
-The call MUST be idempotent: resubmitting links the server already holds
-succeeds with the same chain, because a client that lost the response has
-already destroyed the rotation key and can only resend.
+`send_signed`. The call MUST be idempotent: resubmitting links the server
+already holds succeeds with the same chain, because a client that lost the
+response has already destroyed the rotation key and can only resend.
 
 **Device handoff on a move.** A move is normally driven from a session already
 authenticated on the destination server. That session has its own Matrix device
 ID and device key, so before it signs anything through the new custodian the
 client MUST certify the destination device under the same master key (§5.2.1)
-and store the resulting `device_certificate`. The move link itself is signed by
-the old session with the current rotation key. After import, the old session
-MUST stop signing and MUST destroy its copy of the rotation key, and the client
-SHOULD add the old device ID to `revoked_device_ids`. Secret storage is hosted
-by the old custodian, so the client MUST carry the rotation key and the
-cross-signing private keys, or a client-local equivalent, to the destination
-session; it cannot assume the new server can read the old account's secret
-storage.
+and store the resulting `device_certificate`. The move link is signed with the
+current rotation key, by the old session or by the destination once the key has
+been handed over. From the handoff until the import is confirmed, only the
+session that holds the key for signing may use it, so the old session MUST stop
+signing when it hands the key over. After import, the old session MUST destroy
+its copy of the rotation key, and the client SHOULD add the old device ID to
+`revoked_device_ids`. Secret storage is hosted by the old custodian, so the
+client MUST carry the rotation key and the cross-signing private keys, or a
+client-local equivalent, to the destination session; it cannot assume the new
+server can read the old account's secret storage.
 
 **`GET /principal`.** Returns the principal for a local or remote Matrix user
 ID, using the federation lookup (§8) for remote users, and `M_NOT_FOUND` if the
 user has none. The client MUST check that the value is a canonical principal.
 
-**`POST /event_draft`.** The server returns, without storing or sending
-anything the client has not signed:
+**`POST /event_draft`.** The server returns, without storing or sending anything
+the client has not signed:
 
 - `sender` set to the account's principal;
 - the requested `type`, `state_key`, `content` and `device_certificate`,
@@ -1277,28 +1279,27 @@ For an `m.room.member` join, `event_draft` is valid for a room the user has not
 joined; it is the client-server step that starts §7's join. The server builds
 the epoch events §7 lists that the room's state lacks (the user's introduction
 or advancement, and its own), keeps them under that `transaction_id`, and
-returns a draft of the join that cites them in `prev_events` and
-`auth_events`. They need no device signature (§5.2.1), so the client never
-builds them. If the server has no joined user in the room, it first runs
-`make_join` against a resident server named in `via` (a list of server names).
-`via` is REQUIRED unless the server already knows a resident server for the room
-from local state; a room version 12 room ID does not name one. The client has no
-tip bundle for a room it has not joined, so it checks such a draft only against
-its request and its device certificate; there is no device floor yet.
+returns a draft of the join that cites them in `prev_events` and `auth_events`.
+They need no device signature (§5.2.1), so the client never builds them. If the
+server has no joined user in the room, it first runs `make_join` against a
+resident server named in `via` (a list of server names). `via` is REQUIRED
+unless the server already knows a resident server for the room from local state;
+a room version 12 room ID does not name one. The client has no tip bundle for a
+room it has not joined, so it checks such a draft only against its request and
+its device certificate; there is no device floor yet.
 
 `event_draft` is also valid for a leave sent while the user is `invite` or
-`knock` in a room the server has no joined user in, such as rejecting an
-invite. The server runs the federation leave handshake against a resident
-server chosen as for a join, builds the same sender epoch events if the room
-lacks them, keeps them under the transaction ID, and returns a leave draft. On
-`send_signed` it sends those epoch events and then the signed leave through the
-federation leave handshake. The client sends the leave through `event_draft`
-and `send_signed`; it never uses the plain `/leave`.
+`knock` in a room the server has no joined user in, such as rejecting an invite.
+The server runs the federation leave handshake against a resident server chosen
+as for a join, builds the same sender epoch events if the room lacks them, keeps
+them under the transaction ID, and returns a leave draft. On `send_signed` it
+sends those epoch events and then the signed leave through the federation leave
+handshake. The client sends the leave through `event_draft` and `send_signed`;
+it never uses the plain `/leave`.
 
 The plain Matrix `/join`, `/invite`, `/leave`, `/kick` and `/ban` endpoints
 cannot produce a device-signed membership event. For room version N rooms the
-server MUST refuse them (`M_FORBIDDEN`) rather than send a custodian-only
-event.
+server MUST refuse them (`M_FORBIDDEN`) rather than send a custodian-only event.
 
 **`PUT /send_signed/{txn_id}`.** The server verifies and authorizes as specified
 under _Sending_, adds its custodian signature, persists the event, federates it,
@@ -1311,16 +1312,15 @@ and returns the event ID the client computes from the signed event. In addition:
   the client cannot send them, and the creator's next `event_draft` (the join)
   cites them.
 - For a join that `event_draft` prepared, the server sends the epoch events it
-  kept, in §7's order, and then the signed join: locally, or through
-  `send_join` when it ran `make_join`. It returns only once the join is
-  accepted. If the draft's epoch events are gone (expired, or another
-  transaction already sent them), it MUST refuse with `TK_NUTRA_CYGNUS_STALE`
-  so the client drafts again.
+  kept, in §7's order, and then the signed join: locally, or through `send_join`
+  when it ran `make_join`. It returns only once the join is accepted. If the
+  draft's epoch events are gone (expired, or another transaction already sent
+  them), it MUST refuse with `TK_NUTRA_CYGNUS_STALE` so the client drafts again.
 - Retries follow _Sending_: the same `transaction_id` and the same event return
   the same `event_id`.
 
-**Errors.** Rejections use the standard error format so that a client can tell
-a definite rejection (discard the signed event and draft again) from a transport
+**Errors.** Rejections use the standard error format so that a client can tell a
+definite rejection (discard the signed event and draft again) from a transport
 failure (resend the same event):
 
 <!-- markdownlint-disable MD013 -->
