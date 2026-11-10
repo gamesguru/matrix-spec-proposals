@@ -1240,6 +1240,19 @@ The call MUST be idempotent: resubmitting links the server already holds
 succeeds with the same chain, because a client that lost the response has
 already destroyed the rotation key and can only resend.
 
+**Device handoff on a move.** A move is normally driven from a session already
+authenticated on the destination server. That session has its own Matrix device
+ID and device key, so before it signs anything through the new custodian the
+client MUST certify the destination device under the same master key (§5.2.1)
+and store the resulting `device_certificate`. The move link itself is signed by
+the old session with the current rotation key. After import, the old session
+MUST stop signing and MUST destroy its copy of the rotation key, and the client
+SHOULD add the old device ID to `revoked_device_ids`. Secret storage is hosted
+by the old custodian, so the client MUST carry the rotation key and the
+cross-signing private keys, or a client-local equivalent, to the destination
+session; it cannot assume the new server can read the old account's secret
+storage.
+
 **`GET /principal`.** Returns the principal for a local or remote Matrix user
 ID, using the federation lookup (§8) for remote users, and `M_NOT_FOUND` if the
 user has none. The client MUST check that the value is a canonical principal.
