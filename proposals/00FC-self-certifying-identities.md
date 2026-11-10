@@ -432,7 +432,9 @@ object. It MUST contain:
 
 - `version`: the integer `1`, the certificate format version. A JSON `true` or
   `1.0` MUST be rejected; the value is not coerced;
-- `device_id`: an ASCII identifier matching `[A-Za-z0-9._-]{1,255}`;
+- `device_id`: an ASCII identifier matching `[A-Za-z0-9._-]{1,255}`. It is the
+  Matrix device ID of the session that holds `device_key`; one device ID names
+  one device key for the life of the principal;
 - `device_key`: the unpadded base64url Ed25519 public key of the device;
 - `self_signing_key`: the unpadded base64url Ed25519 public key of the user's
   self-signing key;
@@ -1102,8 +1104,10 @@ PUT /_matrix/client/unstable/tk.nutra.cygnus/send_signed/{transaction_id}
 The body is `{"event": <signed event>}`. The homeserver MUST verify the device
 certificate and signature, and MUST refuse to sign for a device ID its user has
 revoked through the client-server device management API, even when the
-certificate verifies. The client MUST retain the revoked device IDs and present
-them on import (§7). That refusal is a local control, not a room-level
+certificate verifies. Revocation is by device ID and is permanent for the
+principal: a revoked ID stays refused even if a later certificate binds it to a
+new key, so a client MUST pick a fresh device ID for a new device. The client
+MUST retain the revoked device IDs and present them on import (§7). That refusal is a local control, not a room-level
 revocation (see Security considerations). The homeserver then runs ordinary
 event authorization at the chosen `prev_events`, requires `origin_server_ts`
 within its skew bound of its own clock, adds its custodian signature, and
@@ -1127,8 +1131,8 @@ The body contains `room_id` when applicable, `type`, `content`, an optional
 `origin_server_ts`, `depth`, `prev_events`, `auth_events` and `hashes`, and no
 `event_id`, `signatures` or `unsigned`. The client MUST verify that the room,
 sender, type, state key and content match what it retained, MUST verify the
-content hash, MUST apply the device floor and the same stale-epoch check below,
-and MUST authorize the content under its normal UI policy before signing and
+content hash, MUST apply the device floor, SHOULD apply the stale-epoch check
+below, and MUST authorize the content under its normal UI policy before signing and
 submitting through `send_signed`. Assisted mode gives the custodian back the
 choice of tip; the device floor is then the only defence against a stale one.
 Both modes need the device online when it signs; offline clients may prepare
@@ -1168,7 +1172,16 @@ protocol guarantee.
 - The next rotation private key is stored in secret storage under the name
   `m.principal.rotation_key` and is also kept locally on at least one device the
   user controls. Secret storage is hosted by the custodian; a client that has
-  only the server copy loses the key with the server.
+  only the server copy loses the key with the server. The secret is the 32-byte
+  Ed25519 private key seed (RFC 8032), encoded as unpadded standard base64 like
+  the `m.cross_signing.*` secrets.
+- Secret storage puts that key on every device that unlocks it, but two links
+  signed at the same height are a burn (§4.2). Exactly one device at a time
+  signs links; the others hold the key only as a backup. Before signing a link,
+  a client MUST re-read `m.principal.rotation_key` and MUST NOT sign if it
+  differs from its local copy or if the chain the custodian holds is past its
+  own tip. After signing, it MUST write the next rotation key to secret storage
+  before submitting the link.
 
 #### Homeserver API contract
 
@@ -1242,13 +1255,22 @@ own chain from genesis and leaves the rest of the content as requested. It MUST
 NOT add or change any other content field; the client rejects a draft whose
 content differs from its request.
 
-For an `m.room.member` join to a room the server has no joined user in, the
-server runs `make_join` against a resident server, taken from `via` (a list of
-server names) or from the room ID's creator server, before answering. It builds
-the epoch introductions that §7 lists for a join and returns a draft of the join
-that cites them in `prev_events` and `auth_events`. It keeps those epoch events
-for that `transaction_id` and sends them with the signed join through
-`send_join`.
+For an `m.room.member` join, `event_draft` is valid for a room the user has not
+joined; it is the client-server step that starts §7's join. The server builds
+the epoch events §7 lists that the room's state lacks (the user's introduction
+or advancement, and its own), keeps them under that `transaction_id`, and
+returns a draft of the join that cites them in `prev_events` and
+`auth_events`. They need no device signature (§5.2.1), so the client never
+builds them. If the server has no joined user in the room, it first runs
+`make_join` against a resident server, taken from `via` (a list of server names)
+or from the room ID's creator server. The client has no tip bundle for a room it
+has not joined, so it checks such a draft only against its request and its
+device certificate; there is no device floor yet.
+
+The plain Matrix `/join`, `/invite`, `/leave`, `/kick` and `/ban` endpoints
+cannot produce a device-signed membership event. For room version N rooms the
+server MUST refuse them (`M_FORBIDDEN`) rather than send a custodian-only
+event.
 
 **`PUT /send_signed/{txn_id}`.** The server verifies and authorizes as specified
 under _Sending_, adds its custodian signature, persists the event, federates it,
@@ -1260,9 +1282,12 @@ and returns the event ID the client computes from the signed event. In addition:
   genesis), in the order of §5.6. They carry no device signature (§5.2.1), so
   the client cannot send them, and the creator's next `event_draft` (the join)
   cites them.
-- For a join that `event_draft` prepared through `make_join`, the server sends
-  the stored epoch events and the signed join through `send_join`, and returns
-  only once the join is accepted.
+- For a join that `event_draft` prepared, the server sends the epoch events it
+  kept, in §7's order, and then the signed join: locally, or through
+  `send_join` when it ran `make_join`. It returns only once the join is
+  accepted. If the draft's epoch events are gone (expired, or another
+  transaction already sent them), it MUST refuse with `TK_NUTRA_CYGNUS_STALE`
+  so the client drafts again.
 - Retries follow _Sending_: the same `transaction_id` and the same event return
   the same `event_id`.
 
