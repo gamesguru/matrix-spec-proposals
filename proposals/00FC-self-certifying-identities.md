@@ -1249,7 +1249,7 @@ current rotation key, by the old session or by the destination once the key has
 been handed over. From the handoff until the import is confirmed, only the
 session that holds the key for signing may use it, so the old session MUST stop
 signing when it hands the key over. After import, the old session MUST destroy
-its copy of the rotation key, and the client SHOULD add the old device ID to
+its copy of the rotation key, and the client MUST add the old device ID to
 `revoked_device_ids`, unless the destination login reused that device ID with
 the same device key. In that case the certificate stays valid, the device is
 still the active signer, and revoking its ID would refuse it permanently; it is
@@ -1258,6 +1258,21 @@ the old custodian, so the client MUST carry the rotation key and the
 cross-signing private keys, or a client-local equivalent, to the destination
 session; it cannot assume the new server can read the old account's secret
 storage.
+
+Publishing the carried cross-signing keys replaces the destination account's
+keys, so the destination client MUST finish every local check first: the chain
+verifies, the carried rotation seed opens the commitment in the signed move
+link, the carried master key matches the principal's `master_key`, and any
+identity or rotation key the destination already holds is compatible. Only then
+does it publish. The upload needs user-interactive authentication only if the
+server asks for it; a client prompts for a password when challenged, not
+beforehand.
+
+A client MUST persist each signed event it submits for a rebinding join or a
+leave, together with its `transaction_id`, before the first attempt, and resend
+that same event and ID on every retry. It MUST NOT derive the `transaction_id`
+from state that changes between attempts, such as the chain height, because a
+rotation would then sign a second, different event.
 
 **`GET /principal`.** Returns the principal for a local or remote Matrix user
 ID, using the federation lookup (§8) for remote users, and `M_NOT_FOUND` if the
