@@ -325,14 +325,14 @@ room's tip to `parent` when the fork is above the tip.
 {
   "type": "m.room.user_epoch",
   "state_key": "@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY",
-  "sender": "@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0",
+  "sender": "@-JnF4aSvVHTkH6od32T2l-7VSW4UP60G96-H9NOv5rA",
   "content": {
     "status": "burned",
     "fork_height": 1,
     "parent": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABy6iILWoFoOE2EAX0t6CZlC2DPbWvaHgkZZa_PY5nW-tQK3hxj-wr-xDGZIRNwoZ3x_5keqag5gS_Qj6Qa_O8gAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
     "bridge": [],
     "branch_a": "AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKbWM2pymNf5kt-kkMMGkTlwXbeuhynyPavISmKxeUa1FQuR-FG3Hm6M3GOOf0vbjhd7uSUOJsxNtkN6OxV1MIp6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQuwqA7GGyvLxic_AkEcUPz0AZZwZGAhi3uaQR4W43K6R-3Nth2oaeyfZU2US7MIpGSKrfeOUBT_1kRUCUAQMxMA",
-    "branch_b": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw"
+    "branch_b": "AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKa98hIB5ZNfOzRGaxl6GtllcJGhHJOsoUtuQyOZEXDCNdQK3hxj-wr-xDGZIRNwoZ3x_5keqag5gS_Qj6Qa_O8gAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0L4Xbmeziiu-zcu7w0nSQVLe5u0VSfCMsswFMzUwKI0jjfWlhWh_7Y1BCxBmo2FmPRS8yJgwkh2XkR2LhCN8C0Cg"
   }
 }
 ```
@@ -2014,7 +2014,7 @@ off   len  field            value
 0002   32  root             748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6
 0022    8  height           0000000000000001  (1)
 002a   32  prev             748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6
-004a   32  next_commit      9b804e937f0995f2b495e56be300735d64760d6c023965d4bd4a55294ed5d55d
+004a   32  next_commit      bdf21201e5935f3b34466b197a1ad9657091a11c93aca14b6e4323991170c235
 006a   32  custodian        d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
@@ -2023,15 +2023,15 @@ off   len  field            value
 body length 196; trailer length 96
 ```
 
-- Digest $D$: `560a3ff46d598fc4396384a4dcad30d28ed84004a03675e8498e8a0881e9a69c`
+- Digest $D$: `0e67c68745dcaed38171e01ff151e6e70da58b94b3d9d0002ceedef550b5433e`
 - Trailer, revealed key:
   `884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b`
 - Trailer, signature:
-  `10759f1cc81c5477ea35a1086c6493d8944b187c849011307f8b31f3c8cca5a50b330ab5b9816e30058d95da4476aa89c1268bdcf762d90648831335f9756c07`
+  `e176e67b38a2bbecdcbbbc349d24152dee6ed1549f08cb2cc05333530288d238df5a585687fed8d410b1066a361663d14bcc89830921d97911d8b84237c0b40a`
 - Full link, base64url:
-  `AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw`
+  `AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKa98hIB5ZNfOzRGaxl6GtllcJGhHJOsoUtuQyOZEXDCNdQK3hxj-wr-xDGZIRNwoZ3x_5keqag5gS_Qj6Qa_O8gAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0L4Xbmeziiu-zcu7w0nSQVLe5u0VSfCMsswFMzUwKI0jjfWlhWh_7Y1BCxBmo2FmPRS8yJgwkh2XkR2LhCN8C0Cg`
 
-The second user in the examples, `@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0`,
+The second user in the examples, `@-JnF4aSvVHTkH6od32T2l-7VSW4UP60G96-H9NOv5rA`,
 is a genesis on server B: `@bob:second.example.net`, with a master key and
 rotation key seed byte `31`.
 
@@ -2109,7 +2109,7 @@ stands in for the state-before check.
 
 | #   | Scenario                                                                       | Outcome                                                              |
 | --- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY                    |
+| 1   | P1 founding flow (create, genesis-only epochs, join, message) accepted         | room !y-unWYpPuzqBtWq4z60NsTmFMytlbZr7QwkGJZ8oENM                    |
 | 2   | P1 create signed with the server's retired key is rejected                     | rejected: create not signed by creating server's current key         |
 | 3   | P1 a second genesis introduction for server A is rejected (already introduced) | rejected: genesis cannot have a parent                               |
 | 3a  | P1 malformed device certificate is rejected                                    | rejected: invalid base64url encoding                                 |
@@ -2250,24 +2250,24 @@ content hashes, redaction and reference hashes follow room version 12, with the
 redaction additions of §4.3. `origin_server_ts` values are fixed so the vectors
 are reproducible. The full PDUs are in `pid_pdu_vectors.json`.
 
-Room ID: `!30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY`
+Room ID: `!y-unWYpPuzqBtWq4z60NsTmFMytlbZr7QwkGJZ8oENM`
 
 <!-- markdownlint-disable MD013 -->
 
 | #   | Step                                                | Type                  | Event ID                                       |
 | --- | --------------------------------------------------- | --------------------- | ---------------------------------------------- |
-| 1   | create                                              | `m.room.create`       | `$30zU4L44nR8z-TbH4R7So2CfI9UJzMYnMhzY9NKHXgY` |
-| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$j_tljUJSgN0jipQxkSkmfWN5J2r1KFpQGcA7sPe372w` |
-| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$snVG0EnnpFOf-mq0BsyDxpG1loccjewnXqupWd76KXw` |
-| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$fi3T31nHNiiYBgbqjRI6dSCQvMYG6gBQTYxFVoOFJLY` |
-| 5   | alice joins                                         | `m.room.member`       | `$C8i5Ge_hS22gMYJ787v2i-SpIKe2xT5-YrXrLhJVCVQ` |
-| 6   | join rules                                          | `m.room.join_rules`   | `$zFfd61SnHculdNRHz3GQsXsN7ImD7k_UZtvVmjyjuc4` |
-| 7   | server ACL                                          | `m.room.server_acl`   | `$93JPeeEvhC6SMdkndezvrSXqOeTUafA3pfmU9jx6CUI` |
-| 8   | message via A                                       | `m.room.message`      | `$Q5ktShqqQUYdK3OZseihIUJ2ktzL87JO_wq7ktgQecA` |
-| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$RTpi_hRBzIOkrHWXarwoa3tPRqwNlEQZzHsH4GVuVk0` |
-| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$o-WTeQ_Hr6A4T-y8Ylt-h9m2LV16IeKXIQv2KrFeCNo` |
-| 11  | alice rebinds to B                                  | `m.room.member`       | `$kcT9zzgpGObXP_1zWZ8_CB34NZrTidz4Wg2LaAArDDg` |
-| 12  | message via B                                       | `m.room.message`      | `$BXkrdLiSP578J-TcBTJKLVTHoYgEhN33tOiDFORGzMo` |
+| 1   | create                                              | `m.room.create`       | `$y-unWYpPuzqBtWq4z60NsTmFMytlbZr7QwkGJZ8oENM` |
+| 2   | alice user epoch (genesis, signer_links)            | `m.room.user_epoch`   | `$XlsOzGKy4z4tZYAlZRWsIyc4zbYXU5sYdtV911KrBs4` |
+| 3   | server A epoch (genesis, signer_links)              | `m.room.server_epoch` | `$UIB-ebOTNAiHTNtr6X7c3c8oZFEAyU0uWyCIqaIE7qs` |
+| 4   | server A epoch (advance to h=1)                     | `m.room.server_epoch` | `$FHFIgNHNpzryjgLQAwG-EhHZb3X9nTZIdWE66piYh3s` |
+| 5   | alice joins                                         | `m.room.member`       | `$iLIUF1WmlxRzrz96gVaxwXOkDf3XuNp3lpRj0m5hhzk` |
+| 6   | join rules                                          | `m.room.join_rules`   | `$wqF1KKS1fqy_ujYIP53PoS2cyHVR6vzJFxfaRVUU1Ys` |
+| 7   | server ACL                                          | `m.room.server_acl`   | `$olv2fMupy-AFMvO2KLWUZUvOROimi_Acwiwl0-yB3Gg` |
+| 8   | message via A                                       | `m.room.message`      | `$vnHwI4d61CBDopcmimcoeW2Y0hkA7YMkPUdsqty1T6Y` |
+| 9   | alice moves to B (user epoch advance, signer_links) | `m.room.user_epoch`   | `$LQaP3tk8-Eeu6oqnM9ZnWckcDboTDr_x3KELxGkfGRE` |
+| 10  | server B epoch (genesis, signer_links)              | `m.room.server_epoch` | `$heaSRO3u53Pajz74KMygmvyhFRJi3U2S70VqGZlGCSs` |
+| 11  | alice rebinds to B                                  | `m.room.member`       | `$VaI7KnMjFc3misE0Xazxdd56BPh4M9PyHiHae4gpCu8` |
+| 12  | message via B                                       | `m.room.message`      | `$gfiVLHw7zLfQCcQMplBhw4bW6ScOTTBcHj5TFoM6OOg` |
 
 <!-- markdownlint-enable MD013 -->
 
