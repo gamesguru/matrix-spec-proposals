@@ -52,7 +52,7 @@ states.
 
 | Term                            | Meaning                                                                                                  |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Principal                       | A server or user, identified by $D_0$, the SHA-256 digest of its genesis link body.                      |
+| Principal                       | A server or user, identified by $D_0$, the BLAKE3 digest of its genesis link body.                       |
 | Link $L_h = B_h \parallel T_h$  | Body $B_h$ (what the digest covers) plus trailer $T_h$ (signature material).                             |
 | Tip                             | The highest link of a principal's chain that a given state holds.                                        |
 | Online key                      | Ed25519 key a server uses to sign events. Named in server links. Never signs a link after genesis.       |
@@ -68,21 +68,20 @@ states.
 
 #### 2.1 Body
 
-All integers are big-endian. The digest of a link is
-$D_h = \text{SHA-256}(B_h)$; it never covers the trailer, so signature encoding
-cannot change an identity.
+All integers are big-endian. The digest of a link is $D_h = \text{BLAKE3}(B_h)$;
+it never covers the trailer, so signature encoding cannot change an identity.
 
 <!-- markdownlint-disable MD013 -->
 
-| Offset | Field         | Size | Rule                                                                                                 |
-| ------ | ------------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| 0      | `version`     | 1    | `0x01`                                                                                               |
-| 1      | `kind`        | 1    | `0x01` server, `0x02` user                                                                           |
-| 2      | `root`        | 32   | Zero at $h = 0$; $D_0$ otherwise                                                                     |
-| 34     | `height`      | 8    | `0` at genesis; parent height + 1                                                                    |
-| 42     | `prev`        | 32   | Zero at $h = 0$; $D_{h-1}$ otherwise                                                                 |
-| 74     | `next_commit` | 32   | $C_h = \text{SHA-256}(\texttt{"matrix-cygnus-rot-v1\textbackslash 0"} \parallel K_{\text{rot},h+1})$ |
-| 106    | payload       | var  | §2.2 or §2.3                                                                                         |
+| Offset | Field         | Size | Rule                                                                                                |
+| ------ | ------------- | ---- | --------------------------------------------------------------------------------------------------- |
+| 0      | `version`     | 1    | `0x01`                                                                                              |
+| 1      | `kind`        | 1    | `0x01` server, `0x02` user                                                                          |
+| 2      | `root`        | 32   | Zero at $h = 0$; $D_0$ otherwise                                                                    |
+| 34     | `height`      | 8    | `0` at genesis; parent height + 1                                                                   |
+| 42     | `prev`        | 32   | Zero at $h = 0$; $D_{h-1}$ otherwise                                                                |
+| 74     | `next_commit` | 32   | $C_h = \text{BLAKE3}(\texttt{"matrix-cygnus-rot-v1\textbackslash 0"} \parallel K_{\text{rot},h+1})$ |
+| 106    | payload       | var  | §2.2 or §2.3                                                                                        |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -268,20 +267,20 @@ C):
 ```json
 {
   "type": "m.room.user_epoch",
-  "state_key": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
-  "sender": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
+  "state_key": "@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY",
+  "sender": "@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY",
   "content": {
     "status": "active",
     "links": [
-      "AQIKXms8aCPazskczAXFIQ4d8Vgz8rQ8OmeFcQxjAyBC6gAAAAAAAAABCl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo649E4EjrjmhOanIHIuTLppWYxG7SWxBFrLHRhtQjhexG709vz38lJA2ZWzLBWXgKf3t9LrbRJCn8EWkbqkeTEAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQtyRd0w4wzGGK8ZO6MOJzxLDeTFpmz9Dap0bNCSlaaem79i4YumEN5sfrFdV8z8kYg0m5Fy466DasRnm58DfRYH"
+      "AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKbWM2pymNf5kt-kkMMGkTlwXbeuhynyPavISmKxeUa1FQuR-FG3Hm6M3GOOf0vbjhd7uSUOJsxNtkN6OxV1MIp6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQuwqA7GGyvLxic_AkEcUPz0AZZwZGAhi3uaQR4W43K6R-3Nth2oaeyfZU2US7MIpGSKrfeOUBT_1kRUCUAQMxMA"
     ],
     "height": 1,
-    "tip": "qkRaVqEuuSOy44RI--RjJPtYM4B6bAMG3_kTyGPDYmc",
-    "custodian": "~EbvT2_PfyUkDZlbMsFZeAp_e30uttEkKfwRaRuqR5MQ",
+    "tip": "6aiUY0mzqGiz87fT13EF3LaoLgS3BOTDJpg2ze_CqMw",
+    "custodian": "~C5H4UbcebozcY45_S9uOF3u5JQ4mzE22Q3o7FXUwino",
     "display_user_id": "@alice:second.example.net",
     "master_key": "bjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs",
     "signer_links": [
-      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1X_O2HVJ_0X5Qxn2KAplUg_89nXNprGMHNy69KOtjdtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRRDEmMbnKpYv8QouxBnJrVvVlWT9cZ_Gi9Ode0mURfhnFMHqeE8qHdpX0CCZzeSq7MTuSJ7yTVB4urXrZ4o4sH"
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAg7Gv0i1IhpKcpkCxlcL6u2ayzB1720Ay5JfeWWc1rENBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXSFcxcdq1hojScgCD7ojQDA_5zkeJGcEKU9LXMbg0Nzs_z6puybzVddbcWe_ZvWgvgSIwGpMWWZUoysf866ICkD"
     ]
   }
 }
@@ -294,20 +293,20 @@ current key rather than the key it had at genesis:
 ```json
 {
   "type": "m.room.server_epoch",
-  "state_key": "~soEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb0",
-  "sender": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
+  "state_key": "~1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yA",
+  "sender": "@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY",
   "content": {
     "status": "active",
     "links": [
-      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACn43blzT6rgsVNzZYO7Q2Rty6Gui6qDEtLT9KTxg_8UIqI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3Jn2Q1TtCiz1ePkElNMfK781u9YMaFhnLO0hG8z6K_y2aSahTHRknkQ8MVLscIBbzf0LtD98Jfza5nXkVQuh_K0CQ"
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB_LjVaIv-BYnAih7bnqYkqlByvjgze1oFBXRvUvcl0b4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnCK-nYNDic0Z89Ec_a2PGm3aq70QCRMlNp6PWikK9QAAUe3uL7tSPsdpcdmItB3XSgmkl9uP7p5zRTfGF1hfVDw"
     ],
     "height": 0,
-    "tip": "soEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb0",
+    "tip": "1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yA",
     "online_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
     "server_name": "chat.example.org",
     "signer_links": [
-      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACn43blzT6rgsVNzZYO7Q2Rty6Gui6qDEtLT9KTxg_8UIqI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3Jn2Q1TtCiz1ePkElNMfK781u9YMaFhnLO0hG8z6K_y2aSahTHRknkQ8MVLscIBbzf0LtD98Jfza5nXkVQuh_K0CQ",
-      "AQGygRTH2GK15mgvH07AEn3j4YK5WsOSxdE6Qhi4ufwtvQAAAAAAAAABsoEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb01Nmw5cTdJ5i-8iyk2_ucSDxdQdO6gPdbzTa9bC_blH-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5SxA7F2pH-iNJh8RCmwbClk188UfWoteisDrefjnO4Wcxjg6D_r5fzgWl4cY8xqkAxfEuhqoj3hZQxNf3P2ZfkK"
+      "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB_LjVaIv-BYnAih7bnqYkqlByvjgze1oFBXRvUvcl0b4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnCK-nYNDic0Z89Ec_a2PGm3aq70QCRMlNp6PWikK9QAAUe3uL7tSPsdpcdmItB3XSgmkl9uP7p5zRTfGF1hfVDw",
+      "AQHUCt4cY_sK_sQxmSETcKGd8f-ZHqmoOYEv0I-kGvzvIAAAAAAAAAAB1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yCKugXi5WhUkH8s2il7gpcAwEd6SJBdTaBMuPyGTjjVY-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5R_TYGHVQw9Gxe6s_WWRrk0LN-Up85Q5Mi6p5VlMumtQT01Mg8_o3W8rUuTCtPEbLFP5_Ck_aN1STehH6yNT54C"
     ]
   }
 }
@@ -325,14 +324,14 @@ room's tip to `parent` when the fork is above the tip.
 ```json
 {
   "type": "m.room.user_epoch",
-  "state_key": "@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo",
+  "state_key": "@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY",
   "sender": "@ZgRUeb6qePLq4UFmHNpM5Ul6QfC9vLJF65wuDSniDO0",
   "content": {
     "status": "burned",
     "fork_height": 1,
-    "parent": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4kBxguvojRXkm6JtORb1xDcBb37XlTZ9vN8bcmesKPLKBFMfYYrXmaC8fTsASfePhgrlaw5LF0TpCGLi5_C29AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
+    "parent": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABy6iILWoFoOE2EAX0t6CZlC2DPbWvaHgkZZa_PY5nW-tQK3hxj-wr-xDGZIRNwoZ3x_5keqag5gS_Qj6Qa_O8gAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
     "bridge": [],
-    "branch_a": "AQIKXms8aCPazskczAXFIQ4d8Vgz8rQ8OmeFcQxjAyBC6gAAAAAAAAABCl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo649E4EjrjmhOanIHIuTLppWYxG7SWxBFrLHRhtQjhexG709vz38lJA2ZWzLBWXgKf3t9LrbRJCn8EWkbqkeTEAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQtyRd0w4wzGGK8ZO6MOJzxLDeTFpmz9Dap0bNCSlaaem79i4YumEN5sfrFdV8z8kYg0m5Fy466DasRnm58DfRYH",
+    "branch_a": "AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKbWM2pymNf5kt-kkMMGkTlwXbeuhynyPavISmKxeUa1FQuR-FG3Hm6M3GOOf0vbjhd7uSUOJsxNtkN6OxV1MIp6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQuwqA7GGyvLxic_AkEcUPz0AZZwZGAhi3uaQR4W43K6R-3Nth2oaeyfZU2US7MIpGSKrfeOUBT_1kRUCUAQMxMA",
     "branch_b": "AQJ33vP2gQortZ40pJCSxbw_Zf4s43Wx5DMemZpB_sykXgAAAAAAAAABd97z9oEKK7WeNKSQksW8P2X-LON1seQzHpmaQf7MpF6bgE6TfwmV8rSV5WvjAHNdZHYNbAI5ZdS9SlUpTtXVXSxFbEnsgY4jqSF44LMWhhfaVqh8h9UtUL_A3_l6YMvvAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZ4hLiFf06qFhPGFQTbNNS-rzRlF6DjHePN3U2bQgHZ0LEHWfHMgcVHfqNaEIbGST2JRLGHyEkBEwf4sx88jMpaULMwq1uYFuMAWNldpEdqqJwSaL3Pdi2QZIgxM1-XVsBw"
   }
 }
@@ -563,7 +562,7 @@ with tip $T$ at height $g$. Let $f$ be `fork_height`.
    MUST be rejected.
 2. If $f = g$:
    - `bridge` MUST be empty;
-   - $\text{SHA-256}(\texttt{parent})$ MUST equal $T$'s `prev`;
+   - $\text{BLAKE3}(\texttt{parent})$ MUST equal $T$'s `prev`;
    - `branch_a` MUST be $T$.
 3. If $f > g$:
    - `bridge` MUST be a valid slice of $f - 1 - g$ links from $T$;
@@ -1865,17 +1864,17 @@ byte. Signed PDUs built from these links are in Appendix C.
 
 ### A.2 Commitments
 
-$C = \text{SHA-256}(\texttt{"matrix-cygnus-rot-v1\textbackslash 0"} \parallel K)$
+$C = \text{BLAKE3}(\texttt{"matrix-cygnus-rot-v1\textbackslash 0"} \parallel K)$
 
 <!-- markdownlint-disable MD013 -->
 
 | Key                                     | $C$                                                                |
 | --------------------------------------- | ------------------------------------------------------------------ |
-| Server A rotation key 1                 | `a7e376e5cd3eab82c54dcd960eed0d91b72e86ba2eaa0c4b4b4fd293c60ffc50` |
-| Server A rotation key 2                 | `35366c39713749e62fbc8b2936fee7120f175074eea03dd6f34daf5b0bf6e51f` |
-| Server B rotation key 1                 | `355ff3b61d527fd17e50c67d8a02995483ff3d9d7369ac6307372ebd28eb6376` |
-| Alice rotation key 1 (client-generated) | `38901c60bafa23457926e89b4e45bd710dc05bdfb5e54d9f6f37c6dc99eb0a3c` |
-| Alice rotation key 2                    | `3ae3d138123ae39a139a9c81c8b932e9a566311bb496c4116b2c7461b508e17b` |
+| Server A rotation key 1                 | `7f2e355a22ff8162702287b6e7a9892a941caf8e0cded681415d1bd4bdc9746f` |
+| Server A rotation key 2                 | `8aba05e2e56854907f2cda297b829700c0477a48905d4da04cb8fc864e38d563` |
+| Server B rotation key 1                 | `20ec6bf48b5221a4a729902c6570beaed9acb3075ef6d00cb925f79659cd6b10` |
+| Alice rotation key 1 (client-generated) | `72ea220b5a8168384d84017d2de826650b60cf6d6bda1e091965afcf6399d6fa` |
+| Alice rotation key 2                    | `d6336a7298d7f992dfa490c3069139705db7ae8729f23dabc84a62b17946b515` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1890,19 +1889,19 @@ off   len  field            value
 0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
 0022    8  height           0000000000000000  (0)
 002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
-004a   32  next_commit      a7e376e5cd3eab82c54dcd960eed0d91b72e86ba2eaa0c4b4b4fd293c60ffc50
+004a   32  next_commit      7f2e355a22ff8162702287b6e7a9892a941caf8e0cded681415d1bd4bdc9746f
 006a   32  online_key       8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c
 008a    2  name_len         0010  (16)
 008c   16  server_name      "chat.example.org"
 body length 156; trailer length 64
 ```
 
-- Digest $D$: `b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd`
-- Principal: `~soEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb0`
+- Digest $D$: `d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20`
+- Principal: `~1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yA`
 - Trailer (signature):
-  `d90d53b428b3d5e3e412534c7caefcd6ef5831a1619cb3b4846f33e8aff2d9a49a8531d1927910f0c54bb1c2016f37f42ed0fdf097f36b99d791542e87f2b409`
+  `08afa760d0e273467cf4473f6b63c69b76aaef440244c94da7a3d68a42bd4000147b7b8beed48fb1da5c76622d0775d2826925f6e3fba79cd14df185d617d50f`
 - Full link, base64url:
-  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACn43blzT6rgsVNzZYO7Q2Rty6Gui6qDEtLT9KTxg_8UIqI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3Jn2Q1TtCiz1ePkElNMfK781u9YMaFhnLO0hG8z6K_y2aSahTHRknkQ8MVLscIBbzf0LtD98Jfza5nXkVQuh_K0CQ`
+  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB_LjVaIv-BYnAih7bnqYkqlByvjgze1oFBXRvUvcl0b4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnCK-nYNDic0Z89Ec_a2PGm3aq70QCRMlNp6PWikK9QAAUe3uL7tSPsdpcdmItB3XSgmkl9uP7p5zRTfGF1hfVDw`
 
 #### Server A rotation ($h = 1$, new online key)
 
@@ -1910,23 +1909,23 @@ body length 156; trailer length 64
 off   len  field            value
 0000    1  version          01
 0001    1  kind             01  (server)
-0002   32  root             b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
+0002   32  root             d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20
 0022    8  height           0000000000000001  (1)
-002a   32  prev             b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
-004a   32  next_commit      35366c39713749e62fbc8b2936fee7120f175074eea03dd6f34daf5b0bf6e51f
+002a   32  prev             d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20
+004a   32  next_commit      8aba05e2e56854907f2cda297b829700c0477a48905d4da04cb8fc864e38d563
 006a   32  online_key       ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1
 008a    2  name_len         0010  (16)
 008c   16  server_name      "chat.example.org"
 body length 156; trailer length 96
 ```
 
-- Digest $D$: `3b550534d12fe542d2ae09bfc3fefbfd52422b53633584bcd9e99123699e3e3e`
+- Digest $D$: `30eb42dad2e14b75855888ae0093a9cf9248f366d491841456835f5305e77d50`
 - Trailer, revealed key:
   `8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394`
 - Trailer, signature:
   `01a38f9e6f8a14f7514defaa9fbab0272e896331d884990c12452dec558893f5d5957e0360792939ee04670b33c6a8a4f417422b75302e7ff32ce26fa321b307`
 - Full link, base64url:
-  `AQGygRTH2GK15mgvH07AEn3j4YK5WsOSxdE6Qhi4ufwtvQAAAAAAAAABsoEUx9hiteZoLx9OwBJ94-GCuVrDksXROkIYuLn8Lb01Nmw5cTdJ5i-8iyk2_ucSDxdQdO6gPdbzTa9bC_blH-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5SxA7F2pH-iNJh8RCmwbClk188UfWoteisDrefjnO4Wcxjg6D_r5fzgWl4cY8xqkAxfEuhqoj3hZQxNf3P2ZfkK`
+  `AQHUCt4cY_sK_sQxmSETcKGd8f-ZHqmoOYEv0I-kGvzvIAAAAAAAAAAB1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yCKugXi5WhUkH8s2il7gpcAwEd6SJBdTaBMuPyGTjjVY-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5R_TYGHVQw9Gxe6s_WWRrk0LN-Up85Q5Mi6p5VlMumtQT01Mg8_o3W8rUuTCtPEbLFP5_Ck_aN1STehH6yNT54C`
 
 #### Server B genesis ($h = 0$)
 
@@ -1937,19 +1936,19 @@ off   len  field            value
 0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
 0022    8  height           0000000000000000  (0)
 002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
-004a   32  next_commit      355ff3b61d527fd17e50c67d8a02995483ff3d9d7369ac6307372ebd28eb6376
+004a   32  next_commit      20ec6bf48b5221a4a729902c6570beaed9acb3075ef6d00cb925f79659cd6b10
 006a   32  online_key       d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737
 008a    2  name_len         0012  (18)
 008c   18  server_name      "second.example.net"
 body length 158; trailer length 64
 ```
 
-- Digest $D$: `11bbd3dbf3dfc949036656ccb0565e029fdedf4badb4490a7f045a46ea91e4c4`
-- Principal: `~EbvT2_PfyUkDZlbMsFZeAp_e30uttEkKfwRaRuqR5MQ`
+- Digest $D$: `0b91f851b71e6e8cdc638e7f4bdb8e177bb9250e26cc4db6437a3b1575308a7a`
+- Principal: `~C5H4UbcebozcY45_S9uOF3u5JQ4mzE22Q3o7FXUwino`
 - Trailer (signature):
-  `510c498c6e72a962ff10a2ec419c9ad5bd59564fd719fc68bd39d7b499445f86714c1ea784f2a1dda57d02099cde4aaecc4ee489ef24d5078bab5eb678a38b07`
+  `8573171dab58688d2720083ee88d00c0ff9ce478919c10a53d2d731b834373b3fcfaa6ec9bcd575d6dc59efd9bd682f8122301a9316599528cac7fceba202903`
 - Full link, base64url:
-  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1X_O2HVJ_0X5Qxn2KAplUg_89nXNprGMHNy69KOtjdtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXRRDEmMbnKpYv8QouxBnJrVvVlWT9cZ_Gi9Ode0mURfhnFMHqeE8qHdpX0CCZzeSq7MTuSJ7yTVB4urXrZ4o4sH`
+  `AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAg7Gv0i1IhpKcpkCxlcL6u2ayzB1720Ay5JfeWWc1rENBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXSFcxcdq1hojScgCD7ojQDA_5zkeJGcEKU9LXMbg0Nzs_z6puybzVddbcWe_ZvWgvgSIwGpMWWZUoysf866ICkD`
 
 #### Alice genesis ($h = 0$, client-supplied commitment, custodian A)
 
@@ -1960,8 +1959,8 @@ off   len  field            value
 0002   32  root             0000000000000000000000000000000000000000000000000000000000000000
 0022    8  height           0000000000000000  (0)
 002a   32  prev             0000000000000000000000000000000000000000000000000000000000000000
-004a   32  next_commit      38901c60bafa23457926e89b4e45bd710dc05bdfb5e54d9f6f37c6dc99eb0a3c
-006a   32  custodian        b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
+004a   32  next_commit      72ea220b5a8168384d84017d2de826650b60cf6d6bda1e091965afcf6399d6fa
+006a   32  custodian        d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
 00ab    2  uid_len          0017  (23)
@@ -1969,11 +1968,11 @@ off   len  field            value
 body length 196; trailer length 0
 ```
 
-- Digest $D$: `0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea`
-- Principal: `@Cl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo`
+- Digest $D$: `748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6`
+- Principal: `@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY`
 - Trailer: none
 - Full link, base64url:
-  `AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4kBxguvojRXkm6JtORb1xDcBb37XlTZ9vN8bcmesKPLKBFMfYYrXmaC8fTsASfePhgrlaw5LF0TpCGLi5_C29AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw`
+  `AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABy6iILWoFoOE2EAX0t6CZlC2DPbWvaHgkZZa_PY5nW-tQK3hxj-wr-xDGZIRNwoZ3x_5keqag5gS_Qj6Qa_O8gAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw`
 
 #### Alice moves to server B ($h = 1$)
 
@@ -1981,11 +1980,11 @@ body length 196; trailer length 0
 off   len  field            value
 0000    1  version          01
 0001    1  kind             02  (user)
-0002   32  root             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
+0002   32  root             748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6
 0022    8  height           0000000000000001  (1)
-002a   32  prev             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
-004a   32  next_commit      3ae3d138123ae39a139a9c81c8b932e9a566311bb496c4116b2c7461b508e17b
-006a   32  custodian        11bbd3dbf3dfc949036656ccb0565e029fdedf4badb4490a7f045a46ea91e4c4
+002a   32  prev             748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6
+004a   32  next_commit      d6336a7298d7f992dfa490c3069139705db7ae8729f23dabc84a62b17946b515
+006a   32  custodian        0b91f851b71e6e8cdc638e7f4bdb8e177bb9250e26cc4db6437a3b1575308a7a
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
 00ab    2  uid_len          0019  (25)
@@ -1993,13 +1992,13 @@ off   len  field            value
 body length 198; trailer length 96
 ```
 
-- Digest $D$: `aa445a56a12eb923b2e38448fbe46324fb5833807a6c0306dff913c863c36267`
+- Digest $D$: `e9a8946349b3a868b3f3b7d3d77105dcb6a82e04b704e4c3269836cdefc2a8cc`
 - Trailer, revealed key:
   `884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b`
 - Trailer, signature:
   `ed2c20ce415979d59f0e28b86680853119616d33d932b78dbaa3cac74258f0001551e6e655177547f00a9dd675faa68efffd33378ff51df674af560f6791220d`
 - Full link, base64url:
-  `AQIKXms8aCPazskczAXFIQ4d8Vgz8rQ8OmeFcQxjAyBC6gAAAAAAAAABCl5rPGgj2s7JHMwFxSEOHfFYM_K0PDpnhXEMYwMgQuo649E4EjrjmhOanIHIuTLppWYxG7SWxBFrLHRhtQjhexG709vz38lJA2ZWzLBWXgKf3t9LrbRJCn8EWkbqkeTEAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQtyRd0w4wzGGK8ZO6MOJzxLDeTFpmz9Dap0bNCSlaaem79i4YumEN5sfrFdV8z8kYg0m5Fy466DasRnm58DfRYH`
+  `AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKbWM2pymNf5kt-kkMMGkTlwXbeuhynyPavISmKxeUa1FQuR-FG3Hm6M3GOOf0vbjhd7uSUOJsxNtkN6OxV1MIp6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQuwqA7GGyvLxic_AkEcUPz0AZZwZGAhi3uaQR4W43K6R-3Nth2oaeyfZU2US7MIpGSKrfeOUBT_1kRUCUAQMxMA`
 
 ### A.4 Burn branch
 
@@ -2012,11 +2011,11 @@ a second time. It commits to the key with seed byte `23`.
 off   len  field            value
 0000    1  version          01
 0001    1  kind             02  (user)
-0002   32  root             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
+0002   32  root             748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6
 0022    8  height           0000000000000001  (1)
-002a   32  prev             0a5e6b3c6823dacec91ccc05c5210e1df15833f2b43c3a6785710c63032042ea
+002a   32  prev             748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6
 004a   32  next_commit      9b804e937f0995f2b495e56be300735d64760d6c023965d4bd4a55294ed5d55d
-006a   32  custodian        b28114c7d862b5e6682f1f4ec0127de3e182b95ac392c5d13a4218b8b9fc2dbd
+006a   32  custodian        d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20
 008a    1  msk_flag         01
 008b   32  master_key       6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b
 00ab    2  uid_len          0017  (23)
