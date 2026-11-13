@@ -1,4 +1,4 @@
-# DMLS over Matrix: event mapping and transport
+# MSC00FD: DMLS over Matrix — event mapping and transport
 
 This document defines how a Cygnus room carries RFC 9420 MLS group state. It is
 the wire contract between the DMLS models (`dmls-fork-resolution.md`,

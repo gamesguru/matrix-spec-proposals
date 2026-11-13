@@ -624,7 +624,8 @@ event is valid only if:
 
 `additional_creators` holds user principals. The room ID is derived exactly as
 in room version 12: `!` followed by the create event's reference hash. That
-binds both chains into the room ID.
+binds both chains into the room ID. A create event MAY also carry
+`tk.nutra.cygnus.dmls` (§10); that object does not affect these checks.
 
 Then, in order (the creator's custodian sends the epoch events, which carry no
 device signature, §5.2.1; the creator's device signs the join):
@@ -1363,6 +1364,35 @@ failure (resend the same event):
 revocation is the existing device-management API (`DELETE /devices/{id}`); a
 deleted device ID joins the refusal list for `send_signed`.
 
+### 10. DMLS extension
+
+A Cygnus room MAY opt into DMLS group encryption by carrying a
+`tk.nutra.cygnus.dmls` object in `m.room.create` content:
+
+```json
+{
+  "tk.nutra.cygnus.dmls": {
+    "version": 1,
+    "ciphersuite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"
+  }
+}
+```
+
+When the object is present with a supported version, DMLS replaces Megolm/Olm
+for that room. A Cygnus room without the object keeps the legacy Matrix E2EE
+path. A client MUST NOT fall back to Megolm when the room advertises a DMLS
+version it does not support. `m.room.create` content already survives redaction,
+so §4.3 covers the object.
+
+DMLS adds no rule to this document. Principals, links, epoch events, event
+signatures, and `m.room.device_root` are unchanged, and DMLS relies on them.
+Event types, payload schemas, ordering, authorization, and redaction for
+`m.dmls.*` and the `tk.nutra.cygnus.dmls.v1` algorithm are defined in
+[MSC00FD](00FD-dmls-matrix-transport.md). In particular, the content of
+`m.dmls.commit`, `m.dmls.merge`, `m.dmls.key_package`, `m.dmls.external_commit`,
+and `m.dmls.reboot` MUST survive redaction; `m.room.encrypted` application
+ciphertext MAY be redacted.
+
 ## Potential issues
 
 - **Clients must support the room version.** Rooms of version N show principals
@@ -1813,6 +1843,7 @@ junk join today. Relays require a joined sender.
 | `m.room.server_epoch`                        | (same event type)                                                  |
 | `m.room.user_epoch`                          | (same event type)                                                  |
 | `creator_links` (in `m.room.create`)         | (same field)                                                       |
+| (none)                                       | `tk.nutra.cygnus.dmls` (in `m.room.create`)                        |
 | `custodian` (in `m.room.member`)             | (same field)                                                       |
 | (none)                                       | `tk.nutra.cygnus.origin_link_chains` (transaction metadata)        |
 | `/_matrix/{client,federation}/v1/principal…` | `/_matrix/{client,federation}/unstable/tk.nutra.cygnus/principal…` |
