@@ -768,7 +768,10 @@ lazy:
 - Before its first event in a room after rotating, the server MUST send one or
   more active `m.room.server_epoch` advancements there, each signed under rule 1
   of "Which key" in §5.2. Until it does, the room still holds the old tip and
-  the server cannot sign in it with the new key.
+  the server cannot sign in it with the new key. If the advancement does not fit
+  in one event, the server must still hold the online key at each intermediate
+  tip; it avoids this by advancing before the outstanding slice grows past one
+  PDU.
 - A server that is new to a room introduces itself with its current chain in the
   join sequence below, so joining never touches unrelated rooms.
 - Rooms where the server has joined users but sends nothing cost nothing. Any
@@ -1514,6 +1517,31 @@ baseline (see Appendix D for the reasons).
 [MSC1228](https://github.com/matrix-org/matrix-spec-proposals/pull/1228) pursue
 related goals. This proposal differs in keeping server-signed events and
 human-readable IDs outside the room's internal representation.
+
+### Future work: independent confirmation
+
+A client that holds the room DAG and its epoch tips still receives both from its
+custodian, so a lagging or lying custodian can hide a fork or serve a stale tip
+(G2, open problem 1). A client MAY cross-check a tip, extremity or event ID at a
+large gap boundary with a small, configurable set of other servers that are
+joined to the same room, independently operated, and not the sender's custodian.
+Two or three independent answers are worth having; a larger number adds little,
+because a shared operator or upstream defeats any count. The protocol fixes no
+number, and disagreement is a signal to refetch, relay the newer chain (§7) or
+submit a burn, not a vote.
+
+Any such check is advisory. A second server confirms only what it holds; it does
+not prove that history is complete or canonical, and its answer cannot change
+event authorization, state resolution or the custodian-signature rules of §5.2.
+Bulk gap repair stays a server concern (MSC00DB, MSC0501): the client verifies
+the events and commitments it receives rather than trusting the source that
+returned them.
+
+Confirming that an event reached the room's servers is a different guarantee and
+needs its own receipt or query protocol, which this version does not define.
+Sending a copy of a signed event to another server cannot establish delivery:
+the custodian signature is still required (§5.2), and only a query or receipt
+from the destination can show that the right servers hold it.
 
 ## Security considerations
 
