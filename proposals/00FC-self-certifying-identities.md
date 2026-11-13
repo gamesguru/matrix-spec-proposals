@@ -761,9 +761,35 @@ previous:
 `make_join` and `send_join` carry them as additional state events.
 
 **Server key rotation.** The operator signs the next link with the rotation key
-and destroys that key. The server then sends `m.room.server_epoch` to every room
-version N room where it has joined users. That is $O(\text{rooms})$ events per
-rotation, and rotations are rare.
+and destroys that key. Nothing is broadcast. A room keeps the server's old tip
+until the server next needs to act there, and the rotation is room-scoped and
+lazy:
+
+- Before its first event in a room after rotating, the server MUST send one or
+  more active `m.room.server_epoch` advancements there, each signed under rule 1
+  of "Which key" in §5.2. Until it does, the room still holds the old tip and
+  the server cannot sign in it with the new key.
+- A server that is new to a room introduces itself with its current chain in the
+  join sequence below, so joining never touches unrelated rooms.
+- Rooms where the server has joined users but sends nothing cost nothing. Any
+  member server MAY relay the advancement it learns about (Relaying, below).
+- When a rotation retires a key that may be compromised, the operator SHOULD
+  serve the new chain at its principal lookup endpoint (§8), and a server that
+  cannot resolve a signer's tip SHOULD refresh it from there. The operator MAY
+  also push the advancement to every room, and any member MAY relay it, but the
+  protocol does not require a broadcast.
+
+Cost is $O(\text{rooms the server speaks in})$, spread over time.
+
+**Freshness.** A room's `m.room.server_epoch` for a server constrains only
+events signed by that server in that room. A room that has not seen an
+advancement continues to accept the retired online key from that server (§5.2
+rule 2, Appendix B P5) until it is advanced: by the server itself, by a member
+relaying the newer chain, or after a receiver refreshes the chain from §8. Lazy
+rotation therefore bounds the cost, not the exposure. Immediate revocation is a
+policy choice of the rotating operator, not a correctness requirement of the
+room. This is the room-local form of the lagging-tip case recorded as G2 in
+Appendix B.3: an accepted tradeoff, not a new gap.
 
 **Renaming a server.** A server MAY change its `server_name` while keeping its
 principal. The name is in the server payload and `verify_link` (§2.5) does not
@@ -777,8 +803,8 @@ require it to be constant, so a rename is an ordinary chain advancement:
 3. The operator publishes the chain through the new link at `new.example`'s
    principal lookup endpoint (§8), and confirms that the endpoint answers with
    the principal.
-4. The server sends an active `m.room.server_epoch` advancement to every room
-   version N room where it has joined users, exactly as for a key rotation. The
+4. The server sends an active `m.room.server_epoch` advancement to each room
+   version N room as it next acts there, exactly as for a key rotation. The
    restated `server_name` follows the equality rule in §4.1.
 5. Receiving servers verify the advancement under §2.5 and then use
    `new.example` when routing to the principal. Until the new name passes §8
