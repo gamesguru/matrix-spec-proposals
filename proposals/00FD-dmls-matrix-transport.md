@@ -365,7 +365,6 @@ room is public and history visibility permits it.
       "commit_id": "<base64url>",
       "event_id": "$..."
     },
-    "key_package_id": "<base64url>",
     "joiner": { "principal": "@carol:chat.example.org", "device_id": "CAROL1" }
   }
 }
@@ -377,17 +376,21 @@ Rules:
    sendable), but MUST NOT already have a live leaf.
 2. `target` names the extremity whose `group_info` was used. That event MUST be
    an ancestor of this one. `mls_epoch` is `target.mls_epoch + 1`.
-3. `joiner` MUST equal the sender and the device certificate. The Commit MUST
-   contain exactly one new leaf, for that identity, with the fresh
-   `key_package_id`. The KeyPackage is single-use and MUST NOT appear in any
-   other Commit.
+3. `joiner` MUST equal the sender and the device certificate. An external Commit
+   uses no KeyPackage, so the event carries no `key_package_id`; its `commit_id`
+   identifies it, and a Commit is only ever applied once. The receiver MUST
+   check that the Commit carries no Add, Update or Remove proposal, that the
+   joiner holds no leaf in the `target` state, and that the resulting tree has
+   exactly one more leaf, for the joiner. The Remove check matters because an
+   MLS external Commit by an identity that already has a leaf resyncs it by
+   Removing the old leaf; that is a different operation and is refused here.
 4. `group_info` is the resulting epoch's GroupInfo, as in §5.
 5. `resolves` is implicit: an external commit resolves `target`. The event has
    no `base` because the joiner did not hold the prior group state.
 6. Observers classify the join with `external_join_status` (§9.3). A joiner that
-   is classified `ORPHANED` MUST discard the epoch secrets from this Commit,
-   publish a fresh KeyPackage, and issue a new external Commit against a current
-   tip. It MUST NOT reuse the old KeyPackage or Commit.
+   is classified `ORPHANED` MUST discard the epoch secrets from this Commit, and
+   issue a new external Commit against a current tip. It MUST NOT reuse the old
+   Commit.
 
 `m.dmls.external_commit` is deliberately a separate type: its sender is not yet
 a DMLS member, so the "sender must be in the base" rule in §10 does not apply.
