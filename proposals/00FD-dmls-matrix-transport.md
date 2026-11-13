@@ -87,11 +87,12 @@ and advanced by its first Commit is at extremity `(1, commit_id)`.
 
 - `mls_epoch` and `commit_id` are the identity. They are compared and sorted
   exactly as `ExtremityId` does.
-- `event_id` is required in room events and optional in to-device messages. It
-  is a DAG hint: the verifier MUST locate that event, decode its content, and
-  check that its `commit_id` matches. A referenced event that is not found, is
-  not a DMLS Commit, or is not an ancestor of the referring event makes the
-  reference invalid.
+- `event_id` is required in room events, except for the group's genesis
+  reference (§5 rule 3), and optional in to-device messages. It is a DAG hint:
+  the verifier MUST locate that event, decode its content, and check that its
+  `commit_id` matches. A referenced event that is not found, is not a DMLS
+  Commit, or is not an ancestor of the referring event makes the reference
+  invalid.
 - Duplicate references to the same `(mls_epoch, commit_id)` are collapsed. Two
   Matrix events carrying byte-identical Commit messages are the same extremity;
   the earliest valid event is the canonical hint.
@@ -182,7 +183,11 @@ Rules:
 2. `commit_id` MUST equal `BLAKE3("cygnus-dmls-commit-v1\0" ‖ decoded(commit))`.
 3. `base` is the held extremity the committer applied the Commit to. The
    committer MUST hold that state locally; observers MUST hold it to apply the
-   event, or defer (§9).
+   event, or defer (§9). A `base` or `resolves` entry MAY omit `event_id` only
+   when it names the group's genesis extremity
+   `(0, BLAKE3("cygnus-dmls-genesis-v1\0" ‖ group_id))`; that state has no room
+   event and is derivable from the room ID. Every other reference MUST carry
+   `event_id`.
 4. `resolves` MUST contain `base` and every other extremity the Commit
    supersedes. For `m.dmls.commit` it has exactly one element (the base). For
    `m.dmls.merge` it has at least two. Every element MUST be an ancestor of this
@@ -596,8 +601,11 @@ Rules:
 
 1. Alice creates a room with `tk.nutra.cygnus.dmls.version = 1`. She creates the
    MLS group with `group_id = BLAKE3("cygnus-dmls-group-v1\0" ‖ room_id)` at
-   epoch 0 and sends the epoch-0 `m.dmls.commit` (a self-update or the initial
-   Add) with GroupInfo.
+   epoch 0. Creation publishes nothing: the epoch-0 state is her local genesis
+   extremity `(0, BLAKE3("cygnus-dmls-genesis-v1\0" ‖ group_id))`. Her first
+   event is the epoch-1 `m.dmls.commit` (the initial Add) whose `base` and sole
+   `resolves` entry is that genesis reference with no `event_id`; it carries
+   GroupInfo.
 2. Bob publishes `m.dmls.key_package`.
 3. Alice sends `m.dmls.commit` at epoch 1 containing an Add for Bob's package,
    then sends `m.dmls.welcome` to Bob's device bound to that event.
