@@ -1543,6 +1543,42 @@ Sending a copy of a signed event to another server cannot establish delivery:
 the custodian signature is still required (§5.2), and only a query or receipt
 from the destination can show that the right servers hold it.
 
+### Future work: verified pruning checkpoints
+
+State resolution (§6) needs the state at every predecessor of an event. A server
+missing one `prev_events` entry cannot compute the state at that event, and this
+version keeps that rule. A Merkle inclusion proof does not change it: it shows
+that events or commitments belong to a committed structure, not what state a
+missing predecessor had.
+
+A later version could let a server delete old events and keep resolving, by
+retaining a proof that ties a checkpoint to the room's create event and covers:
+
+1. a boundary that partitions the room's events into a pruned set (the deletion
+   candidates and everything they alone justify) and a retained set, stated as
+   an explicit relation, such as an antichain of retained events that every
+   pruned event is an ancestor of;
+2. the transitive auth-chain closure of the candidates; and
+3. a state commitment equal to the resolved state at that boundary, derivable
+   from retained signed data rather than asserted by the server.
+
+Resolution could then start from the committed state for every predecessor on
+the pruned side. The boundary MUST cover every missing predecessor, and the
+proof MUST identify which predecessor states it covers for the event being
+resolved and show how they combine into the committed state. Matching the known
+state of a single predecessor is not enough, because the state at an event is
+the resolution of all of its predecessors.
+
+The verification and trust model is the open part. "Derivable from retained
+signed data" needs a defined procedure: what a verifier recomputes, which
+signatures it checks, and why the result reflects the room's actual history.
+Binding the checkpoint to the create event only fixes which room it belongs to;
+it is not itself the verification procedure. Until that exists, nothing stops a
+server from presenting a forged checkpoint and rewriting history. The commitment
+is described generically here; the chunk mechanism in MSC00DB could be reused if
+it fits. None of this is specified in this version; the all-predecessors rule
+remains the baseline.
+
 ## Security considerations
 
 **Determinism.** Nothing in event auth or state resolution reads a clock, DNS,
