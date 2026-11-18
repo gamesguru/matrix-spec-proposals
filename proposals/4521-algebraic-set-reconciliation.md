@@ -154,10 +154,11 @@ is part of the profile.
 This is not the `libminisketch` 64-bit field.[^7] The predecessor 64-bit profile
 used that library; this profile is a full 256-bit polynomial basis and its
 sketches are not byte-compatible with the predecessor. The reduction polynomial
-is irreducible. The syndrome construction is PinSketch; finite-field set
-reconciliation originates with Minsky, Trachtenberg, and Zippel.[^2] The 128-bit
-accumulator layer remains a bitwise XOR sum and operates independently of this
-field.
+is irreducible. The syndrome construction is PinSketch, a secure-sketch
+construction; the broader secure-sketch and fuzzy-extractor framework is
+discussed by Dodis et al.[^1] Finite-field set reconciliation originates with
+Minsky, Trachtenberg, and Zippel.[^2] The 128-bit accumulator layer remains a
+bitwise XOR sum and operates independently of this field.
 
 ## Level-0 accumulator
 
@@ -187,8 +188,11 @@ comparing counts — is necessary. Matching digests and counts are consistency a
 fault-detection signals, not an authoritative proof of equality; the decoder,
 frame checks, and population verification remain the source of truth.
 
-The accumulator provides fault detection (integrity) between honest peers. See
-[Decode and verification](#decode-and-verification).
+The accumulator provides fault detection (integrity) between honest peers. Treat
+the familiar $2^{-128}$ accidental-collision figure as conditional: it assumes
+the $r(e)$ values of distinct elements are independent and uniform, and even
+then it bounds one candidate mismatch rather than an adversarially chosen
+population. See [Decode and verification](#decode-and-verification).
 
 **Wire digest test vector.** Big-endian serialization is visible in the byte
 order of this one-hot accumulator value:
@@ -706,7 +710,11 @@ sizing.
 
 The strata estimator is an optimization; the consuming protocol can require all
 32 entries on its sketch-sizing preflight, while other consumers MAY treat it as
-a local recommendation if they expose it at all.
+a local recommendation if they expose it at all. Whether it is a net win depends
+on how often the difference overflows the initial root sketch, the latency and
+bytes of a retry round trip, and the always-paid 2 KiB of resident state and
+wire cost. A requester that usually sees small differences MAY skip the
+preflight and attempt a full-capacity root sketch instead.
 
 ## Passive operation and local policy
 
