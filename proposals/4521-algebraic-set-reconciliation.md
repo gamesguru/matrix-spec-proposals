@@ -344,10 +344,27 @@ narrows the candidate population to the prefix that still overflows.
 
 ## Strata estimator
 
-Implementations SHOULD maintain a 32-entry strata estimator for pre-decode
-difference sizing. The consuming protocol can require all 32 entries on its
-sketch-sizing preflight; other consumers MAY treat the estimator as a local
-recommendation if they expose it at all.
+Implementations MAY maintain a 32-entry strata estimator for pre-decode
+difference sizing. The estimator is a latency optimization, not a conformance
+requirement. This profile defines an adaptive exchange that needs no estimate,
+and a requester that omits the estimator MUST use that path.
+
+The baseline exchange starts with one depth-0 sketch at the per-entry capacity
+cap. If the sketch decodes, the symmetric difference is known. If it reports
+`capacity_exceeded`, the requester splits the overflowing node and continues
+under [Dynamic tree extraction](#dynamic-tree-extraction). This costs one round
+per unresolved level, but it sends only the sketch bytes for the nodes actually
+requested and never a separate sizing summary. A requester SHOULD default to
+this path and add an estimator only if measurements show that large differences
+make the extra rounds frequent and costly.
+
+A consumer that does maintain the estimator MAY return it alongside its initial
+digest and frame response, so a requester can choose a wider or partitioned
+first request without another fetch. When digest and frame already ride on
+normal traffic, the estimator SHOULD remain confined to an exchange-specific
+preflight, so peers that never reconcile do not pay for it. A consuming protocol
+MUST NOT require an estimator: a peer that does not provide one is treated as
+supporting adaptive extraction only.
 
 This is the strata-estimator construction from _What's the Difference?:
 Efficient Set Reconciliation without Prior Context_ (2011).[^5] Use a compact
@@ -571,12 +588,14 @@ delta. In the common one-sided lag case,
 $c = \left\lvert|S_A| - |S_B|\right\rvert$ and $d = |S_A \triangle S_B|$ are
 equal. Here $r_{\mathrm{obs}}$ is the observed rate of newly arriving elements
 relevant to the comparison, and $\widehat{\mathrm{t_r}}$ is the estimated
-round-trip time in seconds. The strata estimate guides this requester-side
-provisioning step, but only within the same aggregate-capacity budget described
-in [Scalability](#scalability). The estimator returns a cardinality estimate
-$\hat d$ (or `null` on saturation); the requester applies the rule below to
-$\hat d$, or to an exact one-sided cardinality delta when that is known
-independently.
+round-trip time in seconds. When an estimator is available, its estimate guides
+this requester-side provisioning step, but only within the same
+aggregate-capacity budget described in [Scalability](#scalability). The
+estimator returns a cardinality estimate $\hat d$ (or `null` on saturation); the
+requester applies the rule below to $\hat d$, or to an exact one-sided
+cardinality delta when that is known independently. A requester without an
+estimator starts at the per-entry capacity cap and relies on `capacity_exceeded`
+to split, per [Strata estimator](#strata-estimator).
 
 $$
 k = \min\left(32,\ \left\lceil 1.5c \right\rceil + 4 +
@@ -671,58 +690,64 @@ partition tree.
 
 ## Resident structure
 
-To make extraction deployable, implementations SHOULD maintain a resident
-per-population structure:
+Implementations MUST maintain at least an integrity accumulator and count for
+each reconciled population. Implementations MAY additionally maintain a strata
+estimator for pre-decode sizing:
 
 <!-- markdownlint-disable MD013 -->
 
 | Layer                 | Width            | Size  | Purpose                                      |
 | --------------------- | ---------------- | ----- | -------------------------------------------- |
 | Integrity accumulator | 128 bits         | 16 B  | ETag, level-0 agreement, decode verification |
-| Strata estimator      | 64 bits × 8 × 32 | 2 KiB | pre-decode difference estimation             |
+| Strata estimator      | 64 bits × 8 × 32 | 2 KiB | optional pre-decode difference estimation    |
 
 <!-- markdownlint-enable MD013 -->
 
-Fixed resident state is ~2 KiB per population, independent of population size.
-Node sketches are computed on demand from the $b(e)$-sorted index
+Fixed resident state is 24 B per population without the estimator, or ~2 KiB
+with it, independent of population size. Node sketches are computed on demand
+from the $b(e)$-sorted index
 ([Dynamic tree extraction](#dynamic-tree-extraction)), which is $O(n)$ in
 identifiers and not part of the fixed state.
 
 **Update procedure.** On inserting or removing element $e$:
 
-1. Compute $y = r(e)$, $z = q_3(e)$ and $x = x(e)$.
+1. Compute $y = r(e)$ and $x = x(e)$; if an estimator is maintained, also
+   compute $z = q_3(e)$.
 2. XOR $y$ into the integrity accumulator. On insert, increment the count by 1;
    on remove, decrement by 1.
-3. Choose the estimator stratum from `z.trailing_zeros()`, capped at 31.
-4. Compute $x^2$ once and reuse it for the remaining odd powers, and likewise
-   $z^2$ for the strata update.
+3. If an estimator is maintained, choose the estimator stratum from
+   `z.trailing_zeros()`, capped at 31.
+4. Compute $x^2$ once and reuse it for the remaining odd powers; if an estimator
+   is maintained, likewise compute $z^2$ for the strata update.
 5. Update the extraction coordinates $\left(x, x^3, ..., x^{15}\right)$ in
-   $\mathbb{F}_{2^{256}}$, and the chosen stratum's
-   $\left(z, z^3, ..., z^{15}\right)$ in $\mathbb{F}_{2^{64}}$, by repeatedly
-   multiplying by the respective square.
+   $\mathbb{F}_{2^{256}}$, and, if an estimator is maintained, the chosen
+   stratum's $\left(z, z^3, ..., z^{15}\right)$ in $\mathbb{F}_{2^{64}}$, by
+   repeatedly multiplying by the respective square.
 
 In characteristic 2, insertion and removal are the same XOR operation, so no
 separate deletion path is needed.
 
 This update path is the operational side of the same BCH/PinSketch machinery and
-is why the profile remains fully additive while still supporting pre-decode
-sizing.
+is why the profile remains fully additive while still supporting optional
+pre-decode sizing.
 
-The strata estimator is an optimization; the consuming protocol can require all
-32 entries on its sketch-sizing preflight, while other consumers MAY treat it as
-a local recommendation if they expose it at all. Whether it is a net win depends
-on how often the difference overflows the initial root sketch, the latency and
-bytes of a retry round trip, and the always-paid 2 KiB of resident state and
-wire cost. A requester that usually sees small differences MAY skip the
-preflight and attempt a full-capacity root sketch instead.
+The strata estimator is an optimization. Whether it is a net win depends on how
+often the difference overflows the initial root sketch, the latency and bytes of
+a retry round trip, and the always-paid 2 KiB of resident state and wire cost. A
+requester that usually sees small differences SHOULD skip the preflight and
+start with a full-capacity root sketch, splitting only on `capacity_exceeded`.
+An implementation that later finds retries common and costly MAY add the
+estimator or a smaller sampled variant; the 32-stratum layout is a reference
+construction, not a conformance requirement.
 
 ## Passive operation and local policy
 
-The accumulator and strata estimator are local, passively maintained summaries.
-They are updated only by [element insertion and removal](#resident-structure),
-never by a reconciliation exchange, and they are meaningful whether or not any
-peer ever initiates one. This profile does not define when, how often, or with
-whom to reconcile; scheduling and initiation belong to the consuming protocol.
+The accumulator is a local, passively maintained summary. Implementations that
+maintain the strata estimator do so the same way. Both are updated only by
+[element insertion and removal](#resident-structure), never by a reconciliation
+exchange, and they are meaningful whether or not any peer ever initiates one.
+This profile does not define when, how often, or with whom to reconcile;
+scheduling and initiation belong to the consuming protocol.
 
 A consumer MAY carry the 128-bit accumulator and count on traffic it already
 exchanges (for example, per-transaction), so a receiver compares it against its
@@ -886,8 +911,8 @@ contracts, but these analogies may help understand the protocol.
 
 - **Field, syndrome, accumulator, and strata.** The odd-power syndrome map and
   its BCH-style recovery, the non-binding 128-bit accumulator, the decode-cost
-  model, and the strata estimator are specified normatively in [Field](#field),
-  [Syndrome sketch](#syndrome-sketch),
+  model, and the optional strata estimator are specified normatively in
+  [Field](#field), [Syndrome sketch](#syndrome-sketch),
   [Level-0 accumulator](#level-0-accumulator),
   [Decode and verification](#decode-and-verification), and
   [Strata estimator](#strata-estimator). See
