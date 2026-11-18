@@ -923,7 +923,8 @@ contracts, but these analogies may help understand the protocol.
 
 ### Field multiplication
 
-The field multiply is over `GF(2)[x] / <x^256 + x^10 + x^5 + x^2 + 1>`.[^10]
+The field multiply is over
+$\mathbb{F}_{2}[x] / \langle x^{256} + x^{10} + x^5 + x^2 + 1 \rangle$.[^10]
 
 ```text
 mul(0x0000...0000, 0x0000...ffff) = 0x0000...0000
@@ -1042,8 +1043,8 @@ implemented three incompatible ways:
   which is impractical to embed literally in this document. Implementations MUST
   instead test this path by injecting a synthetic stratum-31 sketch that exceeds
   its capacity-8 decode budget directly (bypassing population construction), and
-  MUST verify the estimator returns `null` rather than a fabricated `T * 2^31`
-  estimate in that case.
+  MUST verify the estimator returns `null` rather than a fabricated
+  $T \cdot 2^{31}$ estimate in that case.
 
 ## Unstable prefix
 
