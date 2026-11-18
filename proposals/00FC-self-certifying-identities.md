@@ -1579,6 +1579,40 @@ is described generically here; the chunk mechanism in MSC00DB could be reused if
 it fits. None of this is specified in this version; the all-predecessors rule
 remains the baseline.
 
+Hiding events from a local queue or search index is a different case from
+deleting them from the DAG, and is covered separately in "Future work: pruning
+self-contained event sets" below.
+
+### Future work: pruning self-contained event sets
+
+A burst of spam, however it branches, is not shown to be isolated by its shape.
+A candidate set S is self-contained only if all of the following hold in a
+stated view of the room:
+
+1. no retained event references an event in S through `prev_events` or
+   `auth_events`;
+2. no event in S is in the auth chain of a retained event;
+3. no event in S is an extremity, and none is needed as a current state event.
+   If one is, the state it supplies must come from a retained snapshot or
+   another retained state event, and the checkpoint must say which; and
+4. every reference from S to outside S lands on an event that is retained or
+   already known.
+
+Condition 1 is a non-existence claim, so it holds only relative to a committed
+view. A server can check it against the events it holds. For anyone else to rely
+on it, the checkpoint would need a completeness commitment, such as a referrer
+index with non-inclusion proofs, and that is only as trustworthy as the
+checkpoint itself. No such proof can rule out a later event citing an ID in S. A
+version that deletes events must therefore reject or soft-fail late events that
+cite pruned IDs, or retain enough header data to handle the reference.
+
+Excluding S from a local queue or search index needs none of this machinery. It
+is a local, advisory choice that changes nothing about the DAG, and it can be
+undone. Deleting S from the DAG changes what other servers can verify, so it
+needs the checkpoint above. Testing that removing S leaves the same resolved
+state is a useful check, not a proof. None of this is specified in this version;
+the all-predecessors rule remains the baseline.
+
 ## Security considerations
 
 **Determinism.** Nothing in event auth or state resolution reads a clock, DNS,
