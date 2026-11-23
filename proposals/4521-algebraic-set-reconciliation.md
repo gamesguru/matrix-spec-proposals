@@ -23,6 +23,10 @@ are other federation/reliability concerns not addressed by this change, however
 it offers to greatly reduce cases of divergence and federation strain and allow
 for relatively quick...
 
+... there is nothing in this spec which forbids clients from advertising the
+64-bit or 256-bit capabilities. Client and server developers can collaborate on
+future assignments and features.
+
 ## Scope
 
 One of the core changes shipped with the primitive is a new endpoint used
