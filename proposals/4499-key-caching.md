@@ -21,10 +21,10 @@ trial verification.
 This MSC standardizes signing key caching requirements, introduces a strict
 **First Seen Wins** rule for key IDs, and lays the groundwork for future work.
 
-This proposal deliberately rejects trial verification in favor of deterministic
-binding, even though that causes more visible failures when a server publishes
-conflicting material. Deterministic failure is preferable to receiver-specific
-verification behavior.
+This proposal rejects general trial verification in favor of deterministic
+binding. It defines one narrow state-backed exception below: an event returned
+as room state may be verified against another independently authenticated key
+body for its colliding key ID, without changing the permanent binding.
 
 ## Proposal
 
@@ -296,10 +296,12 @@ key `A` is now associated with a different public key `B`, the receiving server:
    fingerprints of both the cached and conflicting public keys. This alerts the
    operator to a potential misconfiguration or compromise on the remote server
    and aids in forensic reconciliation.
-3. **MUST NOT perform trial verification.** The server MUST NOT cache multiple
-   active key bodies under the same key ID and MUST NOT attempt multi-key trial
-   verification. (Notaries may index rejected bodies for internal forensics as
-   described above; see [Security considerations](#security-considerations)).
+3. **MUST NOT perform general trial verification.** The server MUST NOT cache
+   multiple active key bodies under the same key ID or try them in turn for
+   ordinary event verification. The sole exception is the state-backed collision
+   rule in [First Seen Wins](#first-seen-wins) below. Notaries may index
+   rejected bodies for internal forensics as described above; see
+   [Security considerations](#security-considerations).
 
 <!-- synapse-derived: complement coverage currently exercises this behavior
 against Synapse in TestMSC4499Key/DuplicateJSONKeyRejection -->
@@ -351,8 +353,9 @@ commonly silently-deduplicating) parser behavior. A duplicate key ID across
 is exactly this ambiguity, which is why it must be checked against the raw
 response rather than assumed already illegal by the wire format.
 
-<!-- synapse-derived: complement coverage currently exercises event-level
-enforcement against Synapse in TestMSC4499Key/FirstSeenWinsEventPath -->
+<!-- synapse-derived: complement coverage exercises ordinary event rejection
+and the narrow state-response exception in TestMSC4499Key/FirstSeenWinsEventPath
+and StateBackedCollision -->
 
 **First Seen Wins.** The collision detection rule follows a strict **First Seen
 Wins** policy. The first public key body observed for a given
@@ -365,23 +368,63 @@ This rule becomes less relevant in the future, once key IDs are reduced to
 collision-resistant canonical checksums of the key body (rather than
 admin-supplied near arbitrary strings).
 
-**Local impact.** The First Seen Wins rule causes a **localized DAG divergence**
-for the misconfigured server: peers that cached the original key will reject new
-events from the server (signature verification fails against the wrong key
-body), while peers that never cached the original key will accept them. This is
-an unavoidable consequence of out-of-band key resolution — different servers
-observe different key states at different times. This MSC does not and _cannot_
-eliminate this divergence, because key fetching is not part of the room DAG
-mainline. What this MSC does is make the divergence **deterministic given the
-same observations, documented, and intentional**: it prioritizes strict
-cryptographic integrity over silently corrupting historical verification. While
-this unavoidably leaves affected peers with a split-brain view of the room
-(requiring manual cache eviction or state resets to recover) if the origin
-server is not fixed, it creates an immediate, visible failure that forces the
-misconfigured administrator to correct their setup. Eliminating this collateral
-damage entirely requires a new room version mandating Content-Addressed Key IDs,
-which is deferred to a future MSC (see
-[Future considerations](#future-considerations)).
+**State-backed collision exception.** First Seen Wins remains the permanent
+binding used for ordinary event verification. However, a receiver MUST accept a
+state event despite a conflicting first-seen key body when all of the following
+conditions hold:
+
+1. The event is included as a state event (not merely as an auth-chain event) in
+   an authenticated federation state response from a participating server, and
+   the receiver is using that response as input to construct or resolve the
+   room's state. A standalone event response or federation transaction does not
+   qualify.
+2. The event has the required signatures under the room version, and the
+   signature for the colliding `(server_name, algorithm, key_id)` verifies
+   cryptographically against another key body for that tuple. The candidate body
+   MUST have been obtained from a valid, origin-signed key response and MUST be
+   valid at the event's `origin_server_ts` under the historical event
+   verification rules above. State inclusion does not substitute for a valid
+   signature, and a peer-provided key body is not sufficient evidence.
+3. The event passes the receiver's ordinary event hash, reference-hash, and
+   room-version authorization checks. Inclusion in the serving peer's state
+   alone does not bypass those checks.
+
+When these conditions hold, the receiver MUST accept and persist the event as
+part of normal state resolution. It MUST NOT replace or promote the permanent
+First Seen Wins binding with the colliding body. The exception applies to this
+state event only; it MUST NOT make ordinary events signed by the colliding body
+acceptable. A key body that is unavailable or does not verify the event does not
+qualify for this exception.
+
+The state response corroborates which already-authenticated key body signed a
+state event; it does not make the state-serving peer an authority over signing
+keys. An event whose origin signature cannot be verified with any eligible key
+body remains unverifiable and MUST NOT be accepted under this exception.
+
+**Unverifiable events named by state.** A state set, state response, or auth
+chain can name an event that this server rejected or dropped because its
+signature cannot be verified, for example an origin that reused a key ID without
+publishing the earlier key body. Such an event stays unaccepted. The receiver
+MUST NOT, however, fail state resolution, backfill, or any other calculation
+over the room solely because a state-set member is absent from its own event
+store. It MUST treat that member as an event with no known auth events, as if it
+were a leaf of the auth graph, and SHOULD log it so an operator can see the
+divergence. This does not apply to an event the receiver did persist whose own
+auth data is missing or inconsistent, which is local corruption and SHOULD still
+be reported as an error.
+
+**Local impact.** For ordinary events, First Seen Wins causes a **localized DAG
+divergence** for a misconfigured server: peers that cached the original key
+reject events signed only by the replacement body, while peers that never cached
+the original may accept them. This follows from out-of-band key resolution —
+different servers observe different key states at different times. The
+state-backed exception above can resolve a state event when an eligible
+colliding key body verifies it and a participating server supplies it as state;
+it does not resolve ordinary event divergence or events for which no eligible
+key verifies the signature. The remaining divergence is documented and
+deterministic given the same observations. Eliminating it generally requires a
+new room version mandating Content-Addressed Key IDs, which is deferred to a
+future MSC (see [Future considerations](#future-considerations)).
 
 ### Key rotation procedure
 
@@ -479,10 +522,10 @@ unrecoverable database failure without backup):
    servers that never cached it. By design there is no protocol-level recovery
    for this scenario.
 
-The protocol does not provide an automated recovery mechanism for key ID
-collisions. The protocol deliberately surfaces misconfiguration as a
-deterministic verification failure rather than introducing trial verification
-fallbacks that mask key collisions.
+The protocol does not provide a general automated recovery mechanism for key ID
+collisions. Ordinary events still fail verification when only a colliding body
+can verify them. The state-backed exception is limited to the state resolution
+case defined above and does not replace the permanent binding.
 
 **Manual cache eviction.** Because the First Seen Wins policy permanently binds
 a key ID, a successful TOFU poisoning attack (or serious remote
@@ -736,12 +779,11 @@ one public key body, and its validity window is well-defined. This permanent
 binding also ensures auditors can deterministically verify which key body signed
 a given event and when.
 
-This MSC deliberately does not put collision handling into room version auth
-rules. Key ID collisions are local observations from out-of-band HTTP key
-fetching, not facts carried by the event JSON. Encoding them into auth rules
-would make the split-brain permanent: old peers with the old key cached would
-reject, new peers seeing only the replacement key would accept, and both would
-believe they were following the room version.
+This MSC does not change room-version authorization rules. The state-backed
+exception above is a receiver-side rule for resolving a specific state event
+when the serving peer's authenticated state response and a cryptographically
+valid colliding key body corroborate it. It does not change the room version's
+authorization checks or the permanent key binding used for other events.
 
 ## Potential issues
 
