@@ -1,22 +1,27 @@
 # MSC4521: Sketch-based Set Reconciliation primitive
 
-Gaps in federation today include lack of catch up and partition intolerance.
+Gaps in federation today include lack of catch up and partition intolerance; it
+is a source of state drift and omissions/annoyances in timeline rendering.
 
-This proposal defines a set reconciliation primitive for syncing small diffs.
+This proposal defines a set reconciliation primitive for syncing small diffs. It
+also declares a set of core applications/capabilities leveraging the primitive.
 
-This PR also optimizes the `/state_ids` endpoint during federated state res. It
+The MSC optimizes `/state_ids` endpoint calls during federated state res. It
 lays the ground work for real-time reconciliation, adds admin tooling for
-monitoring and diagnosing divergence, and enables more general "catch up" like
-forward fills or a future missed EDU reconciliation proposal.
+monitoring and diagnosing divergence, and enables more general "catch up" (e.g.,
+forward fills or a future EDU or receipt reconciling proposal).
 
 The proposal defines a 256-bit Galois field over which "sketch" decoding occurs,
 the same size as today's eventIDs (256 bits, `base64url` unpadded). The full
-decoded event-ID digest is the sketch element; no 64-bit truncation is used for
-element identity. A spec-compliant library returns either the symmetric
+decoded, e.g. event-ID, digest is the sketch element; no 64-bit truncation is
+used for element identity. A spec-compliant library returns either the symmetric
 difference (missing IDs, and ones you have extra) or a `DecodeError`.
 
 In summary, the MSC defines a fast way to diff two sets below a critical
-capacity. Reconciling above this is perhaps a job for a Merkle-based sync.
+capacity. Reconciling above this is perhaps a job for a Merkle-based sync. There
+are other federation/reliability concerns not addressed by this change, however
+it offers to greatly reduce cases of divergence and federation strain and allow
+for relatively quick...
 
 ## Scope
 
@@ -31,6 +36,11 @@ general should defer to visibility checks based on permissions and state at.
 
 One of the challenges in implementing this MSC is defining start and endpoints
 (and agreeable topological orders, if not a linear population or flat set).
+
+**NOTE:** As of 11/22/26, I'm not going into details about algorithm specifics.
+These will be added later as the business logic is reviewed and pieces are
+incrementally approved. Until that time, the spec is effectively what the
+library code and listed homeserver implementations do.
 
 ## Element hashing
 
