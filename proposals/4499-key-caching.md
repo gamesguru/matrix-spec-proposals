@@ -1,10 +1,10 @@
 # MSC4499: Server signing key caching and key ID collision handling
 
-Because the specification lacks a strict caching contract, new homeserver
-implementations often attempt to be "helpful." Without explicit guidance,
-developers may design flexible caches that store multiple key bodies for a
-single key ID and perform verification either with the most recently observed
-key (last-wins) or the first one which works (trial verification).
+The specification does not say what a server should do when it sees two
+different public key bodies published under the same key ID for one remote
+server. Without explicit guidance, each implementation has picked its own rule:
+keep the most recently observed body (last-wins), keep the first one
+(first-wins), or keep several and try each.
 
 Existing implementations disagree about which body wins when a new observation
 conflicts with an existing one. Synapse's storage layer resolves such conflicts
@@ -81,9 +81,8 @@ carry different values for the same body, use their maximum; see
 
 **Rely on cache.** Servers MUST rely on their cache. They MUST NOT fetch origin
 keys for every inbound message or request if a valid key is already cached
-locally. A signature failure against all cached bodies MAY trigger one
-failure-driven refresh per remote server per backoff interval, as specified
-under
+locally. The one exception is failure-driven refresh, limited to one per remote
+server per backoff interval, as specified under
 [Key ID collisions and multiple bodies](#key-id-collisions-and-multiple-bodies).
 
 **Negative caching and backoff.** Servers MUST cache fetch failures. A dead or
@@ -140,10 +139,9 @@ backoff state.
 This direct-over-notary retention priority complements earlier federation
 transport and discovery work such as:
 
-- [MSC1711: X.509 certificate verification for federation connections](https://github.com/matrix-org/matrix-spec-proposals/pull/1711),
-- [MSC1708: `.well-known` support for server name resolution](https://github.com/matrix-org/matrix-spec-proposals/pull/1708),
-  and
-- [MSC1831: SRV lookups after `.well-known`](https://github.com/matrix-org/matrix-spec-proposals/pull/1831).
+- [MSC1711: X.509 certificate verification for federation connections](https://github.com/matrix-org/matrix-spec-proposals/pull/1711)
+- [MSC1708: `.well-known` support for server name resolution](https://github.com/matrix-org/matrix-spec-proposals/pull/1708)
+- [MSC1831: SRV lookups after `.well-known`](https://github.com/matrix-org/matrix-spec-proposals/pull/1831)
 
 Those proposals aim to make direct origin-domain verification over TLS more
 robust and deployable. This MSC does not require them to merge, but it
@@ -180,18 +178,18 @@ allocating any database records, independent of the storage-layer eviction rule.
 
 Notaries MUST serve complete key-response payloads that the origin itself
 signed, unmodified apart from appending the notary's signature. They MUST NOT
-combine entries from different responses, rewrite verify_keys or
-old_verify_keys, or invent expired_ts values: these changes invalidate the
+combine entries from different responses, rewrite `verify_keys` or
+`old_verify_keys`, or invent `expired_ts` values: these changes invalidate the
 origin's signature. When a fetch yields a body that conflicts with one already
 held, the notary retains both bodies and at least one complete origin-signed
 payload carrying each, subject to the storage ceilings below.
 
 **Ordinary queries.** For a request without the historical flag, a notary
 returns at most one payload per requested key ID, choosing the one with the
-greatest valid_until_ts (and fetching a fresh payload if required by
-minimum_valid_until_ts). Entries for one server in an ordinary response MUST NOT
-disagree about a key ID, because deployed requesters merge entries by key ID and
-may select whichever body they process last.
+greatest `valid_until_ts` (and fetching a fresh payload if required by
+`minimum_valid_until_ts`). Entries for one server in an ordinary response MUST
+NOT disagree about a key ID, because deployed requesters merge entries by key ID
+and may select whichever body they process last.
 
 `minimum_valid_until_ts` is a freshness request, not authority to rewrite or
 extend a signed payload. If the notary cannot obtain a payload meeting the
@@ -202,25 +200,30 @@ MUST check the returned value itself and MUST treat an omitted entry as missing
 evidence, not as proof that the server has no keys.
 
 **Historical queries.** A requester MAY ask for retained historical payloads by
-adding `"org.matrix.msc4499.include_historical": true` to a key ID's criteria
-object in a `POST /_matrix/key/v2/query` request. A supporting notary MUST
-return the ordinary payload and one additional origin-signed payload for each
-other distinct body retained for that key ID. Each payload is a separate
-`server_keys` entry; the notary MUST NOT merge them. Return the ordinary payload
-first, followed by historical payloads ordered by descending `valid_until_ts`,
-then body digest in bytewise ascending order. For a retired body, choose the
-representative payload carrying that body's greatest `expired_ts`; for an active
-body, choose the one with the greatest `valid_until_ts`. This preserves the
-maximum retirement evidence needed by requesters. Older notaries ignore the
-unknown field and answer as before. The requester MUST authenticate each entry
-independently and treat it as a separate observation. A historical payload whose
-valid_until_ts has passed can still provide evidence for an event timestamp
-covered by that payload. Historical queries replay evidence the origin signed
-and add no trust in the notary; they reduce but cannot eliminate allowlist
-cases. A notary that ignores unknown criteria fields answers with the legacy
-response. If an older notary explicitly rejects the field as unsupported, the
-requester MAY retry that query once without the field; this fallback yields no
-historical evidence and MUST NOT be mistaken for a successful historical query.
+adding the criterion `"tk.nutra.msc4499.include_historical": true` to a key ID's
+criteria object in a `POST /_matrix/key/v2/query` request. A supporting notary
+MUST return the ordinary payload and the historical payloads selected below.
+Each is a separate `server_keys` entry; the notary MUST NOT merge them. For
+every retained body for the requested key ID, the notary returns up to two
+historical origin-signed payloads, omitting duplicate payloads: the payload with
+the greatest `valid_until_ts` among those listing that body in `verify_keys`,
+and the payload with the greatest `expired_ts` among those listing it in
+`old_verify_keys`. The first carries the body's own signature, needed for
+freshness in room versions 5 and later and for corroboration; the second carries
+the widest retirement bound. The notary MUST also include the ordinary payload
+first if it is not already among these selections; thus a body may have one
+ordinary payload plus up to two historical payloads in the response. Order the
+remaining payloads by descending `valid_until_ts`, then body digest in bytewise
+ascending order. The requester MUST authenticate each entry independently and
+treat it as a separate observation. A historical payload whose `valid_until_ts`
+has passed can still provide evidence for an event timestamp covered by that
+payload. Historical queries replay evidence the origin signed and add no trust
+in the notary; they reduce but cannot eliminate allowlist cases. A notary that
+does not implement this MSC ignores the unknown field and answers with the
+legacy response. If an older notary explicitly rejects the field as unsupported,
+the requester MAY retry that query once without the field; this fallback yields
+no historical evidence and MUST NOT be mistaken for a successful historical
+query.
 
 If a notary rejects one upstream payload as malformed, it MUST still return HTTP
 200 for the enclosing query and omit only that payload; other valid entries in
@@ -245,26 +248,26 @@ notary, without delaying the current verification path.
 
 ### Key ID collisions and multiple bodies
 
-A key ID (algorithm:key_id) is an operator-chosen label, not a commitment to one
-key body. An origin can publish different bodies under the same ID. Receivers
-MUST retain each distinct authenticated body, subject to the storage bounds, and
-MUST try every eligible body when verifying an event signature.
+A key ID (`algorithm:key_id`) is an operator-chosen label, not a commitment to
+one key body. An origin can publish different bodies under the same ID.
+Receivers MUST retain each distinct authenticated body, subject to the storage
+bounds, and MUST try every eligible body when verifying an event signature.
 
-**Body identity.** A retained body is identified by (server_name, algorithm,
-key_id, decoded public key bytes). Bodies MUST be compared after decoding, not
-by their base64 spelling or JSON formatting. The SHA-256 digest of the decoded
-bytes is used for indexing, logging, and administrative eviction. Whether
-non-canonical base64 is accepted remains an open question; if accepted, values
-that decode to the same bytes are one body.
+**Body identity.** A retained body is identified by
+`(server_name, algorithm, key_id, decoded_public_key_bytes)`. Bodies MUST be
+compared after decoding, not by their base64 spelling or JSON formatting. The
+SHA-256 digest of the decoded bytes is used for indexing, logging, and
+administrative eviction. Whether non-canonical base64 is accepted remains an
+open question; if accepted, values that decode to the same bytes are one body.
 
 **Admitted payloads.** A payload's keys may be retained only after it is
-authenticated. It MUST be rejected if malformed, if its server_name is not the
+authenticated. It MUST be rejected if malformed, if its `server_name` is not the
 requested server, or if it exceeds the key-count or key-ID-length limits.
 Duplicate JSON object member names MUST be rejected from the raw response bytes,
-before ordinary parsing. For every entry in verify_keys, the payload MUST carry
-a valid signature by the origin under that key ID, verifiable against that
+before ordinary parsing. For every entry in `verify_keys`, the payload MUST
+carry a valid signature by the origin under that key ID, verifiable against that
 entry's body. This proves that the publisher held each active private key.
-Entries in old_verify_keys are admitted on the authority of the origin-signed
+Entries in `old_verify_keys` are admitted on the authority of the origin-signed
 payload; they cannot self-sign after key loss. For direct fetches, the transport
 endpoint MUST be validated for the requested server name. For notary responses,
 the notary signature MUST also validate and the origin-signed payload MUST be
@@ -278,29 +281,34 @@ key ID already associated with body A, the receiver MUST retain both unless a
 storage ceiling requires eviction (see Storage considerations). It MUST NOT
 replace one with the other due to observation order, source, or response order.
 The receiver MUST merge each body's validity metadata across admitted payloads:
-valid_until_ts is the greatest clamped value from payloads listing the body in
-verify_keys; expired_ts is the greatest value from payloads listing it in
-old_verify_keys (see
+`valid_until_ts` is the greatest clamped value from payloads listing the body in
+`verify_keys`; `expired_ts` is the greatest value from payloads listing it in
+`old_verify_keys` (see
 [Merging retirement timestamps](#merging-retirement-timestamps)).
 
 For an event signature by a server under a key ID, the receiver MUST try every
 retained body for that server and ID that is active at the event's
-origin_server_ts. If any candidate verifies, the signature verifies. Candidate
+`origin_server_ts`. If any candidate verifies, the signature verifies. Candidate
 iteration order MUST NOT affect the result. Implementations SHOULD try a body in
 the current payload first for efficiency, then stop at the first valid
 signature. A collision SHOULD be logged with the server name, key ID, and both
 body digests. When a body outside the current payload verifies an event, the
 receiver SHOULD log the event ID, room ID, and verifying body digest.
 
+<!-- synapse-derived: complement coverage exercises ordinary event verification
+in TestMSC4499Key/TrialVerificationEventPath -->
+
+<!-- /synapse-derived -->
+
 **Current payload.** For each origin, the current payload is the admitted
-payload with the greatest clamped valid_until_ts; ties are broken by preferring
-direct provenance, then by the lowest digest of the payload's canonical JSON
-with signatures and unsigned removed. The current payload is used only for
-retention priority, efficiency, and logging. It is not a verification input.
-Bodies in its verify_keys are currently active. Bodies absent from that map are
-retired for retention purposes, explicitly if an admitted payload lists them in
-old_verify_keys and otherwise by inference. Inferred retirement never bounds
-signature verification.
+payload with the greatest clamped `valid_until_ts`; ties are broken by
+preferring direct provenance, then by the lowest digest of the payload's
+canonical JSON with signatures and unsigned removed. The current payload is used
+only for retention priority, efficiency, and logging. It is not a verification
+input. Bodies in its `verify_keys` are currently active. Bodies absent from that
+map are retired for retention purposes, explicitly if an admitted payload lists
+them in `old_verify_keys` and otherwise by inference. Inferred retirement never
+bounds signature verification.
 
 **Failure-driven refresh.** If an event signature fails against all retained
 bodies, or none is active at its timestamp, the origin may have published a body
@@ -309,32 +317,31 @@ historical query for that key ID. These attempts MUST obey the existing negative
 cache, backoff, and coalescing rules: at most one failure-driven refresh per
 server per backoff interval, however many events trigger it. This adds no more
 fetch demand than an unknown key ID already causes. When a refresh admits a new
-body, the receiver SHOULD re-evaluate held events that failed or were unresolved
+body, the receiver MUST re-evaluate held events that failed or were unresolved
 under that key ID.
 
-**Request authentication.** An X-Matrix request names one key ID. To
-authenticate it, the receiver MUST try bodies for that (origin, key_id) listed
-in verify_keys by at least one admitted payload whose clamped valid_until_ts is
-at or after the receiver's current time. Bodies known only from old_verify_keys,
-and bodies whose every active listing has expired, MUST NOT authenticate
-requests. If no candidate verifies, fetch keys as for an unknown key under the
-same backoff rules. Request authentication does not use event timestamps or
-expired_ts.
+**Request authentication.** An `X-Matrix` request names one key ID. To
+authenticate it, the receiver MUST try bodies for that `(origin, key_id)` listed
+in `verify_keys` by at least one admitted payload whose clamped `valid_until_ts`
+is at or after the receiver's current time. Bodies known only from
+`old_verify_keys`, and bodies whose every active listing has expired, MUST NOT
+authenticate requests. If no candidate verifies, fetch keys as for an unknown
+key under the same backoff rules. Request authentication does not use event
+timestamps or `expired_ts`.
 
 **Single-payload collisions.** A single origin-signed payload MUST NOT list
-different bodies under the same key ID, including across verify_keys and
-old_verify_keys; that payload is malformed. In a notary response, reject only
-the malformed entry and process other entries normally. Different server_keys
+different bodies under the same key ID, including across `verify_keys` and
+`old_verify_keys`; that payload is malformed. In a notary response, reject only
+the malformed entry and process other entries normally. Different `server_keys`
 entries may carry different bodies for one key ID when they are separate
 origin-signed payloads returned for a historical query. The same decoded body
-may appear in both verify_keys and old_verify_keys; the old_verify_keys
-expired_ts applies and the active entry does not extend its retirement bound.
+may appear in both `verify_keys` and `old_verify_keys`; the `old_verify_keys`
+`expired_ts` applies and the active entry does not extend its retirement bound.
 
-A notary that rejects an upstream payload as malformed MUST still return HTTP
-200 for the enclosing query, omit that payload, and MAY serve other valid
-entries. An empty server_keys array is not authoritative absence. The requester
-MUST negative-cache this failed resolution, but MUST NOT treat it as a
-definitive assertion that the origin has no keys.
+<!-- synapse-derived: complement coverage currently exercises this behavior
+against Synapse in TestMSC4499Key/IdenticalCrossMapIsLegal -->
+
+<!-- /synapse-derived -->
 
 **Local impact.** An origin that reuses an ID no longer splits peers that have
 observed different bodies: each verifies events signed by any retained body. A
@@ -344,15 +351,42 @@ operator allowlist is the last resort when no source can provide the body.
 
 ### Response authentication
 
-A receiver admits a key payload only when it is structurally valid, names the
-requested server, contains at least one `verify_keys` entry, carries a valid
-origin signature under every key in `verify_keys` over that payload, and arrives
-through an authenticated channel: either a direct fetch over federation
-transport authenticated for the requested server name under the name-resolution
-rules, or a configured notary response with a valid notary signature and the
-unchanged origin-signed payload. A body becomes a verification candidate only
-through such an admitted payload. A peer relaying an event or state response, or
-supplying a bare key, does not add key evidence.
+A payload is **admitted**, and its bodies become verification candidates, only
+if all of the following hold:
+
+1. It is well-formed: within the active-key and retired-key ceilings, free of
+   single-payload collisions, and with no key ID longer than 255 UTF-8 bytes.
+   Duplicate JSON object member names, at any depth, MUST be detected on the raw
+   received bytes before ordinary parsing, since RFC 8259 leaves their handling
+   to the parser and common parsers silently keep one.
+2. Its `server_name` is the server whose keys were requested.
+3. It has at least one `verify_keys` entry, and for every key ID in
+   `verify_keys` it carries a valid signature by `server_name` under that key
+   ID, verified against the body that entry lists. This proves the publisher
+   held each active private key. Bodies in `old_verify_keys` carry no such proof
+   and are admitted on the authority of the payload.
+4. It arrived through an authenticated channel: a direct fetch over federation
+   transport authenticated for `server_name` under the name-resolution rules, or
+   an entry in a `/_matrix/key/v2/query` response from a configured notary,
+   carrying a valid notary signature and the unchanged origin-signed payload.
+5. Bodies the operator has blocked for that origin are dropped from the admitted
+   payload; its other bodies are admitted normally.
+
+Transport authenticates the endpoint and signatures authenticate the payload;
+neither substitutes for the other.
+
+<!-- synapse-derived: complement coverage exercises raw duplicate JSON key
+rejection in TestMSC4499Key/DuplicateJSONKeyRejection -->
+
+<!-- /synapse-derived -->
+
+<!-- synapse-derived: complement coverage exercises the state-response case in
+TestMSC4499Key/AlternateBodyStateEvent -->
+
+A peer relaying an event or state response, or supplying a bare key, does not
+add key evidence, however that event or response is otherwise authenticated.
+
+<!-- /synapse-derived -->
 
 ### Key rotation procedure
 
@@ -480,21 +514,23 @@ This MSC governs evidence retention and verification, not key authority. Policy
 server signatures are checked separately under room policy rules and do not
 affect the outcomes below.
 
-For a fixed event and set of admitted, retained key payloads, the signature
-outcome MUST be independent of payload arrival order, whether evidence arrived
-directly or through a notary, and process restarts. Retained bodies form a set:
-receivers try every eligible body, and valid_until_ts and expired_ts merge by
-maximum. Provenance and the current payload affect retention and efficiency,
-never whether a signature is valid.
+For a fixed event and a fixed set of admitted, retained payloads (each recorded
+with the clamped `valid_until_ts` it was admitted with), the signature outcome
+MUST be independent of payload arrival order, whether evidence arrived directly
+or through a notary, and process restarts. Retained bodies form a set: receivers
+try every eligible body, and `valid_until_ts` and `expired_ts` merge by maximum.
+Provenance and the current payload affect retention and efficiency, never
+whether a signature is valid.
 
 Gaining an additional body can move an event from Unresolved or Failed to
-Verified, never from Verified to Failed. The initial observation of an
-expired_ts is the limited exception: before retirement is known, an unretired
-body can verify without that upper bound; the first authenticated retirement
-claim may exclude events timestamped after the retirement. This reflects the
-origin's own statement that it stopped using the key. Once accepted, an event is
-not revoked because retirement evidence later arrives. Events still held as
-Unresolved or Failed MUST be re-evaluated when new evidence arrives.
+Verified, never from Verified to Failed. Invalid depends only on the event and
+never changes. The initial observation of an `expired_ts` is the limited
+exception: before retirement is known, an unretired body can verify without that
+upper bound; the first authenticated retirement claim may exclude events
+timestamped after the retirement. This reflects the origin's own statement that
+it stopped using the key. Once accepted, an event is not revoked because
+retirement evidence later arrives. Events still held as Unresolved or Failed
+MUST be re-evaluated when new evidence arrives.
 
 The guarantee is conditional on retained evidence. A receiver that never
 obtained a body, or later evicted it under a resource ceiling, may be unable to
@@ -504,7 +540,7 @@ different verification policy.
 **Deferred verification.** Neither Unresolved (missing usable evidence) nor
 Failed (no currently held candidate verifies) is proof of forgery. A server MUST
 NOT permanently reject an event, or reject dependent events, solely for either
-outcome. An Unresolved event that is retained MUST be scheduled for
+outcome. An Unresolved or Failed event that is retained MUST be scheduled for
 re-evaluation when evidence arrives. A server MAY drop a Failed event, but MUST
 re-verify it in full if presented again. Neither outcome participates in room
 state or grants authority until the event is Verified. Retry queues MAY be
@@ -524,17 +560,18 @@ or inconsistent; that is local corruption and SHOULD be reported as an error.
 temporary outages, restarts, and retention pressure. For collisions they SHOULD
 verify every retained body, check that an unseen signing body yields Unresolved
 or Failed and later becomes Verified when fetched, and show that conflicting
-expired_ts values merge to the same maximum in every order. Notary tests SHOULD
-check that ordinary queries return one body per key ID and historical queries
-return one origin-signed payload per distinct retained body. Boundary tests
-SHOULD cover equality at valid_until_ts and expired_ts and signatures with
-several required signers.
+`expired_ts` values merge to the same maximum in every order. Notary tests
+SHOULD check that ordinary queries return one body per key ID and historical
+queries return up to two origin-signed payloads per distinct retained body.
+Boundary tests SHOULD cover equality at `valid_until_ts` and `expired_ts` and
+signatures with several required signers, including that a bad signature
+alongside a signer with no candidates is Unresolved, not Failed or Invalid.
 
 ### Historical event verification
 
 Retained key bodies, including those published in `old_verify_keys`, MUST be
 kept for historical PDU verification. A required signature is the value at
-`event.signatures[signer][algorithm:key_id]` for that signer and key ID. An
+`event.signatures[signer]["algorithm:key_id"]` for that signer and key ID. An
 event signed by `algorithm:key_id` at time `T` (the event's `origin_server_ts`)
 is valid if **any** retained body for that signer and key ID satisfies both: (1)
 it was active at `T`, and (2) the event signature cryptographically validates
@@ -552,12 +589,12 @@ A body is active at `T` as follows:
   every cache policy: Continuwuity also requires its key response's
   `valid_until_ts` to cover `T`, while this proposal does not impose that extra
   bound on retired bodies.
-- **Unretired body, room version 5 or later**: an online verifier MUST hold a
-  key response whose `valid_until_ts >= T`. If its cached response does not
-  cover `T`, it MUST refresh the response, directly or via a notary, before
-  treating the event as verified. A server that cannot obtain a response
-  covering `T` MUST NOT treat the event as fully verified against a
-  current-validity response.
+- **Unretired body, room version 5 or later**: an online verifier MUST hold an
+  admitted payload that lists _this body_ in `verify_keys` with
+  `valid_until_ts >= T`. A payload covering `T` for a different body under the
+  same key ID does not count. If none covers `T`, the verifier MUST refresh,
+  directly or via a notary, before treating the signature as verified, and the
+  signer is Unresolved if no covering payload can be obtained.
 - **Unretired body, room versions 1–4**: `valid_until_ts` MUST NOT be used as a
   cutoff.
 
@@ -643,10 +680,12 @@ non-canonical base64 remains an open question because it can change verdicts.
 the same response. These timestamps have independent meanings, and a response
 MUST NOT be rejected solely because `expired_ts` is later.
 
-<!-- synapse-derived: complement coverage keeps the outer X-Matrix request on a
-currently valid key while separately exercising historical PDU verification on
-old/expired keys in testMSC4499KeyHistoricalEventVerification and
+<!-- synapse-derived: complement coverage keeps the outer `X-Matrix` request on
+a currently valid key while separately exercising historical PDU verification
+on old/expired keys in testMSC4499KeyHistoricalEventVerification and
 testMSC4499KeyLostKeyPublicationHistoricalVerification -->
+
+<!-- /synapse-derived -->
 
 `expired_ts` is part of the origin-signed key response. Implementations MUST use
 the published integer value as the body's retirement bound and MUST NOT reject
@@ -703,21 +742,22 @@ operator-controlled override:
   outcome only if its `event_id` appears in a local configuration list. The list
   MUST NOT be settable by federation traffic, room state, notaries, or any peer.
   This is an override, not signature verification.
-- Acceptance waives only required signatures that did not verify because of
-  missing or failed key evidence. Every other required signature for which
-  candidates are available MUST verify, and the event MUST still pass content
-  hash, reference hash, and room-version authorization checks. If the content
-  hash does not match, the event MUST be rejected, not redacted. An `Invalid`
-  event cannot be allowlisted.
+- Acceptance waives the signature checks of the required signers whose outcome
+  is Unresolved or Failed, and only those. Required signers that verify are
+  unaffected, and the event MUST still pass content hash, reference hash, and
+  room-version authorization checks. If the content hash does not match, the
+  event MUST be rejected, not redacted. An `Invalid` event cannot be
+  allowlisted.
 - The receiver MUST log acceptance at warning level, including the event ID, the
-  room ID and the key ID whose body was unavailable.
+  room ID and each signer and key ID whose check was waived.
 - The mechanism MUST be disabled for room versions 1 and 2, whose event IDs do
   not pin event contents. For later room versions, the event ID pins the
   redacted event including its content hash; the implementation MUST verify that
   relationship so relabelled or altered contents cannot inherit the override.
-- Allowlisted events MUST be recorded as locally overridden, not Verified, and
-  MUST NOT be represented to peers as having a valid origin signature. Listing
-  an event trusts its pinned content, not its claimed author.
+- Allowlisted events MUST be recorded as locally overridden, not Verified, so
+  the override stays visible and can be revoked locally. Listing an event trusts
+  its pinned content, not its claimed author. Peers that receive the event apply
+  their own verification rules; the override does not travel.
 
 This is deliberately narrower than accepting any event with an unresolvable
 signature: it is per-event, per-deployment, and requires a human action.
@@ -822,18 +862,18 @@ signature: it is per-event, per-deployment, and requires a human action.
 
 - **Retired-key compromise.** A holder of a retired private key can backdate
   events to timestamps within the body's retirement bound. The maximum
-  expired_ts rule can widen that bound when a later origin-signed payload says
+  `expired_ts` rule can widen that bound when a later origin-signed payload says
   so. This does not grant a holder of only the retired private key the ability
   to change the bound: key payloads must be admitted and signed by every active
-  key listed in verify_keys. An attacker controlling transport, a trusted
+  key listed in `verify_keys`. An attacker controlling transport, a trusted
   notary, or the origin's current signing key can already publish a fresh key ID
   and sign events, so per-key-ID collision policy does not mitigate that
   authority compromise.
 
 - **Request authentication is separate.** Retired bodies are usable only for
   historical event signatures whose timestamps fall within the body's window.
-  X-Matrix request authentication uses currently valid active-key payloads and
-  never uses expired_ts or retired-only bodies.
+  `X-Matrix` request authentication uses currently valid active-key payloads and
+  never uses `expired_ts` or retired-only bodies.
 
 - **Bounded work and storage.** Trial verification is bounded by the per-key-ID
   cap and stops at a valid signature. Per-key, per-origin, and global bounds
@@ -851,24 +891,24 @@ Implementations MUST bound retained key material. Apply these limits whenever an
 authenticated payload is admitted. A body that is evicted is no longer available
 for verification; it may be fetched again unless locally blocked.
 
-1. **Per key ID.** Retain every distinct body for a (server_name, key_id) up to
-   a fixed cap of at least 2, RECOMMENDED 8. If the cap is exceeded, rank bodies
-   in this order: body in the current payload first; direct provenance before
-   notary-only provenance; corroborated before uncorroborated; earlier local
-   first-seen before later; digest in bytewise ascending order. Discard the
-   lowest-ranked body and log the server name, key ID, and digest. A notary-only
-   body therefore cannot evict a directly observed body.
+1. **Per key ID.** Retain every distinct body for a (`server_name`, `key_id`) up
+   to a fixed cap of at least 2, RECOMMENDED 8. If the cap is exceeded, rank
+   bodies in this order: body in the current payload first; direct provenance
+   before notary-only provenance; corroborated before uncorroborated; earlier
+   local first-seen before later; digest in bytewise ascending order. Discard
+   the lowest-ranked body and log the server name, key ID, and digest. A
+   notary-only body therefore cannot evict a directly observed body.
 
 2. **Per origin.** Keep at most 50 active bodies from the current payload and
    3,000 retired bodies per server name. Retired means absent from the current
-   payload's verify_keys, whether explicitly listed in old_verify_keys or
+   payload's `verify_keys`, whether explicitly listed in `old_verify_keys` or
    inferred from older observations. Inferred retirement is for storage ranking
    only and never limits signature validity. Keep all currently active bodies;
    select retired bodies in this order: corroborated before uncorroborated,
-   effective retirement timestamp descending, algorithm:key_id bytewise
+   effective retirement timestamp descending, `algorithm:key_id` bytewise
    ascending, then body digest ascending. For an explicit retirement, the
-   effective timestamp is the merged expired_ts. Otherwise it is the greatest
-   valid_until_ts of an admitted payload that listed the body. When a new body
+   effective timestamp is the merged `expired_ts`. Otherwise it is the greatest
+   `valid_until_ts` of an admitted payload that listed the body. When a new body
    arrives at the cap, recompute over retained bodies and the new candidate;
    retain the highest-ranked 3,000. Log any eviction of a corroborated body.
 
@@ -881,9 +921,9 @@ for verification; it may be fetched again unless locally blocked.
    ceiling.
 
 Corroboration is per body, not per key ID. A body is corroborated if it appears
-in verify_keys in an admitted payload, which requires a signature made by that
+in `verify_keys` in an admitted payload, which requires a signature made by that
 body, or if an operator marks it corroborated based on independently verified
-historical evidence. A body seen only in old_verify_keys is uncorroborated.
+historical evidence. A body seen only in `old_verify_keys` is uncorroborated.
 Corroboration affects eviction order only; uncorroborated bodies are still
 retained and tried while capacity permits. A notary returning a historical
 payload replays origin-signed evidence and can corroborate that exact body; a
@@ -913,18 +953,19 @@ verification behavior, implementations SHOULD ship in two phases:
 2. **Trial phase:** verify against every retained body and begin historical
    notary queries after signature failures.
 
-A configuration flag (e.g., `org.matrix.msc4499_trial_verification`) can gate
-the second phase. Notaries can answer historical queries as soon as they retain
-the required payloads. The operator allowlist should be available from the start
-for bodies no source retained. This is rollout guidance only; the normative
-rules above are unchanged by it.
+A configuration flag (e.g., `tk.nutra.msc4499_trial_verification`) can gate the
+second phase. Notaries can answer historical queries as soon as they retain the
+required payloads. The operator allowlist should be available from the start for
+bodies no source retained. This is rollout guidance only; the normative rules
+above are unchanged by it.
 
 ## Unstable prefix
 
-The only new protocol identifier is the optional `include_historical` field in
-`/_matrix/key/v2/query` criteria. Until this MSC is accepted, send it as
-`org.matrix.msc4499.include_historical`; once stable, it becomes
-`include_historical`. Other behavior changes are receiver requirements.
+The only new protocol identifier is the optional
+`tk.nutra.msc4499.include_historical` field in `/_matrix/key/v2/query` criteria.
+Until this MSC is accepted, send it as `tk.nutra.msc4499.include_historical`;
+once stable, it becomes `include_historical`. Other behavior changes are
+receiver requirements.
 
 ## Dependencies
 
@@ -979,6 +1020,10 @@ differs from deployed implementations:
   retained eligible body verifies. Pre-MSC4499 receivers that implemented
   last-write-wins would reject some of these events; receivers that implemented
   first-seen would reject others.
+- **Fewer permanent rejections.** A bad signature is Failed, not a permanent
+  rejection, unless the event's signature material is malformed. Implementations
+  that remember rejections by event ID MUST exempt Failed events so they are
+  re-verified when presented again.
 - **Stricter payload validation.** The active-key ceiling, retired-key ceiling,
   raw-byte duplicate-key rejection, and every-active-key signature check mean a
   malformed payload is rejected wholesale; no conformant, well-behaved origin
