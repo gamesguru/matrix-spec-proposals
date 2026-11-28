@@ -35,10 +35,12 @@ other servers; from that point, the ordinary federation rules apply.
 ### Caching keys
 
 Homeservers MUST cache authenticated key responses. They MUST persist retained
-key bodies, their provenance, and their clamped `valid_until_ts` and observed
-`expired_ts` across restarts. A server that answers `/_matrix/key/v2/query` MUST
-also persist at least one complete origin-signed payload for each body it
-retains. Other servers SHOULD persist those payloads too.
+key bodies, their provenance, their clamped `valid_until_ts` and observed
+`expired_ts`, and enough direct-fetch ordering (such as the latest direct-fetch
+timestamp per payload) to reconstruct each origin's live payload across
+restarts. A server that answers `/_matrix/key/v2/query` MUST also persist at
+least one complete origin-signed payload for each body it retains. Other servers
+SHOULD persist those payloads too.
 
 A cached response's lifetime MUST be clamped to no more than seven days from
 when it was fetched. Homeservers SHOULD refresh before that deadline. For the
@@ -239,14 +241,24 @@ authenticated payloads give the same body different `expired_ts` values,
 receivers MUST keep the greatest value. Once observed, an `expired_ts` cannot be
 cleared by later listing that body as active; rotation must use a new key ID.
 
-Request authentication is separate. To authenticate an `X-Matrix` request, the
-receiver MUST try all bodies for that `(origin, key_id)` listed in `verify_keys`
-by at least one admitted payload whose clamped `valid_until_ts` is greater than
-or equal to the receiver's current time. Bodies known only from
-`old_verify_keys`, or whose active listings have all expired, MUST NOT
-authenticate requests. If no active candidate verifies the request signature,
-the receiver MUST fetch keys as for an unknown key, subject to the same backoff
-rules. Request authentication does not use event timestamps or `expired_ts`.
+Request authentication is separate. An `X-Matrix` request is authenticated at
+receipt against the origin's live keyset, not by trying historical bodies. Among
+admitted payloads for that origin whose clamped `valid_until_ts` is greater than
+or equal to the receiver's current time, select the live payload as follows: if
+any were fetched directly from the origin, choose the one most recently fetched
+directly (breaking ties by greatest clamped `valid_until_ts`, then lowest
+canonical JSON SHA-256 digest as above); otherwise choose the unexpired
+notary-admitted payload with the greatest clamped `valid_until_ts` (breaking
+ties by that digest). Only the body mapped to the request's `key_id` in the live
+payload's `verify_keys` may authenticate the request, and only if any observed
+`expired_ts` for that body has not passed (`now <= expired_ts`). Bodies from
+superseded payloads and bodies known only from `old_verify_keys` MUST NOT
+authenticate requests. If there is no live payload, the `key_id` is absent from
+its `verify_keys`, or the signature fails, the receiver MUST refresh keys under
+the negative-cache, backoff, and coalescing rules: try a direct fetch first, and
+if that fails while no unexpired direct payload is held, query a configured
+notary without `include_historical`, then re-evaluate against the resulting live
+payload.
 
 The required event signers depend on the room version: the origin, the event-ID
 domain in room versions 1 and 2, and any restricted-join authorizer.
@@ -362,39 +374,38 @@ be triggered by federation traffic or third-party attestations. Eviction does
 not revoke events already accepted. The log MUST identify the server, key ID,
 and digest.
 
-If no source can provide a body's key material, an operator MAY allowlist a
-specific event after independently checking it. The allowlist is local and MUST
-NOT be controlled by federation traffic, room state, notaries, or peers. It may
-waive only Unresolved or Failed signer checks. The event MUST still pass
-content-hash, reference-hash, and room-version authorization checks; Invalid
-events cannot be allowlisted. If the content hash does not match, the event MUST
-be rejected, not redacted. Implementations MUST log each override at warning
-level, including the event ID, room ID, and each signer and key ID whose check
-was waived, and mark the event as locally overridden, not Verified. This
-mechanism MUST be disabled for room versions 1 and 2. For later room versions,
-the implementation MUST verify that the event ID pins the redacted event and its
-content hash. The override trusts that pinned content, not the event's claimed
-author. It does not travel to other servers.
+If a suspected key overwrite breaks event verification, an operator MAY
+allowlist a that event ID. The allowlist is local and MUST be a manual decision.
+It may waive only `Unresolved` or `Failed` checks. The event MUST still pass
+content-hash, reference-hash, and room auth checks; invalid events cannot be
+allowed. If the content hash does not match, the event MUST be rejected, not
+redacted. Implementations MUST log each override at warning level, including the
+event ID, room ID, and origin waived. This override MUST not apply to room
+versions 1 and 2. For version 3+, implementations MUST verify the event ID pins
+the redacted event and content hash.
+
+<!-- The override trusts that pinned content, not the event's claimed author. -->
+<!-- It does not travel to other servers. -->
 
 ### Storage limits
 
-Implementations MUST bound retained bodies. An evicted body may be fetched again
-unless it is blocked.
+Implementations MUST bound retention. An evicted key MAY be re-fetched.
 
 1. **Per key ID:** retain at least 2 distinct bodies; 8 is RECOMMENDED. If over
    the configured cap, prefer, in order: a body in the current payload, direct
    provenance, corroborated body, earlier first-seen time, then lower digest in
    bytewise order. Discard and log the lowest-ranked body, including the server
    name, key ID, and digest.
+
 2. **Per origin:** keep no more than 50 active bodies in the current payload and
    3,000 retired bodies. Retired means absent from the current payload's
-   `verify_keys`; inferred retirement affects storage only. Keep active bodies
-   and rank retired bodies with corroborated before uncorroborated, then
-   effective retirement time descending, key ID in bytewise ascending order, and
-   body digest in bytewise ascending order. For an explicitly retired body, use
-   the greatest observed `expired_ts`; otherwise use the greatest
-   `valid_until_ts` from a payload listing it as active. Log eviction of
-   corroborated bodies.
+   `verify_keys`; inferred retirement affects storage only. Keep active bodies.
+   Rank retired _corroborated_ bodies before uncorroborated; tie-break by
+   retirement time descending, then key ID in bytewise ascending order, and
+   finally body in bytewise ascending. For explicitly retired keys, use the
+   greatest observed `expired_ts`; otherwise use the greatest `valid_until_ts`
+   listing it as active. Log corroborated key evictions.
+
 3. **Global:** implementations MUST set a global ceiling; 200,000 bodies is
    RECOMMENDED. When full, evict the lowest-ranked retired body from the origin
    holding the most retained bodies (ties by server name in bytewise order). Do
