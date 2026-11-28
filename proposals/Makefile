@@ -21,10 +21,12 @@ define require_md
 	if [ -z "$(MD_FILES)" ]; then echo "error: no Markdown files matched: $(f)" >&2; exit 2; fi
 endef
 
+PRETTIER_WIDTH ?= 80
+
 .PHONY: format
 format:
 	$(require_f)
-	prettier --prose-wrap always --print-width 80 --write -- $(FILES_Q)
+	prettier --prose-wrap always --print-width $(PRETTIER_WIDTH) --write -- $(FILES_Q)
 
 .PHONY: lint
 lint:
