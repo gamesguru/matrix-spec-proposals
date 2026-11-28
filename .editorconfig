@@ -20,7 +20,12 @@ indent_style = space
 indent_size = 2
 max_line_length = 79
 
-[*.{md,txt}]
+[*.md]
+indent_style = space
+indent_size = 2
+max_line_length = 80
+
+[*.txt]
 indent_style = space
 indent_size = 4
 max_line_length = 80
@@ -34,8 +39,6 @@ indent_size = 4
 tab_width = 4
 max_line_length = 98
 
-[[bash]]
-indent_style = tab
 
 [*.yml]
 indent_size = 2
@@ -48,8 +51,9 @@ indent_style = space
 [Makefile]
 indent_style = tab
 
-[[bash]]
-indent_style=tab
+[*.{sh,bash}]
+indent_style = tab
+indent_size = 4
 
 [*.git*]
 indent_style = tab

@@ -1,14 +1,14 @@
 # MSC4499: Server signing key caching and key ID collision handling
 
-This looks like an administrator mistake. The problem is that it does not stay
-local: Synapse's key cache has used last-write-wins, while other servers have
-kept the first body they saw. Peers can therefore disagree about the same event
-and room state. Some old deployments still use the literal key ID
-`ed25519:auto`, including keys generated before Synapse added randomized
-suffixes. A wiped database can also reset whatever state or clock a
-timestamp-based ID depended on. And when a new operator takes over a domain,
-they may not even know there was an old deployment to preserve keys from (for
-example, a domain that used to run Conduit).
+Reusing a signing key ID for a different public key looks like an administrator
+mistake. The problem is that it does not stay local: Synapse's key cache has
+used last-write-wins, while other servers have kept the first body they saw.
+Servers can therefore disagree about the same event and room state. Some old
+deployments still use the literal key ID `ed25519:auto`, including keys
+generated before Synapse added randomized suffixes. A wiped database can also
+reset whatever state or clock a timestamp-based ID depended on. And when a new
+operator takes over a domain, they may not even know there was an old deployment
+to preserve keys from (for example, a domain that used to run Conduit).
 
 This proposal says to keep each authenticated key body that is observed and try
 each eligible body when verifying event signatures. It also defines how notaries
@@ -86,7 +86,7 @@ A key response is usable only when all of the following are true:
    duplicate names in the raw JSON before ordinary parsing.
 2. Its `server_name` matches the server whose keys were requested, its key IDs
    are no longer than 255 UTF-8 bytes, and it contains at least one active key.
-3. A key ID maps to at most one key body within the payload, union across
+3. A key ID maps to at most one key body within the payload, across both
    `verify_keys` and `old_verify_keys`.
 4. The payload has a valid origin signature under every key in `verify_keys`,
    checked against that key's listed body. `old_verify_keys` entries are covered
@@ -239,18 +239,17 @@ authenticated payloads give the same body different `expired_ts` values,
 receivers MUST keep the greatest value. Once observed, an `expired_ts` cannot be
 cleared by later listing that body as active; rotation must use a new key ID.
 
-Request authentication is separate. An `X-Matrix` request is authenticated at
-receipt, so the receiver MUST use only the body for that `(origin, key_id)` in
-the current payload's `verify_keys`, as defined above, and only if that
-payload's clamped `valid_until_ts` is greater than or equal to the receiver's
-current time. It MUST NOT try older retained bodies for request authentication,
-even if an older payload listed one as active. If the current payload has no
-eligible body for the key ID, or its signature fails against that body, the
-receiver MUST fetch keys as for an unknown key, subject to the same backoff
-rules. Request authentication does not use event timestamps or `expired_ts`. The
-required signers are determined by the room version. They include the origin,
-the event-ID domain in room versions 1 and 2, and any restricted-join
-authorizer.
+Request authentication is separate. To authenticate an `X-Matrix` request, the
+receiver MUST try all bodies for that `(origin, key_id)` listed in `verify_keys`
+by at least one admitted payload whose clamped `valid_until_ts` is greater than
+or equal to the receiver's current time. Bodies known only from
+`old_verify_keys`, or whose active listings have all expired, MUST NOT
+authenticate requests. If no active candidate verifies the request signature,
+the receiver MUST fetch keys as for an unknown key, subject to the same backoff
+rules. Request authentication does not use event timestamps or `expired_ts`.
+
+The required event signers depend on the room version: the origin, the event-ID
+domain in room versions 1 and 2, and any restricted-join authorizer.
 
 Each event's signature outcome is one of:
 
@@ -292,21 +291,22 @@ For an offline archive or a database tool, a network call may not be possible.
 If a room version requires `valid_until_ts` and no cached payload covers `T`,
 the verifier SHOULD still check the signature against the retained body. A valid
 signature may be recorded as `verified_without_fresh_validity_response`; that
-result is not tentative and non-corroborating (of the body). A failed signature
-in a stale-cache case remains **unverified**. This exception does NOT change the
-`expired_ts` cutoff: a retired body is still unusable whenever `T > expired_ts`.
+result is tentative (not full protocol verification) and does not corroborate
+the body. A failed signature in a stale-cache case remains **unverified**. This
+exception does NOT change the `expired_ts` cutoff: a retired body is still
+unusable whenever `T > expired_ts`.
 
 Boundary examples for a retired body:
 
 <!-- markdownlint-disable MD013 -->
 
-| Event timestamp                             | Result if the signature is otherwise valid  |
-| ------------------------------------------- | ------------------------------------------- |
-| `T < valid_until_ts` and `T <= expired_ts`  | Verified                                    |
-| `T == valid_until_ts` and `T <= expired_ts` | Verified; freshness is inclusive            |
-| `valid_until_ts < T <= expired_ts`          | Offline stale-cache rule applies on failure |
-| `T == expired_ts`                           | Verified; retirement is inclusive           |
-| `T > expired_ts`                            | Body is unusable                            |
+| Event timestamp                             | Result if the signature is otherwise valid            |
+| ------------------------------------------- | ----------------------------------------------------- |
+| `T < valid_until_ts` and `T <= expired_ts`  | Verified                                              |
+| `T == valid_until_ts` and `T <= expired_ts` | Verified; freshness is inclusive                      |
+| `valid_until_ts < T <= expired_ts`          | Verified; offline stale-cache rule applies on failure |
+| `T == expired_ts`                           | Verified; retirement is inclusive                     |
+| `T > expired_ts`                            | Body is unusable                                      |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -365,14 +365,14 @@ and digest.
 If no source can provide a body's key material, an operator MAY allowlist a
 specific event after independently checking it. The allowlist is local and MUST
 NOT be controlled by federation traffic, room state, notaries, or peers. It may
-waive only Unresolved or Failed signer checks. The event must still pass
+waive only Unresolved or Failed signer checks. The event MUST still pass
 content-hash, reference-hash, and room-version authorization checks; Invalid
 events cannot be allowlisted. If the content hash does not match, the event MUST
 be rejected, not redacted. Implementations MUST log each override at warning
 level, including the event ID, room ID, and each signer and key ID whose check
 was waived, and mark the event as locally overridden, not Verified. This
 mechanism MUST be disabled for room versions 1 and 2. For later room versions,
-the implementation must verify that the event ID pins the redacted event and its
+the implementation MUST verify that the event ID pins the redacted event and its
 content hash. The override trusts that pinned content, not the event's claimed
 author. It does not travel to other servers.
 
@@ -424,8 +424,8 @@ eviction order, not verification eligibility.
   replacement body may be rejected.
 - **Last-write-wins:** the old body is discarded, and peers that refresh at
   different times can disagree.
-- **Preferred binding:** serving one one body leaves event verification vague,
-  has notary/direct promotion rules.
+- **Preferred binding:** serving one body leaves event verification vague, has
+  notary/direct promotion rules.
 - **First-observed `expired_ts`:** results depend on observation order. Taking
   the maximum gives order-independent bounds, with a deliberate bias toward
   historical verifiability.
@@ -474,7 +474,7 @@ Stable/accepted ID: `include_historical`.
 
 ## Dependencies
 
-This proposal is independent. Its only adds the optional historical query to the
+This proposal is independent. It only adds the optional historical query to the
 wire. It does not require other MSCs or a new room version. It complements
 [MSC4029](https://github.com/matrix-org/matrix-spec-proposals/pull/4029) and
 [MSC3383](https://github.com/matrix-org/matrix-spec-proposals/pull/3383), which
