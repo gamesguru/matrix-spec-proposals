@@ -289,15 +289,13 @@ are not revoked. These guarantees depend on retaining the same evidence; storage
 limits can cause different servers to reach different outcomes. That is a
 difference in available evidence, not a difference in verification policy.
 
-For an offline archive verifier or a database migration, a network refresh may
-not be possible. If a room version requires `valid_until_ts` and no retained
-payload covers `T`, the verifier SHOULD still check the signature against the
-retained body. A valid signature may be recorded as
-`verified_without_fresh_validity_response`; that result is not full protocol
-verification and does not corroborate the body. A failed signature in this
-stale-cache case is unverified, not proof of forgery. This exception does not
-change the `expired_ts` cutoff: a retired body is still unusable when
-`T > expired_ts`.
+For an offline archive or a database tool, a network call may not be possible.
+If a room version requires `valid_until_ts` and no cached payload covers `T`,
+the verifier SHOULD still check the signature against the retained body. A valid
+signature may be recorded as `verified_without_fresh_validity_response`; that
+result is not tentative and non-corroborating (of the body). A failed signature
+in a stale-cache case remains **unverified**. This exception does NOT change the
+`expired_ts` cutoff: a retired body is still unusable whenever `T > expired_ts`.
 
 Boundary examples for a retired body:
 
