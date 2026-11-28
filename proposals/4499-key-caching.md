@@ -62,12 +62,12 @@ once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
 
 If an event signature fails against every retained candidate, or no retained
 body is eligible at the event timestamp, the receiver SHOULD refresh the key.
-The second case includes a known key ID with no active body; it is Unresolved,
+The second case includes a known key ID with no active body; it is `Unresolved`,
 not a signature failure. Receivers SHOULD try a direct fetch and then a notary
 historical query. Failed `X-Matrix` request authentication MUST also trigger a
 fetch under the same negative-cache and backoff rules. When new evidence
-arrives, receivers MUST retry retained events that were unresolved or failed for
-that key.
+arrives, receivers MUST retry retained events that were `Unresolved` or `Failed`
+for that key.
 
 Implementations SHOULD let tests shorten the minimum backoff interval so they
 can exercise retries without waiting for the production delay. A production
@@ -231,7 +231,7 @@ the room version:
   admitted payload listing that exact body in `verify_keys` with
   `valid_until_ts >= T`. If it has no such payload, it MUST refresh before
   accepting the signature. If no covering payload can be obtained, the signer is
-  unresolved.
+  `Unresolved`.
 - In room versions 1–4, `valid_until_ts` is not a cutoff for an unretired key.
 
 Both comparisons are inclusive and use integer milliseconds. A surprising
@@ -275,29 +275,30 @@ Each event's signature outcome is one of:
   fails against all of them.
 
 If one signer's signature fails but another required signer has no candidates,
-the event is Unresolved: the missing key may still validate its signature.
+the event is `Unresolved`: the missing key may still validate its signature.
 
-Unresolved and Failed are not final rejection decisions. A receiver MUST NOT
+`Unresolved` and `Failed` are not final rejection decisions. A receiver MUST NOT
 permanently reject an event or its dependants solely for either result. It MUST
-re-evaluate retained events when new evidence arrives. A Failed event may be
+re-evaluate retained events when new evidence arrives. A `Failed` event may be
 dropped locally, but MUST be fully checked again if presented later. If an event
 named by state, a state response, or an auth chain is absent locally because its
-signature is Unresolved or Failed, it MUST be treated as unavailable, not as a
-state-resolution failure. Missing auth data for an event already accepted is a
+signature is `Unresolved` or `Failed`, it MUST be treated as unavailable, not as
+a state-resolution failure. Missing auth data for an event already accepted is a
 separate local error.
 
-Implementations that cache permanent rejections by event ID MUST exempt Failed
+Implementations that cache permanent rejections by event ID MUST exempt `Failed`
 events, so new evidence or a later presentation can trigger a fresh
 verification.
 
 For the same retained payloads, verification MUST give the same result
 regardless of arrival order, direct or notary source, and process restart. Apart
 from first learning an `expired_ts`, adding a key body may move an event from
-Unresolved or Failed to Verified, but not the reverse. Learning an `expired_ts`
-may make a body ineligible for events after that time. Already accepted events
-are not revoked. These guarantees depend on retaining the same evidence; storage
-limits can cause different servers to reach different outcomes. That is a
-difference in available evidence, not a difference in verification policy.
+`Unresolved` or `Failed` to `Verified`, but not the reverse. Learning an
+`expired_ts` may make a body ineligible for events after that time. Already
+accepted events are not revoked. These guarantees depend on retaining the same
+evidence; storage limits can cause different servers to reach different
+outcomes. That is a difference in available evidence, not a difference in
+verification policy.
 
 For an offline archive or a database tool, a network call may not be possible.
 If a room version requires `valid_until_ts` and no cached payload covers `T`,
@@ -312,13 +313,13 @@ Boundary examples for a retired body:
 
 <!-- markdownlint-disable MD013 -->
 
-| Event timestamp                             | Result if the signature is otherwise valid            |
-| ------------------------------------------- | ----------------------------------------------------- |
-| `T < valid_until_ts` and `T <= expired_ts`  | Verified                                              |
-| `T == valid_until_ts` and `T <= expired_ts` | Verified; freshness is inclusive                      |
-| `valid_until_ts < T <= expired_ts`          | Verified; offline stale-cache rule applies on failure |
-| `T == expired_ts`                           | Verified; retirement is inclusive                     |
-| `T > expired_ts`                            | Body is unusable                                      |
+| Event timestamp                             | Result if the signature is otherwise valid              |
+| ------------------------------------------- | ------------------------------------------------------- |
+| `T < valid_until_ts` and `T <= expired_ts`  | `Verified`                                              |
+| `T == valid_until_ts` and `T <= expired_ts` | `Verified`; freshness is inclusive                      |
+| `valid_until_ts < T <= expired_ts`          | `Verified`; offline stale-cache rule applies on failure |
+| `T == expired_ts`                           | `Verified`; retirement is inclusive                     |
+| `T > expired_ts`                            | Body is unusable                                        |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -344,14 +345,15 @@ TestMSC4499Key/Rotation. -->
 Homeserver implementations SHOULD detect at startup when a configured key body
 has changed under a previously persisted key ID, and MUST refuse to start in
 that case with an error explaining how to restore the old key or choose a new
-ID. Implementations SHOULD generate IDs with a collision-resistant random
-component or persisted uniqueness state. A timestamp alone is not enough: a
-database restore or wipe can also reset the clock or its stored state, causing
-the same deterministic ID to be generated again. This is how predictable IDs
-such as `ed25519:auto` or `ed25519:1` used by some Conduit deployments can be
-reused after key loss. A startup check may also query configured notaries. It
-cannot catch a collision after a total database wipe, which is why ID generation
-needs independent randomness or persisted uniqueness.
+ID. Implementations SHOULD generate IDs from a digest of the public key, a
+collision-resistant random component, or persisted uniqueness state. A timestamp
+alone is not enough: a database restore or wipe can also reset the clock or its
+stored state, causing the same deterministic ID to be generated again. This is
+how predictable IDs such as `ed25519:auto` or `ed25519:1` used by some Conduit
+deployments can be reused after key loss. A startup check may also query
+configured notaries. It cannot catch a collision after a total database wipe,
+which is why ID generation needs a public-key digest or independent randomness
+(persisted uniqueness alone does not survive total state loss).
 
 If a private key is lost, the administrator MUST create a new key with a new ID.
 If the old public key is known, it SHOULD be published in `old_verify_keys` with
@@ -374,22 +376,27 @@ be triggered by federation traffic or third-party attestations. Eviction does
 not revoke events already accepted. The log MUST identify the server, key ID,
 and digest.
 
-If a suspected key overwrite breaks event verification, an operator MAY
-allowlist a that event ID. The allowlist is local and MUST be a manual decision.
-It may waive only `Unresolved` or `Failed` checks. The event MUST still pass
-content-hash, reference-hash, and room auth checks; invalid events cannot be
-allowed. If the content hash does not match, the event MUST be rejected, not
-redacted. Implementations MUST log each override at warning level, including the
-event ID, room ID, and origin waived. This override MUST not apply to room
-versions 1 and 2. For version 3+, implementations MUST verify the event ID pins
-the redacted event and content hash.
-
-<!-- The override trusts that pinned content, not the event's claimed author. -->
-<!-- It does not travel to other servers. -->
+If missing or overwritten key material breaks event verification, an operator
+MAY allowlist that event ID after independently checking it. The allowlist is
+local and MUST be a manual decision, not controlled by federation traffic, room
+state, notaries, or peers. It may waive only `Unresolved` or `Failed` signer
+checks. The event MUST still pass content-hash, reference-hash, and room auth
+checks; `Invalid` events MUST NOT be allowlisted. If the content hash does not
+match, the event MUST be rejected, not redacted. Implementations MUST log each
+override at warning level, including the event ID, room ID, and each signer and
+key ID waived, and MUST record the event as locally overridden rather than
+`Verified`. This override MUST NOT apply to room versions 1 and 2. For version
+3+, implementations MUST verify the event ID pins the redacted event and its
+content hash. The override trusts that pinned content, not the event's claimed
+author. The unchanged event may still be relayed over federation as usual, but
+the override does not travel—receivers apply their own verification rules, and
+any local override metadata MUST be stripped before federating. Any
+Client-Server representation of local overrides is out of scope.
 
 ### Storage limits
 
-Implementations MUST bound retention. An evicted key MAY be re-fetched.
+Implementations MUST bound retained bodies. An evicted body MAY be re-fetched
+and re-admitted unless it is blocked.
 
 1. **Per key ID:** retain at least 2 distinct bodies; 8 is RECOMMENDED. If over
    the configured cap, prefer, in order: a body in the current payload, direct
@@ -402,15 +409,17 @@ Implementations MUST bound retention. An evicted key MAY be re-fetched.
    `verify_keys`; inferred retirement affects storage only. Keep active bodies.
    Rank retired _corroborated_ bodies before uncorroborated; tie-break by
    retirement time descending, then key ID in bytewise ascending order, and
-   finally body in bytewise ascending. For explicitly retired keys, use the
-   greatest observed `expired_ts`; otherwise use the greatest `valid_until_ts`
-   listing it as active. Log corroborated key evictions.
+   finally body digest in bytewise ascending order. For explicitly retired
+   bodies, use the greatest observed `expired_ts`; otherwise use the greatest
+   `valid_until_ts` from an admitted payload listing it as active. Log
+   corroborated body evictions.
 
 3. **Global:** implementations MUST set a global ceiling; 200,000 bodies is
    RECOMMENDED. When full, evict the lowest-ranked retired body from the origin
-   holding the most retained bodies (ties by server name in bytewise order). Do
-   not evict active bodies solely to meet this limit. If no retired body can be
-   evicted, reject the new candidate and log that the ceiling was reached.
+   holding the most retained bodies (ties by server name in bytewise order).
+   MUST NOT evict active bodies solely to meet this limit. If no retired body
+   can be evicted, reject the new candidate and log that the ceiling was
+   reached.
 
 A body is corroborated if an admitted origin-signed payload listed it in
 `verify_keys`, or an operator marks it based on independently verified evidence.
@@ -471,12 +480,20 @@ Implementations that do not request history keep the legacy response shape. No
 room-version change is required. Servers that already rotate to unique key IDs
 should see no verification change. Servers that reused IDs remain
 non-conformant, but peers retaining both bodies can verify events signed by
-either. A Failed event must not remain in a permanent rejection cache.
+either. A `Failed` event MUST NOT remain in a permanent rejection cache.
 
 An implementation may roll out retention before trial verification, but both
 phases must ultimately follow this proposal: first retain and log all admitted
 bodies, then try all eligible bodies and request history after verification
 failures. This is deployment guidance, not a change to the requirements above.
+
+### Conformance tests
+
+Conformance tests SHOULD vary payload arrival order, direct and notary sources,
+restarts, backoff, and storage pressure. They SHOULD cover equality at
+`valid_until_ts` and `expired_ts`, retries after new evidence arrives, and
+multi-signer events where one signature fails while another signer is
+`Unresolved`.
 
 ## Unstable prefix
 
@@ -503,15 +520,9 @@ The proposal still needs one decision before finalization: whether key and event
 signature verification accepts non-canonical unpadded base64. Implementations
 differ, and different decoding rules can produce different results.
 
-How should moderation tools treat events that remain Unresolved because no
+How should moderation tools treat events that remain `Unresolved` because no
 source can provide a signing body: as a temporary outage, or as something to
 surface to operators?
-
-Conformance tests SHOULD vary payload arrival order, direct and notary sources,
-restarts, backoff, and storage pressure. They SHOULD cover equality at
-`valid_until_ts` and `expired_ts`, retries after new evidence arrives, and
-multi-signer events where one signature fails while another signer is
-unresolved.
 
 ## Future considerations
 
@@ -519,8 +530,13 @@ A future room version can use content-addressed key IDs (from public-key bytes
 rather than operator-assigned labels). This prevents reuse of a key ID, but
 requires a new room version and does not recover previously clobbered material.
 [MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291) did
-this for room IDs. Related proposals are below; none replaces the cache behavior
-needed today.
+this for room IDs.
+
+Prospective hash chaining or key-transparency logs for auditing key history are
+separate work; they cannot recover lost key material or prove continuity across
+a domain takeover.
+
+Related proposals are below; none replaces the cache behavior needed today.
 
 - [MSC4430](https://github.com/matrix-org/matrix-spec-proposals/pull/4430) on
   member keys,
