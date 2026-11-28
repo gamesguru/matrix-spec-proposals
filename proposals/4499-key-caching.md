@@ -86,12 +86,11 @@ A key response is usable only when all of the following are true:
    duplicate names in the raw JSON before ordinary parsing.
 2. Its `server_name` matches the server whose keys were requested, its key IDs
    are no longer than 255 UTF-8 bytes, and it contains at least one active key.
-3. A key ID does not map to different key bodies within that one payload,
-   including across `verify_keys` and `old_verify_keys`.
+3. A key ID maps to at most one key body within the payload, union across
+   `verify_keys` and `old_verify_keys`.
 4. The payload has a valid origin signature under every key in `verify_keys`,
    checked against that key's listed body. `old_verify_keys` entries are covered
-   by the origin-signed payload but cannot prove possession of a lost private
-   key.
+   by the origin-signed payload but do not prove private key possession.
 5. For a direct fetch, federation transport authenticates the endpoint for the
    requested server name. For a notary response, the notary signature is valid
    and the origin-signed payload is preserved unchanged.
@@ -240,17 +239,17 @@ authenticated payloads give the same body different `expired_ts` values,
 receivers MUST keep the greatest value. Once observed, an `expired_ts` cannot be
 cleared by later listing that body as active; rotation must use a new key ID.
 
-Request authentication is separate. To authenticate an `X-Matrix` request, the
-receiver MUST try all bodies for that `(origin, key_id)` listed in `verify_keys`
-by at least one admitted payload whose clamped `valid_until_ts` is greater than
-or equal to the receiver's current time. Bodies known only from
-`old_verify_keys`, or whose active listings have all expired, MUST NOT
-authenticate requests. If no active candidate verifies the request signature,
-the receiver MUST fetch keys as for an unknown key, subject to the same backoff
-rules. Request authentication does not use event timestamps or `expired_ts`.
-
-The required signers are determined by the room version. They include the
-origin, the event-ID domain in room versions 1 and 2, and any restricted-join
+Request authentication is separate. An `X-Matrix` request is authenticated at
+receipt, so the receiver MUST use only the body for that `(origin, key_id)` in
+the current payload's `verify_keys`, as defined above, and only if that
+payload's clamped `valid_until_ts` is greater than or equal to the receiver's
+current time. It MUST NOT try older retained bodies for request authentication,
+even if an older payload listed one as active. If the current payload has no
+eligible body for the key ID, or its signature fails against that body, the
+receiver MUST fetch keys as for an unknown key, subject to the same backoff
+rules. Request authentication does not use event timestamps or `expired_ts`. The
+required signers are determined by the room version. They include the origin,
+the event-ID domain in room versions 1 and 2, and any restricted-join
 authorizer.
 
 Each event's signature outcome is one of:
@@ -451,9 +450,8 @@ controlling the origin's authority can already publish a new key ID.
 bodies and evict a legitimate one. The retention order puts direct observations
 above notary-only observations, and all three storage ceilings still apply.
 
-**Request authentication is separate.** Retired bodies only verify historical
-events within their `expired_ts` bound. They never authenticate `X-Matrix`
-requests.
+**X-Matrix request auth is separate.** Retired keys verify past events in their
+`expired_ts` bound, not API requests.
 
 ## Backwards compatibility
 
@@ -471,24 +469,22 @@ failures. This is deployment guidance, not a change to the requirements above.
 
 ## Unstable prefix
 
-While this MSC is unstable, requesters use
-`tk.nutra.msc4499.include_historical`. If the MSC is accepted, the field becomes
-`include_historical`. This is the only new wire identifier.
+While unstable, requesters use `tk.nutra.msc4499.include_historical`.
+Stable/accepted ID: `include_historical`.
 
 ## Dependencies
 
-This proposal can be implemented on its own. Its only wire addition is the
-optional historical-query criterion. It does not require other MSCs or a
-room-version change. It complements
+This proposal is independent. Its only adds the optional historical query to the
+wire. It does not require other MSCs or a new room version. It complements
 [MSC4029](https://github.com/matrix-org/matrix-spec-proposals/pull/4029) and
 [MSC3383](https://github.com/matrix-org/matrix-spec-proposals/pull/3383), which
-clarify federation request authentication. It also complements the discovery and
-transport work in
+clarify federation request auth. It also complements discovery and transport
+work in
 [MSC1711](https://github.com/matrix-org/matrix-spec-proposals/pull/1711),
 [MSC1708](https://github.com/matrix-org/matrix-spec-proposals/pull/1708),
 [MSC1831](https://github.com/matrix-org/matrix-spec-proposals/pull/1831), and
-[MSC4045](https://github.com/matrix-org/matrix-spec-proposals/pull/4045), but
-does not depend on them.
+[MSC4045](https://github.com/matrix-org/matrix-spec-proposals/pull/4045), but it
+has no dependency on them.
 
 ## Open questions
 
@@ -508,14 +504,12 @@ unresolved.
 
 ## Future considerations
 
-A future room version could derive key IDs from the public-key bytes rather than
-let operators choose arbitrary labels, for example
-`ed25519:<base64(SHA256(public_key))[:16]>`. That would prevent accidental reuse
-of a key ID for a different key, but would require a separate room-version
-change and would not recover old key material already lost by every notary and
-peer. [MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291)
-uses the same content-addressing idea for room IDs. Other adjacent work
-includes:
+A future room version can use content-addressed key IDs (from public-key bytes
+rather than operator-assigned labels). This prevents reuse of a key ID, but
+requires a new room version and does not recover previously clobbered material.
+[MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291) did
+this for room IDs. Related proposals are below; none replaces the cache behavior
+needed today.
 
 - [MSC4430](https://github.com/matrix-org/matrix-spec-proposals/pull/4430) on
   member keys,
@@ -526,5 +520,3 @@ includes:
   scoped signing keys, and
 - [MSC2961](https://github.com/matrix-org/matrix-spec-proposals/pull/2961) on
   external signatures.
-
-None replaces the cache behavior needed by current room versions.
