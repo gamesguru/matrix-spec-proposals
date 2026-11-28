@@ -308,7 +308,13 @@ only for retention priority, efficiency, and logging. It is not a verification
 input. Bodies in its `verify_keys` are currently active. Bodies absent from that
 map are retired for retention purposes, explicitly if an admitted payload lists
 them in `old_verify_keys` and otherwise by inference. Inferred retirement never
-bounds signature verification.
+bounds signature verification and MUST NOT be treated as evidence of when the
+body stopped being used or whether it was compromised. In particular, a newer
+payload that omits a previously observed body does not establish an `expired_ts`
+for it. Receivers and notaries MAY eventually evict omitted bodies under the
+bounded-retention rules, but doing so can remove the only retained copy of the
+origin-signed payload and make historical events signed by that body
+unverifiable to peers that did not already retain it.
 
 **Failure-driven refresh.** If an event signature fails against all retained
 bodies, or none is active at its timestamp, the origin may have published a body
@@ -730,6 +736,12 @@ never observed a body that signed an event reaches `Unresolved` or `Failed`
 while a peer that did reaches `Verified`. This is missing evidence, not a policy
 disagreement. Historical queries close this gap when a notary retained the
 payload; the operator allowlist addresses cases where no source can provide it.
+If every notary and peer that retained the origin-signed payload later evicts
+it, a historical query cannot recover the key. This MSC does not define a
+separate origin-controlled retention signal or treat omission from a current
+payload as proof that an old key is safe to discard; such a mechanism would
+require its own rules for authenticated updates, replay protection, and
+compromise recovery.
 
 ### Operator allowlist for unverifiable events
 
