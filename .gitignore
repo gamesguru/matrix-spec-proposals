@@ -2,3 +2,5 @@
 *.pdf
 pr.*.md
 /tools/pr_update_status.config.json
+
+.env
