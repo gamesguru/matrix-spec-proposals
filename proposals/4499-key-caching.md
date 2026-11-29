@@ -24,11 +24,13 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 
 ### Caching keys
 
-Homeservers MUST cache authenticated key responses. They MUST persist each key body (within limits), and: whether it was
-learned directly or via a notary (or both), its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST
-persist the key-ID-to-body map in each admitted payload, its clamped `valid_until_ts`, canonical key ID (new), and most
-recently "observed at" from the origin. Notaries MUST persist the complete origin-signed payloads required by
-[Notary queries](#notary-queries) for each body they retain.
+Homeservers MUST cache authenticated key responses. They MUST persist each retained body, its provenance (direct, via a
+notary, or both), its clamped `valid_until_ts`, and the greatest observed `expired_ts`. For each admitted payload, they
+MUST persist its `verify_keys` map, clamped `valid_until_ts`, canonical payload digest as defined below, provenance, and
+most recent direct-fetch timestamp (if any). Notaries MUST persist the complete origin-signed payloads required by
+[Notary queries](#notary-queries) for each body they retain. Non-notaries MAY persist complete admitted payloads instead
+of separate payload-selection metadata, but MUST persist each payload's clamped `valid_until_ts` and most recent
+direct-fetch timestamp alongside it.
 
 A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
 refresh 3 days before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` observed.
@@ -38,12 +40,12 @@ If a later response places a body in `old_verify_keys`, the receiver records its
 
 Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures (in-memory)
 and apply exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before the current
-backoff delay elapses. Once it elapses, inbound demand MAY trigger at most one probe; concurrent arrivals and further
-demand MUST fail fast until that probe completes or the next backoff delay elapses. Implementations SHOULD coalesce
-overlapping fetches. If they do, they MUST key the coalescing by both the target server and the route (direct or a
-specific notary). A notary batch may cover several targets, so target-only coalescing is insufficient. All waiters MUST
-observe the same terminal result, and one shared failure counts once toward backoff. A successful, authenticated fetch
-SHOULD clear backoff.
+backoff delay elapses. Once it elapses, inbound demand MAY trigger one probe. While that probe is in flight, concurrent
+arrivals MAY coalesce onto it or fail fast, but MUST NOT start another outbound request. If the probe fails, the next
+backoff interval begins. Implementations SHOULD coalesce overlapping fetches. If they do, they MUST key the coalescing
+by both the target server and the route (direct or a specific notary). A notary batch may cover several targets, so
+target-only coalescing is insufficient. All waiters MUST observe the same terminal result, and one shared failure counts
+once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
 
 If an event signature fails against every retained candidate, or no retained body is eligible at the event timestamp,
 the receiver SHOULD refresh the key. The second case includes a known key ID with no active body; it is `Unresolved`,
@@ -131,19 +133,21 @@ conflicts with one already retained, the notary MUST retain both bodies and at l
 each, subject to storage limits. This applies to observations from the time the rule is deployed; it cannot restore
 payloads that a notary already discarded.
 
-For an ordinary query with key-ID criteria, a notary returns at most one payload per requested key ID. It chooses from
+For an ordinary query that names key IDs, a notary returns at most one payload per requested ID. It chooses among
 retained payloads that list a retained body for that ID, preferring the qualifying payload with the greatest
-`valid_until_ts`. When a key ID's criteria object is empty (`{}`), the notary returns its `current_payload`. Payloads
-for one server in the same ordinary response MUST NOT disagree about a key ID, since deployed requesters may merge them
-in response order. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a payload that meets it. If
-omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return the best retained payload
-that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet the requested lifetime. An
-omitted entry means missing evidence, not “this server has no keys.”
+`valid_until_ts`. An empty criteria object for a named key ID (`{}`) does not change this selection. If the server's
+key-ID map is empty (no IDs were requested), the notary returns its `current_payload`. If selections for different IDs
+produce payloads that disagree about a shared key ID, the notary processes distinct payloads by descending
+`valid_until_ts`, then the canonical payload digest defined below in bytewise ascending order, and omits any payload
+that conflicts with one already selected. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a
+payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return
+the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet
+the requested lifetime. An omitted entry means missing evidence, not “this server has no keys.”
 
 A requester may ask for retained history by adding either `"tk.nutra.msc4499.include_historical"` (the unstable name) or
 `"include_historical"` (the stable name) to a key ID's query criteria. A request MAY include both names only when their
-Boolean values agree; a notary MUST reject a request in which they conflict. A supporting notary MUST return the
-ordinary payload and, for each retained body under that key ID, up to two distinct historical payloads:
+Boolean values agree; a notary MUST reject conflicting values with HTTP 400 and `M_INVALID_PARAM`. A supporting notary
+MUST return the ordinary payload and, for each retained body under that key ID, up to two distinct historical payloads:
 
 - the payload with the greatest `valid_until_ts` that listed the body in `verify_keys`; and
 - the payload with the greatest `expired_ts` that listed it in `old_verify_keys`.
@@ -370,14 +374,14 @@ A holder of a retired private key may backdate events within its observed `expir
 origin-signed payload can extend that window. This is an explicit tradeoff; the current key holder or an attacker
 controlling the origin's authority can already publish a new key ID.
 
-A taken-over origin can also claim an `expired_ts` earlier than the time a cold peer first saw the key active, making
-historical events after that claimed time unverifiable to peers that never retained a later honest retirement bound.
-This includes a key previously observed only in `verify_keys` when the origin moves it directly to a backdated
-`old_verify_keys` entry, or when no notary retained an honest retirement payload. In either case, no receiver has an
-authenticated later retirement bound for `max(expired_ts)` to preserve. Receivers MUST NOT clamp the claim to local
-observation time, because that would make verification depend on fetch order. Keeping the greatest authenticated
-`expired_ts`, never revoking accepted events, and treating unverified state references as absent bounds the damage
-without asserting an expiry time the origin never signed.
+A taken-over origin can also claim an `expired_ts` earlier than when the key actually stopped signing, making historical
+events after that claimed time unverifiable to peers that never retained a later honest retirement bound. This includes
+a key previously observed only in `verify_keys` when the origin moves it directly to a backdated `old_verify_keys`
+entry, or when no notary retained an honest retirement payload. In either case, no receiver has an authenticated later
+retirement bound for `max(expired_ts)` to preserve. Receivers MUST NOT clamp the claim to local observation time,
+because that would make verification depend on fetch order. Keeping the greatest authenticated `expired_ts`, never
+revoking accepted events, and treating unverified state references as absent bounds the damage without asserting an
+expiry time the origin never signed.
 
 **Notary flooding.** A rogue notary could try to fill a cache with competing bodies and evict a legitimate one. The
 retention order puts direct observations above notary-only observations, and all three storage ceilings still apply.
@@ -397,7 +401,8 @@ failures. This is deployment guidance, not a change to the requirements above.
 
 ## Unstable prefix
 
-While unstable, requesters use `tk.nutra.msc4499.include_historical`. Stable/accepted ID: `include_historical`.
+While unstable, requesters use `tk.nutra.msc4499.include_historical`. Stable/accepted ID: `include_historical`. If both
+names are present with conflicting Boolean values, notaries reject the request with HTTP 400 and `M_INVALID_PARAM`.
 
 ## Dependencies
 
