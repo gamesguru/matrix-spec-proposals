@@ -57,9 +57,6 @@ arrives, receivers MUST retry retained events that were `Unresolved` or `Failed`
 Implementations SHOULD let tests shorten the minimum backoff interval so they can exercise retries without waiting for
 the production delay. A production backoff might start at one minute and grow to an hour.
 
-<!-- synapse-derived: Complement coverage exercises coalescing and backoff in
-TestMSC4499Key/FetchCoalescing. -->
-
 A single payload MUST NOT contain more than 50 active keys in `verify_keys` or 3,000 retired keys in `old_verify_keys`.
 Receivers MUST reject a payload that exceeds either limit.
 
@@ -79,15 +76,9 @@ A key response is usable only when all of the following are true:
 A payload that fails validation is not evidence that the origin has no key. When a notary response contains several
 payloads, a malformed payload MUST NOT prevent valid payloads in the same response from being processed.
 
-<!-- synapse-derived: raw duplicate-member rejection is covered by
-TestMSC4499Key/DuplicateJSONKeyRejection. -->
-
 Operators may block a specific key body for an origin. Receivers MUST omit a blocked body from the admitted set; other
 valid bodies in the same payload remain admissible. A blocked body MUST NOT be admitted again from a later response. A
 relayed event, state response, or bare key supplied by another server does not add key evidence.
-
-<!-- synapse-derived: alternate-body state events are covered by
-TestMSC4499Key/AlternateBodyStateEvent. -->
 
 ### Collisions and retained bodies
 
@@ -123,9 +114,6 @@ cached it.
 A single payload with conflicting bodies under one key ID is malformed. Separate origin-signed payloads in a historical
 notary response may contain different bodies under that ID. If the same body appears in both `verify_keys` and
 `old_verify_keys`, the `expired_ts` applies; its active listing does not remove the retirement bound.
-
-<!-- synapse-derived: cross-map handling is covered by
-TestMSC4499Key/IdenticalCrossMapIsLegal. -->
 
 ### Notary queries
 
@@ -173,9 +161,6 @@ For an event signed by a server with key ID `algorithm:key_id` at timestamp `T =
 every retained body for that server and ID that is eligible at `T`. The signature verifies if any eligible body
 validates it. Candidate order MUST NOT change the result. Implementations SHOULD try a body in the current payload first
 for efficiency and stop after a valid signature.
-
-<!-- synapse-derived: ordinary event verification is covered by
-TestMSC4499Key/TrialVerificationEventPath. -->
 
 A body's eligibility depends on whether it has an observed `expired_ts` and on the room version:
 
@@ -254,8 +239,6 @@ full protocol verification) and does not corroborate the body. A failed signatur
 
 Boundary examples for a retired body:
 
-<!-- markdownlint-disable MD013 -->
-
 | Event timestamp                             | Result if the signature is otherwise valid               |
 | ------------------------------------------- | -------------------------------------------------------- |
 | `T < valid_until_ts` and `T <= expired_ts`  | `Verified`                                               |
@@ -264,23 +247,15 @@ Boundary examples for a retired body:
 | `T == expired_ts`                           | `Verified` (retirement is inclusive)                     |
 | `T > expired_ts`                            | Body is unusable                                         |
 
-<!-- markdownlint-enable MD013 -->
-
 The implementation survey that informed this draft found Synapse and Continuwuity accept `T == expired_ts`; the surveyed
 Tuwunel version did not apply `expired_ts` during event verification. The latter is a compatibility bug, not the
 convention specified here.
-
-<!-- synapse-derived: boundary and historical-key behavior is covered by
-testMSC4499KeyHistoricalEventVerification. -->
 
 ### Rotation, loss, and operator recovery
 
 When rotating a key, an origin MUST use a new, unique key ID, publish the old key in `old_verify_keys` with an
 appropriate `expired_ts`, and publish the new key in `verify_keys`. Reusing an ID for a different key body is a protocol
 violation. If it happens, the administrator SHOULD switch immediately to a fresh ID.
-
-<!-- synapse-derived: rotation behavior is covered by
-TestMSC4499Key/Rotation. -->
 
 Homeserver implementations SHOULD detect at startup when a configured key body has changed under a previously persisted
 key ID, and MUST refuse to start in that case with an error explaining how to restore the old key or choose a new ID.
@@ -298,10 +273,6 @@ independently. If the public key is lost entirely, events signed by it cannot be
 it. If every peer and notary that retained a payload later evicts it, a historical query cannot restore it. This
 proposal has no separate origin-controlled retention signal; adding one would need its own update, replay, and
 compromise rules.
-
-<!-- synapse-derived: lost-key publication and fully lost-key behavior are
-covered by TestMSC4499Key/LostKeyPublicationHistoricalVerification and
-TestMSC4499Key/FullyLostKeyRemainsUnverifiableToColdPeers. -->
 
 Implementations MUST provide an operator mechanism to evict a retained body by server name, key ID, and digest. They
 SHOULD allow the operator to block that digest from future admission. Eviction and blocking MUST be logged and MUST NOT
