@@ -415,5 +415,6 @@ Related proposals are below; none replaces the cache behavior needed today.
 
 - MSC4430 on member keys,
 - MSC4428 and MSC4345 on stable server identity,
-- MSC4100 on scoped signing keys, and
-- MSC2961 on external signatures.
+- MSC4100 on scoped signing keys,
+- MSC2961 on external signatures, and
+- MSC4556 for notary request limits.
