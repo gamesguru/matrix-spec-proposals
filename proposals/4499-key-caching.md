@@ -66,7 +66,7 @@ A key response is usable only when all of the following are true:
 
 1. Valid JSON, with no duplicate member names within any JSON object. Receivers MUST detect duplicates in the raw JSON
    before ordinary parsing.
-2. `server_name` matches the requested server; key IDs `≤ 255` UTF-8 bytes; it contains at least one active key.
+2. `server_name` matches the requested server; key IDs at most 255 UTF-8 bytes; it contains at least one active key.
 3. A key ID maps to at most one key body within the payload (across both `verify_keys` and `old_verify_keys`).
 4. Every entry in `verify_keys` has a valid origin self-signature, checked against that key's listed body.
    `old_verify_keys` entries are covered by the origin-signed payload but do not prove private key possession.
