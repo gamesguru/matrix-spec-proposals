@@ -232,7 +232,7 @@ the room version:
   `valid_until_ts >= T`. If it has no such payload, it MUST refresh before
   accepting the signature. If no covering payload can be obtained, the signer is
   `Unresolved`.
-- In room versions 1–4, `valid_until_ts` is not a cutoff for an unretired key.
+- In room versions 1-4, `valid_until_ts` is not a cutoff for an unretired key.
 
 Both comparisons are inclusive and use integer milliseconds. A surprising
 `expired_ts` is still applied as signed; implementations MAY log it but MUST NOT
@@ -417,15 +417,23 @@ and re-admitted unless it is blocked.
 3. **Global:** implementations MUST set a global ceiling; 200,000 bodies is
    RECOMMENDED. When full, evict the lowest-ranked retired body from the origin
    holding the most retained bodies (ties by server name in bytewise order).
-   MUST NOT evict active bodies solely to meet this limit. If no retired body
-   can be evicted, reject the new candidate and log that the ceiling was
-   reached.
+   Implementations MUST NOT evict active bodies solely to meet this limit. If no
+   retired body can be evicted, reject the new candidate and log that the
+   ceiling was reached.
 
 A body is corroborated if an admitted origin-signed payload listed it in
 `verify_keys`, or an operator marks it based on independently verified evidence.
 A body seen only in `old_verify_keys` is uncorroborated. Notary evidence counts
 only when it carries the unchanged origin-signed payload. Corroboration changes
 eviction order, not verification eligibility.
+
+### Conformance tests
+
+Conformance tests SHOULD vary payload arrival order, direct and notary sources,
+restarts, backoff, and storage pressure. They SHOULD cover equality at
+`valid_until_ts` and `expired_ts`, retries after new evidence arrives, and
+multi-signer events where one signature fails while another signer is
+`Unresolved`.
 
 ## Potential issues
 
@@ -441,15 +449,15 @@ eviction order, not verification eligibility.
 ## Alternatives
 
 - **First-seen wins:** peers observing different bodies split; legitimate
-  replacement body may be rejected.
+  replacement bodies may be rejected.
 - **Last-write-wins:** the old body is discarded, and peers that refresh at
   different times can disagree.
-- **Preferred binding:** serving one body leaves event verification vague, has
-  notary/direct promotion rules.
+- **Preferred binding:** serving one body leaves event verification vague and
+  requires notary/direct promotion rules.
 - **First-observed `expired_ts`:** results depend on observation order. Taking
   the maximum gives order-independent bounds, with a deliberate bias toward
   historical verifiability.
-- **Notary consensus:** majority voting adds 3rd-party trust assumption;
+- **Notary consensus:** majority voting adds a third-party trust assumption;
   notaries can have stale / incomplete caches.
 
 ## Security considerations
@@ -486,14 +494,6 @@ An implementation may roll out retention before trial verification, but both
 phases must ultimately follow this proposal: first retain and log all admitted
 bodies, then try all eligible bodies and request history after verification
 failures. This is deployment guidance, not a change to the requirements above.
-
-### Conformance tests
-
-Conformance tests SHOULD vary payload arrival order, direct and notary sources,
-restarts, backoff, and storage pressure. They SHOULD cover equality at
-`valid_until_ts` and `expired_ts`, retries after new evidence arrives, and
-multi-signer events where one signature fails while another signer is
-`Unresolved`.
 
 ## Unstable prefix
 
