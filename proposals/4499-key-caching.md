@@ -7,7 +7,7 @@ over a domain, they may not even know there was an old deployment or prior keys 
 
 This proposal says to keep each authenticated key body that is observed and try each eligible body when verifying event
 signatures. It also defines how notaries return retained history, how receivers handle missing evidence, and the order
-to evict keys when storage grows unbounded. It updates key caching and request syntax in the
+to evict keys when storage exceeds agreed bounds. It updates key caching and request syntax in the
 [Server-Server API](https://spec.matrix.org/v1.19/server-server-api/#retrieving-server-keys).
 
 A key ID is only a label; it does not prove identity. Reusing an ID for a different key body is a protocol violation.
@@ -24,11 +24,11 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 
 ### Caching keys
 
-Homeservers MUST cache authenticated key responses. They MUST persist each retained key body, whether it was learned
-directly, through a notary, or both, its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST persist the
-key-ID-to-body map in each admitted payload, its clamped `valid_until_ts`, canonical digest, and the time it was most
-recently fetched directly from its origin. This state MUST let a server select each origin's live payload after a
-restart using the rules below. A server that answers `/_matrix/key/v2/query` MUST also persist at least one complete
+Homeservers MUST cache authenticated key responses. They MUST persist each key body (within limits), and: whether it was
+learned directly or via a notary (or both), its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST
+persist the key-ID-to-body map in each admitted payload, its clamped `valid_until_ts`, canonical ID (new), and most
+recently "observed at" from the origin. This state MUST let a server select each origin's live payload after a restart
+using the rules below. A server that answers `/_matrix/key/v2/query` MUST also persist at least one complete
 origin-signed payload for each body it retains. A non-notary MAY persist the admitted payloads themselves instead of the
 per-payload selection metadata, provided it can make the same live-payload selection after restart.
 
