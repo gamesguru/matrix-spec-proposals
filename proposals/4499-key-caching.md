@@ -1,11 +1,11 @@
 # MSC4499: Server signing key caching and key ID collision handling
 
-Reusing a signing key ID for a different public key is problematic. The problem lies in federation: Synapse's key cache
-has used last-write-wins, while other servers have kept the first body they saw. Servers can therefore disagree about
-the same event and room state. Some old deployments still use the literal key ID `ed25519:auto`, including keys
-generated before Synapse added randomized suffixes. A wiped database can also reset whatever state or clock a
-timestamp-based ID depended on. And when a new operator takes over a domain, they may not even know there was an old
-deployment to preserve keys from (for example, a domain that used to run Conduit).
+Reusing a signing key ID for a different public key breaks federation: Synapse's key cache has used last-write-wins,
+while other servers have kept the first body they saw. Servers can therefore disagree about the same event and room
+state. Some old deployments still use the literal key ID `ed25519:auto`, including keys generated before Synapse added
+randomized suffixes. A wiped database can also reset whatever state or clock a timestamp-based ID depended on. And when
+a new operator takes over a domain, they may not even know there was an old deployment to preserve keys from (for
+example, a domain that used to run Conduit).
 
 This proposal says to keep each authenticated key body that is observed and try each eligible body when verifying event
 signatures. It also defines how notaries return retained history, how receivers handle missing evidence, and how storage
@@ -65,8 +65,8 @@ Receivers MUST reject a payload that exceeds either limit.
 
 A key response is usable only when all of the following are true:
 
-1. Valid JSON, no duplicate object names. Receivers MUST detect duplicate names in the raw JSON before ordinary parsing.
-2. `server_name` matches origin or requested notary record; key IDs `≤ 255` UTF-8 bytes; it contains an active key.
+1. Valid JSON, no duplicate field names. Receivers MUST detect duplicates in the raw JSON before ordinary parsing.
+2. `server_name` matches the requested server; key IDs `≤ 255` UTF-8 bytes; it contains at least one active key.
 3. A key ID maps to at most one key body within the payload (across both `verify_keys` and `old_verify_keys`).
 4. Every entry in `verify_keys` has a valid origin self-signature, checked against that key's listed body.
    `old_verify_keys` entries are covered by the origin-signed payload but do not prove private key possession.
@@ -232,6 +232,8 @@ full protocol verification) and does not corroborate the body. A failed signatur
 
 Boundary examples for a retired body:
 
+<!-- markdownlint-disable MD013 -->
+
 | Event timestamp                             | Result if the signature is otherwise valid               |
 | ------------------------------------------- | -------------------------------------------------------- |
 | `T < valid_until_ts` and `T <= expired_ts`  | `Verified`                                               |
@@ -239,6 +241,8 @@ Boundary examples for a retired body:
 | `valid_until_ts < T <= expired_ts`          | `Verified` (offline stale-cache rule applies on failure) |
 | `T == expired_ts`                           | `Verified` (retirement is inclusive)                     |
 | `T > expired_ts`                            | Body is unusable                                         |
+
+<!-- markdownlint-enable MD013 -->
 
 The implementation survey that informed this draft found Synapse and Continuwuity accept `T == expired_ts`; the surveyed
 Tuwunel version did not apply `expired_ts` during event verification. The latter is a compatibility bug, not the
@@ -390,7 +394,7 @@ temporary outage, or as something to surface to operators?
 
 A future room version can use content-addressed key IDs (from public-key bytes rather than operator-assigned labels).
 This prevents reuse of a key ID, but requires a new room version and does not recover previously clobbered material.
-MSC4291d id this for room IDs.
+MSC4291 did this for room IDs.
 
 Prospective hash chaining or key-transparency logs for auditing key history are separate work; they cannot recover lost
 key material or prove continuity across a domain takeover.
