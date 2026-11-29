@@ -10,8 +10,8 @@ signatures. It also defines how notaries return retained history, how receivers 
 to evict keys when storage grows unbounded. It updates key caching and request syntax in the
 [Server-Server API](https://spec.matrix.org/v1.19/server-server-api/#retrieving-server-keys).
 
-A key ID is only a label; it does not prove identity. Reusing an ID for a different key is NOT RECOMMENDED; a future
-room version may prohibit it outright. Keeping all keys allows verifying, but it does not make reuse prudent.
+A key ID is only a label; it does not prove identity. Reusing an ID for a different key body is a protocol violation.
+Keeping all keys allows verification despite that violation, but does not make reuse prudent.
 
 ## Proposal
 
@@ -25,23 +25,24 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 ### Caching keys
 
 Homeservers MUST cache authenticated key responses. They MUST persist each retained key body, whether it was learned
-directly, through a notary, or both, its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST also persist
-when each payload was most recently fetched directly from its origin. After a restart, this information MUST let the
-server select each origin's live payload using the rules below. A server that answers `/_matrix/key/v2/query` MUST also
-persist at least one complete origin-signed payload for each body it retains.
+directly, through a notary, or both, its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST persist the
+key-ID-to-body map in each admitted payload, its clamped `valid_until_ts`, canonical digest, and the time it was most
+recently fetched directly from its origin. This state MUST let a server select each origin's live payload after a
+restart using the rules below. A server that answers `/_matrix/key/v2/query` MUST also persist at least one complete
+origin-signed payload for each body it retains. A non-notary MAY persist the admitted payloads themselves instead of the
+per-payload selection metadata, provided it can make the same live-payload selection after restart.
 
 A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
 refresh before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` they have
 observed. If a later response places a body in `old_verify_keys`, the receiver records its `expired_ts`.
 
 Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures and apply
-exponential backoff per remote server. For a server in backoff, authentication that needs a key fetch SHOULD permit at
-most one immediate, rate-limited attempt per backoff interval. That rate limit MUST NOT allow more frequent attempts
-than the current backoff interval; all other demand MUST fail fast against the negative cache. Implementations SHOULD
-coalesce overlapping fetches. If they do, they MUST key the coalescing by both the target server and the route (direct
-or a specific notary). A notary batch may cover several targets, so target-only coalescing is insufficient. All waiters
-MUST observe the same terminal result, and one shared failure counts once toward backoff. A successful, authenticated
-fetch SHOULD clear backoff.
+exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before the current backoff delay
+elapses. Once it elapses, inbound demand MAY trigger at most one probe; concurrent arrivals and further demand MUST fail
+fast until that probe completes or the next backoff delay elapses. Implementations SHOULD coalesce overlapping fetches.
+If they do, they MUST key the coalescing by both the target server and the route (direct or a specific notary). A notary
+batch may cover several targets, so target-only coalescing is insufficient. All waiters MUST observe the same terminal
+result, and one shared failure counts once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
 
 If an event signature fails against every retained candidate, or no retained body is eligible at the event timestamp,
 the receiver SHOULD refresh the key. The second case includes a known key ID with no active body; it is `Unresolved`,
@@ -62,7 +63,8 @@ Receivers MUST reject a payload that exceeds either limit.
 
 A key response is usable only when all of the following are true:
 
-1. Valid JSON, no duplicate names within an object. Receivers MUST detect dupes in raw JSON before ordinary parsing.
+1. Valid JSON, with no duplicate member names within any JSON object. Receivers MUST detect duplicates in the raw JSON
+   before ordinary parsing.
 2. `server_name` matches the requested server; key IDs `≤ 255` UTF-8 bytes; it contains at least one active key.
 3. A key ID maps to at most one key body within the payload (across both `verify_keys` and `old_verify_keys`).
 4. Every entry in `verify_keys` has a valid origin self-signature, checked against that key's listed body.
@@ -128,12 +130,14 @@ conflicts with one already retained, the notary MUST retain both bodies and at l
 each, subject to storage limits. This applies to observations from the time the rule is deployed; it cannot restore
 payloads that a notary already discarded.
 
-For an ordinary query, a notary returns at most one payload per requested key ID. It chooses the payload with the
-greatest `valid_until_ts`. Payloads for one server in the same ordinary response MUST NOT disagree about a key ID, since
-deployed requesters may merge them in response order. If the requester sets `minimum_valid_until_ts`, the notary SHOULD
-fetch a payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it
-MAY return the best retained payload or omit the server. It MUST NOT alter a signed payload to meet the requested
-lifetime. An omitted entry means missing evidence, not “this server has no keys.”
+For an ordinary query with key-ID criteria, a notary returns at most one payload per requested key ID. It chooses from
+retained payloads that list a retained body for that ID, preferring the qualifying payload with the greatest
+`valid_until_ts`. When the request has no key-ID criteria (an empty criteria object), the notary returns its current
+payload. Payloads for one server in the same ordinary response MUST NOT disagree about a key ID, since deployed
+requesters may merge them in response order. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a
+payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return
+the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet
+the requested lifetime. An omitted entry means missing evidence, not “this server has no keys.”
 
 A requester may ask for retained history by adding `"tk.nutra.msc4499.include_historical": true` (the unstable name for
 `include_historical`) to a key ID's query criteria. A supporting notary MUST return the ordinary payload and, for each
@@ -205,20 +209,15 @@ If one signer's signature fails but another required signer has no candidates, t
 key may still validate its signature.
 
 `Unresolved` and `Failed` are not final rejection decisions. A receiver MUST NOT permanently reject an event or its
-dependants solely for either result. It MUST re-evaluate retained events when new evidence arrives. A `Failed` event may
-be dropped locally, but MUST be fully checked again if presented later.
-
-A state set, state response, or auth chain that names an unverified event (`Invalid`, `Unresolved`, or `Failed`) is not
-evidence that the event is valid and MUST NOT cause the receiver to accept it. Its absence MUST NOT, by itself, abort
-state resolution, backfill, or ancestor-closure and state-difference computation: treat it as absent for that
-computation, contributing no auth ancestors or state value, and synthesizing no auth edge, key binding, or substitute
-state event. Implementations SHOULD log the room ID, event ID, and reason at warning level, rate-limited per pair.
-
-A later event whose authorization requires the unverified event MUST NOT be accepted until that auth event is available,
-`Verified`, and passes the room's auth rules. If the auth event is `Unresolved` or `Failed`, the later event MUST NOT be
-permanently rejected solely for that reason. Any retained copy MUST be retried when new evidence arrives, and a dropped
-event MUST be fully checked again if presented later. Missing auth data for an event already accepted is a separate
-local error.
+dependants solely for either result. A state set, state response, auth chain, or later event that names an unverified
+event (`Invalid`, `Unresolved`, or `Failed`) is not evidence that the event is valid and MUST NOT cause the receiver to
+accept it. Such a reference MUST NOT fail state resolution, backfill, or ancestor-closure and state-difference
+computation: treat the unverified event as absent (contributing no auth ancestors or state value, and synthesizing no
+auth edge, key binding, or substitute state event), and SHOULD log `(room_id, event_id)` and its reason at warning
+level, rate-limited per pair. This tolerance does not grant authorization: a later event whose auth check requires an
+unverified event MUST NOT be accepted unless that auth event becomes `Verified` (and MUST NOT be permanently rejected if
+that auth event is only `Unresolved` or `Failed`). Missing auth data for an event already accepted remains a local
+error.
 
 Implementations that cache permanent rejections by event ID MUST exempt `Failed` events, so new evidence or a later
 presentation can trigger a fresh verification.
@@ -362,6 +361,12 @@ silently replacing another. Operators need to evict and block a poisoned body ma
 A holder of a retired private key may backdate events within its observed `expired_ts`. The maximum rule means a later
 origin-signed payload can extend that window. This is an explicit tradeoff; the current key holder or an attacker
 controlling the origin's authority can already publish a new key ID.
+
+A taken-over origin can also claim an `expired_ts` earlier than the time a cold peer first saw the key active, making
+historical events after that claimed time unverifiable to peers that never retained a later honest retirement bound.
+Receivers MUST NOT clamp the claim to local observation time, because that would make verification depend on fetch
+order. Keeping the greatest authenticated `expired_ts`, never revoking accepted events, and treating unverified state
+references as absent bounds the damage without asserting an expiry time the origin never signed.
 
 **Notary flooding.** A rogue notary could try to fill a cache with competing bodies and evict a legitimate one. The
 retention order puts direct observations above notary-only observations, and all three storage ceilings still apply.
