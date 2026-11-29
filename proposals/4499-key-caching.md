@@ -30,19 +30,20 @@ persist the key-ID-to-body map in each admitted payload, its clamped `valid_unti
 recently "observed at" from the origin. Notaries MUST persist the complete origin-signed payloads required by
 [Notary queries](#notary-queries) for each body they retain.
 
+A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
+refresh 3 days before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` observed.
+If a later response places a body in `old_verify_keys`, the receiver records its `expired_ts`.
+
 <!-- Edit marker. -->
 
-A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
-refresh before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` they have
-observed. If a later response places a body in `old_verify_keys`, the receiver records its `expired_ts`.
-
-Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures and apply
-exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before the current backoff delay
-elapses. Once it elapses, inbound demand MAY trigger at most one probe; concurrent arrivals and further demand MUST fail
-fast until that probe completes or the next backoff delay elapses. Implementations SHOULD coalesce overlapping fetches.
-If they do, they MUST key the coalescing by both the target server and the route (direct or a specific notary). A notary
-batch may cover several targets, so target-only coalescing is insufficient. All waiters MUST observe the same terminal
-result, and one shared failure counts once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
+Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures (in-memory)
+and apply exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before the current
+backoff delay elapses. Once it elapses, inbound demand MAY trigger at most one probe; concurrent arrivals and further
+demand MUST fail fast until that probe completes or the next backoff delay elapses. Implementations SHOULD coalesce
+overlapping fetches. If they do, they MUST key the coalescing by both the target server and the route (direct or a
+specific notary). A notary batch may cover several targets, so target-only coalescing is insufficient. All waiters MUST
+observe the same terminal result, and one shared failure counts once toward backoff. A successful, authenticated fetch
+SHOULD clear backoff.
 
 If an event signature fails against every retained candidate, or no retained body is eligible at the event timestamp,
 the receiver SHOULD refresh the key. The second case includes a known key ID with no active body; it is `Unresolved`,
