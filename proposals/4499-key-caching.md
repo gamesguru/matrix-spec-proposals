@@ -371,9 +371,12 @@ controlling the origin's authority can already publish a new key ID.
 
 A taken-over origin can also claim an `expired_ts` earlier than the time a cold peer first saw the key active, making
 historical events after that claimed time unverifiable to peers that never retained a later honest retirement bound.
-Receivers MUST NOT clamp the claim to local observation time, because that would make verification depend on fetch
-order. Keeping the greatest authenticated `expired_ts`, never revoking accepted events, and treating unverified state
-references as absent bounds the damage without asserting an expiry time the origin never signed.
+This includes a key previously observed only in `verify_keys` when the origin moves it directly to a backdated
+`old_verify_keys` entry, or when no notary retained an honest retirement payload. In either case, no receiver has an
+authenticated later retirement bound for `max(expired_ts)` to preserve. Receivers MUST NOT clamp the claim to local
+observation time, because that would make verification depend on fetch order. Keeping the greatest authenticated
+`expired_ts`, never revoking accepted events, and treating unverified state references as absent bounds the damage
+without asserting an expiry time the origin never signed.
 
 **Notary flooding.** A rogue notary could try to fill a cache with competing bodies and evict a legitimate one. The
 retention order puts direct observations above notary-only observations, and all three storage ceilings still apply.
