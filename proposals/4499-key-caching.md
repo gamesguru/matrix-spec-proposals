@@ -24,11 +24,11 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 
 ### Caching keys
 
-Homeservers MUST cache authenticated key responses. They MUST persist retained key bodies, their provenance, their
-clamped `valid_until_ts` and observed `expired_ts`, and enough direct-fetch ordering (such as the latest direct-fetch
-timestamp per payload) to reconstruct each origin's live payload across restarts. A server that answers
-`/_matrix/key/v2/query` MUST also persist at least one complete origin-signed payload for each body it retains. Other
-servers SHOULD persist those payloads too.
+Homeservers MUST cache authenticated key responses. They MUST persist each retained key body, whether it was learned
+directly, through a notary, or both, its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST also persist
+when each payload was most recently fetched directly from its origin. After a restart, this information MUST let the
+server select each origin's live payload using the rules below. A server that answers `/_matrix/key/v2/query` MUST also
+persist at least one complete origin-signed payload for each body it retains.
 
 A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
 refresh before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` they have
