@@ -65,17 +65,15 @@ Receivers MUST reject a payload that exceeds either limit.
 
 A key response is usable only when all of the following are true:
 
-1. It is valid JSON with no duplicate object member names. Receivers MUST detect duplicate names in the raw JSON before
-   ordinary parsing.
-2. Its `server_name` matches the server whose keys were requested, its key IDs are no longer than 255 UTF-8 bytes, and
-   it contains at least one active key.
-3. A key ID maps to at most one key body within the payload, across both `verify_keys` and `old_verify_keys`.
-4. The payload has a valid origin signature under every key in `verify_keys`, checked against that key's listed body.
+1. Valid JSON, no duplicate object names. Receivers MUST detect duplicate names in the raw JSON before ordinary parsing.
+2. `server_name` matches origin or requested notary record; key IDs `≤ 255` UTF-8 bytes; it contains an active key.
+3. A key ID maps to at most one key body within the payload (across both `verify_keys` and `old_verify_keys`).
+4. Every entry in `verify_keys` has a valid origin self-signature, checked against that key's listed body.
    `old_verify_keys` entries are covered by the origin-signed payload but do not prove private key possession.
 5. For a direct fetch, federation transport authenticates the endpoint for the requested server name. For a notary
    response, the notary signature is valid and the origin-signed payload is preserved unchanged.
 
-A payload that fails validation is not evidence that the origin has no keys. When a notary response contains several
+A payload that fails validation is not evidence that the origin has no key. When a notary response contains several
 payloads, a malformed payload MUST NOT prevent valid payloads in the same response from being processed.
 
 <!-- synapse-derived: raw duplicate-member rejection is covered by
@@ -201,7 +199,7 @@ restricted-join authorizer.
 
 Each event's signature outcome is one of:
 
-- **Invalid:** the signature is malformed or a required signer has no signature. New key evidence cannot later fix it.
+- **Invalid:** a required signature is missing or malformed. There is no usable signature for key evidence to verify.
 - **Verified:** every required signer has an eligible body that validates its signature.
 - **Unresolved:** at least one signer has no eligible body, or required freshness evidence could not be fetched.
 - **Failed:** every signer has candidates, but at least one required signature fails against all of them.
@@ -234,13 +232,13 @@ full protocol verification) and does not corroborate the body. A failed signatur
 
 Boundary examples for a retired body:
 
-| Event timestamp                             | Result if the signature is otherwise valid              |
-| ------------------------------------------- | ------------------------------------------------------- |
-| `T < valid_until_ts` and `T <= expired_ts`  | `Verified`                                              |
-| `T == valid_until_ts` and `T <= expired_ts` | `Verified`; freshness is inclusive                      |
-| `valid_until_ts < T <= expired_ts`          | `Verified`; offline stale-cache rule applies on failure |
-| `T == expired_ts`                           | `Verified`; retirement is inclusive                     |
-| `T > expired_ts`                            | Body is unusable                                        |
+| Event timestamp                             | Result if the signature is otherwise valid               |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `T < valid_until_ts` and `T <= expired_ts`  | `Verified`                                               |
+| `T == valid_until_ts` and `T <= expired_ts` | `Verified` (freshness is inclusive)                      |
+| `valid_until_ts < T <= expired_ts`          | `Verified` (offline stale-cache rule applies on failure) |
+| `T == expired_ts`                           | `Verified` (retirement is inclusive)                     |
+| `T > expired_ts`                            | Body is unusable                                         |
 
 The implementation survey that informed this draft found Synapse and Continuwuity accept `T == expired_ts`; the surveyed
 Tuwunel version did not apply `expired_ts` during event verification. The latter is a compatibility bug, not the
@@ -341,8 +339,7 @@ events where one signature fails while another signer is `Unresolved`.
 - **Preferred binding:** serving one body leaves event verification vague and requires notary/direct promotion rules.
 - **First-observed `expired_ts`:** results depend on observation order. Taking the maximum gives order-independent
   bounds, with a deliberate bias toward historical verifiability.
-- **Notary consensus:** majority voting adds a third-party trust assumption; notaries can have stale / incomplete
-  caches.
+- **Notary consensus:** majority voting adds third-party trust assumptions; notaries can have wrong caches.
 
 ## Security considerations
 
