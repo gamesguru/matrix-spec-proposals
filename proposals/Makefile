@@ -31,7 +31,7 @@ format:
 .PHONY: lint
 lint:
 	$(require_md)
-	markdownlint -- $(MD_FILES_Q)
+	PRETTIER_WIDTH=$(PRETTIER_WIDTH) markdownlint --config .markdownlint.js -- $(MD_FILES_Q)
 
 .PHONY: python
 python:
