@@ -26,11 +26,11 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 
 Homeservers MUST cache authenticated key responses. They MUST persist each key body (within limits), and: whether it was
 learned directly or via a notary (or both), its clamped `valid_until_ts`, and any observed `expired_ts`. They MUST
-persist the key-ID-to-body map in each admitted payload, its clamped `valid_until_ts`, canonical ID (new), and most
-recently "observed at" from the origin. This state MUST let a server select each origin's live payload after a restart
-using the rules below. A server that answers `/_matrix/key/v2/query` MUST also persist at least one complete
-origin-signed payload for each body it retains. A non-notary MAY persist the admitted payloads themselves instead of the
-per-payload selection metadata, provided it can make the same live-payload selection after restart.
+persist the key-ID-to-body map in each admitted payload, its clamped `valid_until_ts`, canonical key ID (new), and most
+recently "observed at" from the origin. Notaries MUST persist the complete origin-signed payloads required by
+[Notary queries](#notary-queries) for each body they retain.
+
+<!-- Edit marker. -->
 
 A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
 refresh before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` they have
