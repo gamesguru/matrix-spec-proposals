@@ -338,11 +338,20 @@ per-origin retired-body caps below.
    explicitly retired bodies, use the greatest observed `expired_ts`; otherwise use the greatest `valid_until_ts` from
    an admitted payload listing it as active. Log evictions with the server name, key ID, and body digest.
 
-An event-backed body is one that verifies a signature on an accepted event the server retains. Implementations MUST
-retain that body and at least one complete origin-signed payload containing it for as long as they retain the event.
-Such bodies do not count toward the per-origin retired-body limit. Listing a body in `verify_keys` alone does not make
-it event-backed. This priority preserves evidence that is actually needed to reverify retained history; it does not make
-a key eligible outside its normal timestamp and signature rules.
+An event-backed body is one that verifies a signature on an event retained as validated history: the event passed
+signature verification and event-state authorization. This includes a soft-failed event while the server retains it as
+validated history or uses it as authorization context. An ordinary outlier that has not passed both checks is not
+event-backed. Implementations MUST retain that body and at least one complete origin-signed payload containing it for as
+long as the event remains in validated history. Such bodies do not count toward the per-key or per-origin retired-body
+limits. Listing a body in `verify_keys` alone does not make it event-backed. This priority preserves evidence that is
+actually needed to reverify retained history; it does not make a key eligible outside its normal timestamp and signature
+rules.
+
+Pin references MUST be owned by the event and identify the exact key body. Reprocessing or promoting the same event MUST
+update its references idempotently. Implementations MUST release its references if the event is later rejected or
+removed from validated history and is no longer usable as authorization context. Removing an event from the timeline
+alone MUST NOT release its references while it remains validated history or usable authorization context. A shared body
+remains event-backed while any retained validated event still depends on it.
 
 ### Conformance tests
 
