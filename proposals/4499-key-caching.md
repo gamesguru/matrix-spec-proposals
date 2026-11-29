@@ -1,19 +1,17 @@
 # MSC4499: Server signing key caching and key ID collision handling
 
-Reusing a signing key ID for a different public key breaks federation: Synapse's key cache has used last-write-wins,
-while other servers have kept the first body they saw. Servers can therefore disagree about the same event and room
-state. Some old deployments still use the literal key ID `ed25519:auto`, including keys generated before Synapse added
-randomized suffixes. A wiped database can also reset whatever state or clock a timestamp-based ID depended on. And when
-a new operator takes over a domain, they may not even know there was an old deployment to preserve keys from (for
-example, a domain that used to run Conduit).
+Reusing a signing key ID for a different public key breaks federation: Synapse uses last-write-wins, while Conduits keep
+the first body seen. Servers therefore disagree about the same event and room state. Some have used `ed25519:auto` or
+`ed25519:0`; a wiped database can also reset whatever counter the generator depended on. And when a new operator takes
+over a domain, they may not even know there was an old deployment or prior keys associated with their domain.
 
 This proposal says to keep each authenticated key body that is observed and try each eligible body when verifying event
-signatures. It also defines how notaries return retained history, how receivers handle missing evidence, and how storage
-stays bounded. It updates the key caching and query behavior in the
+signatures. It also defines how notaries return retained history, how receivers handle missing evidence, and the order
+to evict keys when storage grows unbounded. It updates key caching and request syntax in the
 [Server-Server API](https://spec.matrix.org/v1.19/server-server-api/#retrieving-server-keys).
 
-A key ID is only a label; it does not prove that two responses contain the same key. Reusing an ID for a different key
-remains a protocol violation. Keeping both bodies limits the damage it causes, but does not make the reuse valid.
+A key ID is only a label; it does not prove identity. Reusing an ID for a different key is NOT RECOMMENDED; a future
+room version may prohibit it outright. Keeping all keys allows verifying, but it does not make reuse prudent.
 
 ## Proposal
 
@@ -22,8 +20,7 @@ remains a protocol violation. Keeping both bodies limits the damage it causes, b
 These rules apply to remote server signing keys obtained from `GET /_matrix/key/v2/server` or
 `POST /_matrix/key/v2/query`. They cover event signature verification and the caching needed for it. They do not change
 room authorization rules. They also specify which keys may authenticate an `X-Matrix` request; that
-request-authentication rule is below. This MSC adds no requirements for `m.federate: false` rooms unless their events
-are leaked to other servers; from that point, the ordinary federation rules apply.
+request-authentication rule is below. This MSC adds no requirements for `m.federate: false` rooms.
 
 ### Caching keys
 
@@ -65,7 +62,7 @@ Receivers MUST reject a payload that exceeds either limit.
 
 A key response is usable only when all of the following are true:
 
-1. Valid JSON, no duplicate field names. Receivers MUST detect duplicates in the raw JSON before ordinary parsing.
+1. Valid JSON, no duplicate names within an object. Receivers MUST detect dupes in raw JSON before ordinary parsing.
 2. `server_name` matches the requested server; key IDs `≤ 255` UTF-8 bytes; it contains at least one active key.
 3. A key ID maps to at most one key body within the payload (across both `verify_keys` and `old_verify_keys`).
 4. Every entry in `verify_keys` has a valid origin self-signature, checked against that key's listed body.
@@ -209,9 +206,19 @@ key may still validate its signature.
 
 `Unresolved` and `Failed` are not final rejection decisions. A receiver MUST NOT permanently reject an event or its
 dependants solely for either result. It MUST re-evaluate retained events when new evidence arrives. A `Failed` event may
-be dropped locally, but MUST be fully checked again if presented later. If an event named by state, a state response, or
-an auth chain is absent locally because its signature is `Unresolved` or `Failed`, it MUST be treated as unavailable,
-not as a state-resolution failure. Missing auth data for an event already accepted is a separate local error.
+be dropped locally, but MUST be fully checked again if presented later.
+
+A state set, state response, or auth chain that names an unverified event (`Invalid`, `Unresolved`, or `Failed`) is not
+evidence that the event is valid and MUST NOT cause the receiver to accept it. Its absence MUST NOT, by itself, abort
+state resolution, backfill, or ancestor-closure and state-difference computation: treat it as absent for that
+computation, contributing no auth ancestors or state value, and synthesizing no auth edge, key binding, or substitute
+state event. Implementations SHOULD log the room ID, event ID, and reason at warning level, rate-limited per pair.
+
+A later event whose authorization requires the unverified event MUST NOT be accepted until that auth event is available,
+`Verified`, and passes the room's auth rules. If the auth event is `Unresolved` or `Failed`, the later event MUST NOT be
+permanently rejected solely for that reason. Any retained copy MUST be retried when new evidence arrives, and a dropped
+event MUST be fully checked again if presented later. Missing auth data for an event already accepted is a separate
+local error.
 
 Implementations that cache permanent rejections by event ID MUST exempt `Failed` events, so new evidence or a later
 presentation can trigger a fresh verification.
