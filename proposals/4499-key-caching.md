@@ -25,7 +25,7 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 ### Caching keys
 
 Homeservers MUST cache authenticated key responses. They MUST persist each retained body, its provenance (direct, via a
-notary, or both), its clamped `valid_until_ts`, and the greatest observed `expired_ts`. For each admitted payload, they
+notary, or both), its clamped `valid_until_ts`, and the greatest observed `expired_ts`. For each retained payload, they
 MUST persist its `verify_keys` map, clamped `valid_until_ts`, canonical payload digest as defined below, provenance, and
 most recent direct-fetch timestamp (if any). Notaries MUST persist the complete origin-signed payloads required by
 [Notary queries](#notary-queries) for each body they retain. Non-notaries MAY persist complete admitted payloads instead
@@ -33,19 +33,20 @@ of separate payload-selection metadata, but MUST persist each payload's clamped 
 direct-fetch timestamp alongside it.
 
 A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
-refresh 3 days before that deadline. For the same body, receivers keep the greatest clamped `valid_until_ts` observed.
-If a later response places a body in `old_verify_keys`, the receiver records its `expired_ts`.
+refresh before that clamped deadline, for example halfway through its remaining validity window. For the same body,
+receivers keep the greatest clamped `valid_until_ts` observed. If a later response places a body in `old_verify_keys`,
+the receiver records its `expired_ts`.
 
 <!-- Edit marker. -->
 
-Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures (in-memory)
-and apply exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before the current
-backoff delay elapses. Once it elapses, inbound demand MAY trigger one probe. While that probe is in flight, concurrent
-arrivals MAY coalesce onto it or fail fast, but MUST NOT start another outbound request. If the probe fails, the next
-backoff interval begins. Implementations SHOULD coalesce overlapping fetches. If they do, they MUST key the coalescing
-by both the target server and the route (direct or a specific notary). A notary batch may cover several targets, so
-target-only coalescing is insufficient. All waiters MUST observe the same terminal result, and one shared failure counts
-once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
+Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures (in-memory
+is sufficient) and apply exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before
+the current backoff delay elapses. Once it elapses, inbound demand MAY trigger one probe. While that probe is in flight,
+concurrent arrivals MAY coalesce onto it or fail fast, but MUST NOT start another outbound request. If the probe fails,
+the next backoff interval begins. Implementations SHOULD coalesce overlapping fetches. If they do, they MUST key the
+coalescing by both the target server and the route (direct or a specific notary). A notary batch may cover several
+targets, so target-only coalescing is insufficient. All waiters MUST observe the same terminal result, and one shared
+failure counts once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
 
 If an event signature fails against every retained candidate, or no retained body is eligible at the event timestamp,
 the receiver SHOULD refresh the key. The second case includes a known key ID with no active body; it is `Unresolved`,
@@ -106,11 +107,12 @@ directly or through a notary. For each body, receivers track:
 Implementations SHOULD log a collision with the server name, key ID, and both body digests. If a body outside the
 current payload verifies an event, they SHOULD log the event ID, room ID, and verifying digest.
 
-The current payload is the admitted payload with the greatest clamped `valid_until_ts`; ties go to direct provenance,
-then the lowest SHA-256 digest of its canonical JSON with `signatures` and `unsigned` removed. This choice is only for
-retention ranking and efficiency. It does not choose which key may verify an event. A body is direct if it has appeared
-in a direct fetch, and notary-only otherwise. If a direct fetch later returns the same body, promote it to direct.
-Receivers SHOULD try a direct fetch after learning a body from a notary, without delaying the current verification.
+The canonical payload digest is the SHA-256 digest of canonical JSON with `signatures` and `unsigned` removed. The
+current payload is the admitted payload with the greatest clamped `valid_until_ts`; ties go to direct provenance, then
+the lowest canonical payload digest. This choice is only for retention ranking and efficiency. It does not choose which
+key may verify an event. A body is direct if it has appeared in a direct fetch, and notary-only otherwise. If a direct
+fetch later returns the same body, promote it to direct. Receivers SHOULD try a direct fetch after learning a body from
+a notary, without delaying the current verification.
 
 A body absent from the current payload is treated as retired for storage ranking. That inference does not set an
 `expired_ts`, say when the key stopped being used, or bound event verification. A newer payload that omits a key does
@@ -135,14 +137,16 @@ payloads that a notary already discarded.
 
 For an ordinary query that names key IDs, a notary returns at most one payload per requested ID. It chooses among
 retained payloads that list a retained body for that ID, preferring the qualifying payload with the greatest
-`valid_until_ts`. An empty criteria object for a named key ID (`{}`) does not change this selection. If the server's
-key-ID map is empty (no IDs were requested), the notary returns its `current_payload`. If selections for different IDs
-produce payloads that disagree about a shared key ID, the notary processes distinct payloads by descending
-`valid_until_ts`, then the canonical payload digest defined below in bytewise ascending order, and omits any payload
-that conflicts with one already selected. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a
-payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return
-the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet
-the requested lifetime. An omitted entry means missing evidence, not “this server has no keys.”
+`valid_until_ts`, then the lowest canonical payload digest. An empty criteria object for a named key ID (`{}`) does not
+change this selection. If the server's key-ID map is empty (no IDs were requested), the notary returns its
+`current_payload`; if none is retained with `valid_until_ts` at or after the current time, it SHOULD fetch a fresh
+payload. If selections for different IDs produce payloads that disagree about a shared key ID, the notary processes
+distinct payloads by descending `valid_until_ts`, then the canonical payload digest defined below in bytewise ascending
+order, and omits any payload that conflicts with one already selected. If the requester sets `minimum_valid_until_ts`,
+the notary SHOULD fetch a payload that meets it. If omitted, the notary uses the current time. If it cannot meet the
+requested time, it MAY return the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT
+alter a signed payload to meet the requested lifetime. An omitted entry means missing evidence, not “this server has no
+keys.”
 
 A requester may ask for retained history by adding either `"tk.nutra.msc4499.include_historical"` (the unstable name) or
 `"include_historical"` (the stable name) to a key ID's query criteria. A request MAY include both names only when their
@@ -318,27 +322,27 @@ Client-Server representation of local overrides is out of scope.
 
 ### Storage limits
 
-Implementations MUST bound retained bodies. An evicted body MAY be re-fetched and re-admitted unless it is blocked.
+Implementations MUST bound retained storage across origins. An evicted body MAY be re-fetched and re-admitted if
+permitted. At capacity, implementations MUST NOT evict a body needed to verify an accepted event they still retain; they
+MAY decline to admit new key evidence or new events instead. Event-backed bodies are exempt from the per-key and
+per-origin retired-body caps below.
 
-1. **Per key ID:** retain at least 2 distinct bodies; 8 is RECOMMENDED. If over the configured cap, prefer, in order: a
-   body in the current payload, direct provenance, corroborated body, earlier first-seen time, then lower digest in
-   bytewise order. Discard and log the lowest-ranked body, including the server name, key ID, and digest.
+1. **Per key ID:** retain at least 2 distinct unpinned bodies; 8 is RECOMMENDED. If over the configured cap, prefer, in
+   order: a body in the current payload, direct provenance, earlier first-seen time, then lower digest in bytewise
+   order. Discard and log the lowest-ranked body, including the server name, key ID, and digest.
 
-2. **Per origin:** keep no more than 50 active bodies in the current payload and 3,000 retired bodies. Retired means
-   absent from the current payload's `verify_keys`; inferred retirement affects storage only. Keep active bodies. Rank
-   retired _corroborated_ bodies before uncorroborated; tie-break by retirement time descending, then key ID in bytewise
-   ascending order, and finally body digest in bytewise ascending order. For explicitly retired bodies, use the greatest
-   observed `expired_ts`; otherwise use the greatest `valid_until_ts` from an admitted payload listing it as active. Log
-   corroborated body evictions.
+2. **Per origin:** keep no more than 50 active bodies in the current payload and 3,000 retired bodies, in addition to
+   bodies needed to verify accepted events the server still retains. Retired means absent from the current payload's
+   `verify_keys`; inferred retirement affects storage only. Keep active bodies. Rank other retired bodies by retirement
+   time descending, then key ID in bytewise ascending order, and finally body digest in bytewise ascending order. For
+   explicitly retired bodies, use the greatest observed `expired_ts`; otherwise use the greatest `valid_until_ts` from
+   an admitted payload listing it as active. Log evictions with the server name, key ID, and body digest.
 
-3. **Global:** implementations MUST set a global ceiling; 200,000 bodies is RECOMMENDED. When full, evict the
-   lowest-ranked retired body from the origin holding the most retained bodies (ties by server name in bytewise order).
-   Implementations MUST NOT evict active bodies solely to meet this limit. If no retired body can be evicted, reject the
-   new candidate and log that the ceiling was reached.
-
-A body is corroborated if an admitted origin-signed payload listed it in `verify_keys`, or an operator marks it based on
-independently verified evidence. A body seen only in `old_verify_keys` is uncorroborated. Notary evidence counts only
-when it carries the unchanged origin-signed payload. Corroboration changes eviction order, not verification eligibility.
+An event-backed body is one that verifies a signature on an accepted event the server retains. Implementations MUST
+retain that body and at least one complete origin-signed payload containing it for as long as they retain the event.
+Such bodies do not count toward the per-origin retired-body limit. Listing a body in `verify_keys` alone does not make
+it event-backed. This priority preserves evidence that is actually needed to reverify retained history; it does not make
+a key eligible outside its normal timestamp and signature rules.
 
 ### Conformance tests
 
