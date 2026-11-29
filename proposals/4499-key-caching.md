@@ -132,16 +132,17 @@ payloads that a notary already discarded.
 
 For an ordinary query with key-ID criteria, a notary returns at most one payload per requested key ID. It chooses from
 retained payloads that list a retained body for that ID, preferring the qualifying payload with the greatest
-`valid_until_ts`. When the request has no key-ID criteria (an empty criteria object), the notary returns its current
-payload. Payloads for one server in the same ordinary response MUST NOT disagree about a key ID, since deployed
-requesters may merge them in response order. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a
-payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return
-the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet
-the requested lifetime. An omitted entry means missing evidence, not “this server has no keys.”
+`valid_until_ts`. When a key ID's criteria object is empty (`{}`), the notary returns its `current_payload`. Payloads
+for one server in the same ordinary response MUST NOT disagree about a key ID, since deployed requesters may merge them
+in response order. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a payload that meets it. If
+omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return the best retained payload
+that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet the requested lifetime. An
+omitted entry means missing evidence, not “this server has no keys.”
 
-A requester may ask for retained history by adding `"tk.nutra.msc4499.include_historical": true` (the unstable name for
-`include_historical`) to a key ID's query criteria. A supporting notary MUST return the ordinary payload and, for each
-retained body under that key ID, up to two distinct historical payloads:
+A requester may ask for retained history by adding either `"tk.nutra.msc4499.include_historical"` (the unstable name) or
+`"include_historical"` (the stable name) to a key ID's query criteria. A request MAY include both names only when their
+Boolean values agree; a notary MUST reject a request in which they conflict. A supporting notary MUST return the
+ordinary payload and, for each retained body under that key ID, up to two distinct historical payloads:
 
 - the payload with the greatest `valid_until_ts` that listed the body in `verify_keys`; and
 - the payload with the greatest `expired_ts` that listed it in `old_verify_keys`.
@@ -209,15 +210,21 @@ If one signer's signature fails but another required signer has no candidates, t
 key may still validate its signature.
 
 `Unresolved` and `Failed` are not final rejection decisions. A receiver MUST NOT permanently reject an event or its
-dependants solely for either result. A state set, state response, auth chain, or later event that names an unverified
-event (`Invalid`, `Unresolved`, or `Failed`) is not evidence that the event is valid and MUST NOT cause the receiver to
-accept it. Such a reference MUST NOT fail state resolution, backfill, or ancestor-closure and state-difference
-computation: treat the unverified event as absent (contributing no auth ancestors or state value, and synthesizing no
-auth edge, key binding, or substitute state event), and SHOULD log `(room_id, event_id)` and its reason at warning
-level, rate-limited per pair. This tolerance does not grant authorization: a later event whose auth check requires an
-unverified event MUST NOT be accepted unless that auth event becomes `Verified` (and MUST NOT be permanently rejected if
-that auth event is only `Unresolved` or `Failed`). Missing auth data for an event already accepted remains a local
-error.
+dependants solely for either result. It MUST re-evaluate retained events when new evidence arrives. A `Failed` event MAY
+be dropped locally, but MUST be fully checked again if presented later.
+
+A state set, state response, auth chain, or later event that names an unverified event (`Invalid`, `Unresolved`, or
+`Failed`) is not evidence that the event is valid and MUST NOT cause the receiver to accept it. Such a reference MUST
+NOT, by itself, abort state resolution, backfill, or ancestor-closure and state-difference computation: treat the
+unverified event as absent for that computation, contributing no auth ancestors or state value, and synthesizing no auth
+edge, key binding, or substitute state event. Implementations SHOULD log the room ID, event ID, and reason at warning
+level, rate-limited per `(room_id, event_id)` pair.
+
+A later event whose authorization requires the unverified event MUST NOT be accepted until that auth event is available,
+`Verified`, and passes the room's auth rules. If the auth event is `Unresolved` or `Failed`, the later event MUST NOT be
+permanently rejected solely for that reason: any retained copy MUST be retried when new evidence arrives, and a dropped
+event MUST be fully checked again if presented later. Missing auth data for an event already accepted is a separate
+local error.
 
 Implementations that cache permanent rejections by event ID MUST exempt `Failed` events, so new evidence or a later
 presentation can trigger a fresh verification.
