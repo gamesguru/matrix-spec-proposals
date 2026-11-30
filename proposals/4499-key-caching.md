@@ -37,8 +37,6 @@ refresh before that clamped deadline, for example halfway through its remaining 
 receivers keep the greatest clamped `valid_until_ts` observed. If a later response places a body in `old_verify_keys`,
 the receiver records its `expired_ts`.
 
-<!-- Edit marker. -->
-
 Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures (in-memory
 is sufficient) and apply exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before
 the current backoff delay elapses. Once it elapses, inbound demand MAY trigger one probe. While that probe is in flight,
@@ -93,7 +91,7 @@ directly or through a notary. For each body, receivers track:
 - the greatest clamped `valid_until_ts` from payloads listing it in `verify_keys`;
 - the greatest `expired_ts` from payloads listing it in `old_verify_keys`;
 - whether it was seen directly, through a notary, or both; and
-- whether it is corroborated by an origin-signed payload listing it as active.
+- whether it is event-backed by retained validated history.
 
 Implementations SHOULD log a collision with the server name, key ID, and both body digests. If a body outside the
 current payload verifies an event, they SHOULD log the event ID, room ID, and verifying digest.
@@ -129,12 +127,12 @@ retained payloads that list a retained body for that ID, preferring the qualifyi
 change this selection. If the server's key-ID map is empty (no IDs were requested), the notary returns its
 `current_payload`; if none is retained with `valid_until_ts` at or after the current time, it SHOULD fetch a fresh
 payload. If selections for different IDs produce payloads that disagree about a shared key ID, the notary processes
-distinct payloads by descending `valid_until_ts`, then the canonical payload digest defined below in bytewise ascending
-order, and omits any payload that conflicts with one already selected. If the requester sets `minimum_valid_until_ts`,
-the notary SHOULD fetch a payload that meets it. If omitted, the notary uses the current time. If it cannot meet the
-requested time, it MAY return the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT
-alter a signed payload to meet the requested lifetime. An omitted entry means missing evidence, not “this server has no
-keys.”
+distinct payloads by descending `valid_until_ts`, then the canonical payload digest defined in
+[Collisions and retained bodies](#collisions-and-retained-bodies) in bytewise ascending order, and omits any payload
+that conflicts with one already selected. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a
+payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return
+the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet
+the requested lifetime. An omitted entry means missing evidence, not “this server has no keys.”
 
 A requester may ask for retained history by adding either `"tk.nutra.msc4499.include_historical"` (the unstable name) or
 `"include_historical"` (the stable name) to a key ID's query criteria. A request MAY include both names only when their
@@ -181,7 +179,7 @@ Request authentication is separate. An `X-Matrix` request is authenticated at re
 not by trying historical bodies. Among admitted payloads for that origin whose clamped `valid_until_ts` is greater than
 or equal to the receiver's current time, select the live payload as follows: if any were fetched directly from the
 origin, choose the one most recently fetched directly (breaking ties by greatest clamped `valid_until_ts`, then lowest
-canonical JSON SHA-256 digest as above); otherwise choose the unexpired notary-admitted payload with the greatest
+canonical payload digest defined above); otherwise choose the unexpired notary-admitted payload with the greatest
 clamped `valid_until_ts` (breaking ties by that digest). Only the body mapped to the request's `key_id` in the live
 payload's `verify_keys` may authenticate the request, and only if any observed `expired_ts` for that body has not passed
 (`now <= expired_ts`). Bodies from superseded payloads and bodies known only from `old_verify_keys` MUST NOT
@@ -233,7 +231,7 @@ a difference in verification policy.
 For an offline archive or a database tool, a network call may not be possible. If a room version requires
 `valid_until_ts` and no cached payload covers `T`, the verifier SHOULD still check the signature against the retained
 body. A valid signature may be recorded as `verified_without_fresh_validity_response`; that result is tentative (not
-full protocol verification) and does not corroborate the body. A failed signature in a stale-cache case remains
+full protocol verification) and does not make the body event-backed. A failed signature in a stale-cache case remains
 **unverified**. This exception does NOT change the `expired_ts` cutoff: a retired body is still unusable whenever
 `T > expired_ts`.
 
@@ -267,12 +265,11 @@ query configured notaries. It cannot catch a collision after a total database wi
 public-key digest or independent randomness (persisted uniqueness alone does not survive total state loss).
 
 If a private key is lost, the administrator MUST create a new key with a new ID. If the old public key is known, it
-SHOULD be published in `old_verify_keys` with an estimated `expired_ts`. A payload that lists it only as old is
-uncorroborated unless an admitted payload previously listed the same body as active or an operator verifies it
-independently. If the public key is lost entirely, events signed by it cannot be recovered on servers that never cached
-it. If every peer and notary that retained a payload later evicts it, a historical query cannot restore it. This
-proposal has no separate origin-controlled retention signal; adding one would need its own update, replay, and
-compromise rules.
+SHOULD be published in `old_verify_keys` with an estimated `expired_ts`. A body listed only in `old_verify_keys` starts
+unpinned under the retired-body cap, and becomes event-backed once it verifies an event retained in validated history.
+If the public key is lost entirely, events signed by it cannot be recovered on servers that never cached it. If every
+peer and notary that retained a payload later evicts it, a historical query cannot restore it. This proposal has no
+separate origin-controlled retention signal; adding one would need its own update, replay, and compromise rules.
 
 Implementations MUST provide an operator mechanism to evict a retained body by server name, key ID, and digest. They
 SHOULD allow the operator to block that digest from future admission. Eviction and blocking MUST be logged and MUST NOT
@@ -312,11 +309,11 @@ per-origin retired-body caps below.
 An event-backed body is one that verifies a signature on an event retained as validated history: the event passed
 signature verification and event-state authorization. This includes a soft-failed event while the server retains it as
 validated history or uses it as authorization context. An ordinary outlier that has not passed both checks is not
-event-backed. Implementations MUST retain that body and at least one complete origin-signed payload containing it for as
-long as the event remains in validated history. Such bodies do not count toward the per-key or per-origin retired-body
-limits. Listing a body in `verify_keys` alone does not make it event-backed. This priority preserves evidence that is
-actually needed to reverify retained history; it does not make a key eligible outside its normal timestamp and signature
-rules.
+event-backed. Servers that answer `/_matrix/key/v2/query` MUST retain that body and at least one complete origin-signed
+payload containing it for as long as the event remains in validated history. Other implementations SHOULD retain a
+complete payload containing the body. Such bodies do not count toward the per-key or per-origin retired-body limits.
+Listing a body in `verify_keys` alone does not make it event-backed. This priority preserves evidence that is actually
+needed to reverify retained history; it does not make a key eligible outside its normal timestamp and signature rules.
 
 Pin references MUST be owned by the event and identify the exact key body. Reprocessing or promoting the same event MUST
 update its references idempotently. Implementations MUST release its references if the event is later rejected or
@@ -368,7 +365,8 @@ revoking accepted events, and treating unverified state references as absent bou
 expiry time the origin never signed.
 
 **Notary flooding.** A rogue notary could try to fill a cache with competing bodies and evict a legitimate one. The
-retention order puts direct observations above notary-only observations, and all three storage ceilings still apply.
+retention order puts direct observations above notary-only observations, and the per-key, per-origin, and total storage
+bounds still apply.
 
 **X-Matrix request auth is separate.** Retired keys verify past events in their `expired_ts` bound, not API requests.
 
