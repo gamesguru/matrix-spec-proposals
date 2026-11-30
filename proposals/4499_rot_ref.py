@@ -441,7 +441,11 @@ def verify_transition(tx: object, binding: MasterBinding) -> MasterBinding | Non
             return None
         if not (
             (f_seq is None and f_dig is None)
-            or (is_safe_int(f_seq) and f_seq < MAX_RECORDS and b64u_decode_canonical(f_dig, 32) is not None)
+            or (
+                is_safe_int(f_seq)
+                and f_seq < MAX_RECORDS
+                and b64u_decode_canonical(f_dig, 32) is not None
+            )
         ):
             return None
         old_sig = b64u_decode_canonical(tx["old_signature"], 64)
@@ -480,7 +484,11 @@ def verify_transition(tx: object, binding: MasterBinding) -> MasterBinding | Non
             return None
         if not (
             (f_seq is None and f_dig is None)
-            or (is_safe_int(f_seq) and f_seq < MAX_RECORDS and b64u_decode_canonical(f_dig, 32) is not None)
+            or (
+                is_safe_int(f_seq)
+                and f_seq < MAX_RECORDS
+                and b64u_decode_canonical(f_dig, 32) is not None
+            )
         ):
             return None
         if tx["old_signature"] is not None:
@@ -1012,9 +1020,7 @@ class ReceiverOrigin:
         self.crypto_discontinuous = True
         self.state = BindingState.DISCONTINUOUS
 
-    def _revalidate_roots_against_incoming_tx(
-        self, gen: int, expected_tx: str
-    ) -> None:
+    def _revalidate_roots_against_incoming_tx(self, gen: int, expected_tx: str) -> None:
         vpool = self.validated_pool.get(gen, {})
         bad_roots = [
             rdig
@@ -1027,9 +1033,7 @@ class ReceiverOrigin:
             proof = (gen, rdig, expected_tx)
             if proof not in self.tx_mismatch_proofs:
                 self.tx_mismatch_proofs.append(proof)
-        for rdig in [
-            d for d, (_, st) in vpool.items() if st.digests[0] in bad_roots
-        ]:
+        for rdig in [d for d, (_, st) in vpool.items() if st.digests[0] in bad_roots]:
             del vpool[rdig]
         self.crypto_discontinuous = True
         self.state = BindingState.DISCONTINUOUS
@@ -2067,9 +2071,7 @@ def run_suite() -> None:
         key_id="ed25519:0",
         online_pub=k2_p,
     )
-    iso.ingest_extension(
-        {"version": 1, "master_transitions": [], "records": [g5_r0]}
-    )
+    iso.ingest_extension({"version": 1, "master_transitions": [], "records": [g5_r0]})
     assert iso.state == BindingState.ACTIVE
     assert iso.request_allowed("ed25519:0", k2_p, {"ed25519:0": k2_p})
 
