@@ -1165,9 +1165,10 @@ recognise and remove a rotated device. The client's own revoked-device list is u
 MUST NOT be replaced by an empty statement.
 
 v1 carries no registry digest. A commit or merge MAY carry an optional `registry_digest` (BLAKE3 over the canonical
-sorted `(principal, epoch_id, device_root_tip_ids)`), and a client that sees one MUST verify it against the registry it
-built. It is reserved until the server endpoint above ships; v1 relies on the leaf-bound `(height, generation)` values
-and tip-bundle delivery, and a missing `registry_digest` is not an error.
+sorted `(principal, identity_tip_event_id, device_root_tip_ids)`, where `identity_tip_event_id` is the principal's
+current `create`, epoch, or `burn` chain tip), and a client that sees one MUST verify it against the registry it built.
+It is reserved until the server endpoint above ships; v1 relies on authenticated tip-bundle delivery and monotonic
+device-root resolution, and a missing `registry_digest` is not an error.
 
 ## Potential issues
 
