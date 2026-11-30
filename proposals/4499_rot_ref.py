@@ -891,9 +891,12 @@ class ReceiverOrigin:
         rrset = parse_dns_rrset(dns_txt_records)
         self.crypto_discontinuous = False
         self.transition_fork_proofs.clear()
+        self.transitions.clear()
+        self.validated_transitions.clear()
         if not rrset:
             self.state = BindingState.ABSENT
             self.active_binding = None
+            self.bindings.clear()
             return
         top = rrset[-1]
         self.tx_mismatch_proofs = [
@@ -906,7 +909,7 @@ class ReceiverOrigin:
             top.master_key,
             top.next_master_commit,
         )
-        self.bindings[top.generation] = b
+        self.bindings = {top.generation: b}
         self.active_binding = b
         self.prior_continuity_known = False
         self.state = (
@@ -2034,6 +2037,15 @@ def run_suite() -> None:
         tf.observe_dns(DnssecOutcome.SECURE, dns0)
         assert tf.state == BindingState.DISCONTINUOUS  # Survives DNS refresh!
 
+    tf_split = ReceiverOrigin(srv)
+    tf_split.observe_dns(DnssecOutcome.SECURE, dns0)
+    for tx in (tx01, tx01_alt):
+        tf_split.ingest_extension(
+            {"version": 1, "master_transitions": [tx], "records": []}
+        )
+    assert tf_split.state == BindingState.DISCONTINUOUS
+    assert len(tf_split.transition_fork_proofs) == 1
+
     # H28: operator_reset isolates key_id history across an unlinked generation jump
     iso = ReceiverOrigin(srv)
     iso.observe_dns(DnssecOutcome.SECURE, dns0)
@@ -2042,6 +2054,7 @@ def run_suite() -> None:
     )
     dns5 = [fmt_dns_active(5, m3_p, m0_p)]
     iso.operator_reset(dns5)
+    assert not iso.transitions and not iso.validated_transitions
     g5_r0 = sign_record(
         m3_s,
         srv,
