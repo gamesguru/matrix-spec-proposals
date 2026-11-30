@@ -25,12 +25,17 @@ request-authentication rule is below. This MSC adds no requirements for `m.feder
 ### Caching keys
 
 Homeservers MUST cache authenticated key responses. They MUST persist each retained body, its provenance (direct, via a
-notary, or both), its clamped `valid_until_ts`, and the greatest observed `expired_ts`. For each retained payload, they
-MUST persist its `verify_keys` map, clamped `valid_until_ts`, canonical payload digest as defined below, provenance, and
-most recent direct-fetch timestamp (if any). Notaries MUST persist the complete origin-signed payloads required by
-[Notary queries](#notary-queries) for each body they retain. Non-notaries MAY persist complete admitted payloads instead
-of separate payload-selection metadata, but MUST persist each payload's clamped `valid_until_ts` and most recent
-direct-fetch timestamp alongside it.
+notary, or both), its clamped `valid_until_ts`, and the greatest observed `expired_ts`. A retained body MUST be indexed
+by server name, key ID, and the SHA-256 digest of its decoded public-key bytes. A cache that can hold only one body per
+key ID is not conformant, because a key ID may map to several retained bodies.
+
+For each retained payload, homeservers MUST persist its `verify_keys` and `old_verify_keys` maps, including each
+`old_verify_keys` entry's `expired_ts`, its clamped `valid_until_ts`, canonical payload digest as defined below,
+provenance, and most recent direct-fetch timestamp (if any). Implementations SHOULD persist the binding between each
+payload and the bodies it lists, including whether the listing is in `verify_keys` or `old_verify_keys`. Notaries MUST
+persist the complete origin-signed payloads required by [Notary queries](#notary-queries) for each body they retain.
+Non-notaries MAY persist complete admitted payloads instead of separate payload-selection metadata, but MUST persist
+each payload's clamped `valid_until_ts` and most recent direct-fetch timestamp alongside it.
 
 A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
 refresh before that clamped deadline, for example halfway through its remaining validity window. For the same body,
@@ -81,8 +86,9 @@ relayed event, state response, or bare key supplied by another server does not a
 ### Collisions and retained bodies
 
 A key body is identified by the server name, algorithm, key ID, and decoded public-key bytes. Different base64 spellings
-of the same decoded bytes are the same body. The SHA-256 digest of the decoded bytes is used for indexing, logging, and
-operator actions.
+of the same decoded bytes are the same body. The SHA-256 digest of the decoded bytes is the body's storage identity: a
+key ID is a label that may map to several bodies, and implementations MUST index bodies by
+`(server_name, key_id, body_digest)`. The digest is also used for logging and operator actions.
 
 When an authenticated payload presents a different body under a key ID already seen, receivers MUST retain both bodies,
 subject to the storage limits below. They MUST NOT choose a winner based on arrival order or whether the response came
@@ -96,12 +102,13 @@ directly or through a notary. For each body, receivers track:
 Implementations SHOULD log a collision with the server name, key ID, and both body digests. If a body outside the
 current payload verifies an event, they SHOULD log the event ID, room ID, and verifying digest.
 
-The canonical payload digest is the SHA-256 digest of canonical JSON with `signatures` and `unsigned` removed. The
-current payload is the admitted payload with the greatest clamped `valid_until_ts`; ties go to direct provenance, then
-the lowest canonical payload digest. This choice is only for retention ranking and efficiency. It does not choose which
-key may verify an event. A body is direct if it has appeared in a direct fetch, and notary-only otherwise. If a direct
-fetch later returns the same body, promote it to direct. Receivers SHOULD try a direct fetch after learning a body from
-a notary, without delaying the current verification.
+The canonical payload digest is the SHA-256 digest of canonical JSON with `signatures` and `unsigned` removed. It is the
+identity of a retained payload: deduplication, pagination cursors, and payload tie-breaking use this 32-byte raw digest
+(ordered bytewise ascending), not the key ID. The current payload is the admitted payload with the greatest clamped
+`valid_until_ts`; ties go to direct provenance, then the lowest canonical payload digest. This choice is only for
+retention ranking and efficiency. It does not choose which key may verify an event. A body is direct if it has appeared
+in a direct fetch, and notary-only otherwise. If a direct fetch later returns the same body, promote it to direct.
+Receivers SHOULD try a direct fetch after learning a body from a notary, without delaying the current verification.
 
 A body absent from the current payload is treated as retired for storage ranking. That inference does not set an
 `expired_ts`, say when the key stopped being used, or bound event verification. A newer payload that omits a key does
@@ -136,17 +143,37 @@ the requested lifetime. An omitted entry means missing evidence, not “this ser
 
 A requester may ask for retained history by adding either `"tk.nutra.msc4499.include_historical"` (the unstable name) or
 `"include_historical"` (the stable name) to a key ID's query criteria. A request MAY include both names only when their
-Boolean values agree; a notary MUST reject conflicting values with HTTP 400 and `M_INVALID_PARAM`. A supporting notary
-MUST return the ordinary payload and, for each retained body under that key ID, up to two distinct historical payloads:
+Boolean values agree; a notary MUST reject conflicting values with HTTP 400 and `M_INVALID_PARAM`. For each retained
+body under a historically queried key ID, a supporting notary MUST include the ordinary payload (if any) and each of the
+following retained anchor payloads when available:
 
-- the payload with the greatest `valid_until_ts` that listed the body in `verify_keys`; and
-- the payload with the greatest `expired_ts` that listed it in `old_verify_keys`.
+- the retained payload with the greatest `valid_until_ts` that listed the body in `verify_keys` (if any); and
+- the retained payload with the greatest `expired_ts` that listed it in `old_verify_keys` (if any).
 
-The notary MUST NOT merge these payloads and MUST omit duplicate payloads across all selections. It returns the ordinary
-payload first if it was not already selected, then orders the others by descending `valid_until_ts` and body digest in
-bytewise ascending order. Requesters MUST authenticate each payload independently. An expired response may still prove
-that a key was valid for an event's historical timestamp. Older notaries may ignore the unknown query field. If one
-explicitly rejects it, the requester MAY retry once without it, but that retry provides no historical evidence.
+These selections are a minimum coverage requirement (one or two distinct payloads per body depending on whether both
+listings exist and differ), not a per-body maximum: a notary MAY return additional distinct retained payloads for that
+key ID. It MUST NOT merge or edit payloads, and MUST deduplicate by canonical payload digest. For each server (ordered
+by `server_name` bytewise ascending), it orders the ordinary payload first, then any remaining anchor payloads above,
+and finally any additional historical payloads, breaking ties within the anchor and additional groups by descending
+`valid_until_ts`, then raw 32-byte canonical payload digest in bytewise ascending order.
+
+A historical response MUST be bounded by one limit across all servers and key IDs in the response, rather than by a
+fixed count per body. The default and RECOMMENDED maximum is 50 payloads. A requester MAY set `historical_limit` (or
+`"tk.nutra.msc4499.historical_limit"`) on criteria with `include_historical: true`. A notary MUST reject
+`historical_limit` or `historical_from` when `include_historical` is not `true`, and MUST reject a non-integer, Boolean,
+or non-positive `historical_limit` (or one exceeding $2^{53} - 1$) with HTTP 400 and `M_INVALID_PARAM`; it MAY cap a
+larger value at its own maximum. When several criteria across the request specify `historical_limit`, the smallest
+requested value applies to the response. If qualifying payloads remain unreturned for one or more servers after filling
+a page, the notary MUST include a top-level `next_batch` object (or `"tk.nutra.msc4499.next_batch"` when unstable
+request fields were used) mapping only each incomplete server name to a non-empty opaque string cursor, and MUST omit
+`next_batch` when no payloads remain. A requester resumes by setting `historical_from` (or
+`"tk.nutra.msc4499.historical_from"`) to that cursor on every historical criterion for that server; a notary MUST reject
+non-string, empty, conflicting, stale, or unknown cursors (or a cursor omitted on another historical criterion for that
+server) with HTTP 400 and `M_INVALID_PARAM`. Across all pages, the notary MUST return every available anchor payload for
+every retained body selected by the request. Requesters MUST authenticate each payload independently. An expired
+response may still prove that a key was valid for an event's historical timestamp. Older notaries may ignore the unknown
+query fields; if one explicitly rejects them, the requester MAY retry once without them, though that retry provides no
+historical evidence.
 
 If an upstream payload is malformed, the notary MUST still return HTTP 200 for the query and omit only that payload. It
 may return other valid payloads in the same batch. An empty result or missing historical payload is missing evidence,
@@ -325,7 +352,9 @@ remains event-backed while any retained validated event still depends on it.
 
 Conformance tests SHOULD vary payload arrival order, direct and notary sources, restarts, backoff, and storage pressure.
 They SHOULD cover equality at `valid_until_ts` and `expired_ts`, retries after new evidence arrives, and multi-signer
-events where one signature fails while another signer is `Unresolved`.
+events where one signature fails while another signer is `Unresolved`. Historical-query tests SHOULD cover a response
+larger than one page, verify that paging returns every available anchor payload per body without duplicates, and check
+that a small `historical_limit` does not turn into a per-body clamp.
 
 ## Potential issues
 
@@ -383,8 +412,12 @@ failures. This is deployment guidance, not a change to the requirements above.
 
 ## Unstable prefix
 
-While unstable, requesters use `tk.nutra.msc4499.include_historical`. Stable/accepted ID: `include_historical`. If both
-names are present with conflicting Boolean values, notaries reject the request with HTTP 400 and `M_INVALID_PARAM`.
+While unstable, requesters use `tk.nutra.msc4499.include_historical`, `tk.nutra.msc4499.historical_limit`, and
+`tk.nutra.msc4499.historical_from`, and notaries return `tk.nutra.msc4499.next_batch` when pagination continues (or
+`next_batch` once stable, matching the request namespace; if a request mixes stable and unstable names, `next_batch` is
+used). Stable/accepted IDs: `include_historical`, `historical_limit`, `historical_from`, and `next_batch`. If both names
+for a request field are present with conflicting values, notaries reject the request with HTTP 400 and
+`M_INVALID_PARAM`.
 
 ## Dependencies
 
@@ -406,8 +439,11 @@ A future room version can use content-addressed key IDs (from public-key bytes r
 This prevents reuse of a key ID, but requires a new room version and does not recover previously clobbered material.
 MSC4291 did this for room IDs.
 
-Prospective hash chaining or key-transparency logs for auditing key history are separate work; they cannot recover lost
-key material or prove continuity across a domain takeover.
+Appendix A specifies an optional DNSSEC-anchored signing-key rotation history with pre-rotated master keys. Where a
+DNSSEC master binding is active, it constrains live `X-Matrix` request authentication and establishes signed ordering
+and fork detection for retained history, without altering event verification, recovering lost key material, preventing
+split-view equivocation, or proving continuity across a cold-start domain takeover. Independent witnesses or a
+transparency log remain future work.
 
 Related proposals are below; none replaces the cache behavior needed today.
 
@@ -416,3 +452,335 @@ Related proposals are below; none replaces the cache behavior needed today.
 - MSC4100 on scoped signing keys,
 - MSC2961 on external signatures, and
 - MSC4556 for notary request limits.
+
+## Appendix A: Authenticated signing-key rotation history
+
+This appendix specifies an optional DNSSEC-anchored continuity layer for signing keys published by
+`GET /_matrix/key/v2/server` and relayed through `POST /_matrix/key/v2/query`. An opting-in server publishes a
+DNSSEC-authenticated **master key** and **next-master commitment** in DNS, and carries a signed, hash-chained rotation
+history in its key response.
+
+Where a DNSSEC master binding is active, rotation history constrains live `X-Matrix` request authentication against
+compromised online keys, extension stripping, and stale-payload replay, and exposes forks and unchained DNS swaps. It
+NEVER alters MSC4499 event signature verification, `expired_ts` bounds, room authorization, or state resolution; legacy
+and supporting homeservers therefore always converge on identical room state.
+
+### A.1 Terms and scope
+
+<!-- markdownlint-disable MD013 -->
+
+| Term                         | Meaning                                                                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master key $M_g$             | Offline Ed25519 public key for generation $g$, kept separate from online signing keys.                                                          |
+| Next-master commitment $C_g$ | Pre-rotation commitment $\text{SHA-256}(\texttt{"matrix-key-master-commit-v1\textbackslash 0"} \parallel M_{g+1})$ published with $M_g$.        |
+| Master binding $B_g$         | Validated tuple `(server_name, master_generation, status, master_key, next_master_commit)`.                                                     |
+| Master transition $T$        | Signed statement advancing generation $g$ to $g + 1$ (`rotate` or `recover`) or ending the chain (`retire`).                                    |
+| Rotation record $R_{g,s}$    | Canonical, $M_g$-signed statement at generation $g$, sequence $s$ (`authorize`, `cutoff`, or `revoke`).                                         |
+| Record digest $D(R_{g,s})$   | Domain-separated SHA-256 digest of `record_body`, excluding `signature`.                                                                        |
+| Canonical key body           | Canonical JSON object `{algorithm, key_id, public_key, server_name}` whose digest is `key_digest`.                                              |
+| Record fork                  | Two distinct valid records at the same `(server_name, master_generation, sequence)`, either both at sequence `0` or sharing a validated prefix. |
+| Transition fork              | Two distinct valid transitions from the same `(server_name, from_generation)`.                                                                  |
+| Binding state                | Per-origin receiver state: `absent`, `active`, `forked`, `discontinuous`, or `retired`.                                                         |
+
+<!-- markdownlint-enable MD013 -->
+
+A rotation record supplements MSC4499 payload authentication and retention; it never replaces the origin self-signature
+required on every active `verify_keys` entry. A malformed or absent extension MUST NOT invalidate an otherwise valid
+MSC4499 key payload for event verification.
+
+### A.2 Cryptography, encodings, and domain separation
+
+All digests use SHA-256 (32 bytes). All Ed25519 signatures MUST be verified under
+[ZIP-215](https://zips.z.cash/zip-0215) rules (`[8][S]B == [8]R + [8][k]A` with canonical scalar $0 \le S < L$).
+
+Every JSON object defined in this appendix MUST reject duplicate member names in the raw JSON before ordinary parsing
+(matching [Accepting key responses](#accepting-key-responses)), non-integer numbers (floats, exponents, booleans where
+integers are required), unknown member names, missing members, and integers outside the interoperable safe range $0$
+through $2^{53} - 1$ (9,007,199,254,740,991), inclusive. Hashed and signed JSON uses Matrix Canonical JSON.
+
+All binary values in Appendix A JSON objects and DNS records use **canonical unpadded base64url** (RFC 4648 §5, alphabet
+`[A-Za-z0-9_-]`, no `=` padding) and MUST round-trip to the identical string when decoded and re-encoded:
+
+- 32-byte digests, commitments, and Ed25519 public keys: 43 characters.
+- 64-byte Ed25519 signatures: 86 characters.
+
+When matching an Appendix A key against MSC4499 `verify_keys` or `old_verify_keys` (which use standard base64),
+receivers compare the **decoded 32-byte public key**.
+
+Every hash and signature prepends a distinct ASCII domain tag terminated by a single NUL byte (`0x00`):
+
+<!-- markdownlint-disable MD013 -->
+
+| Purpose                                               | Domain-separated input bytes                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Next-master commitment (`next_master_commit`)         | `matrix-key-master-commit-v1\0` $\parallel$ 32-byte raw next master public key |
+| Canonical key body digest (`key_digest`)              | `matrix-key-body-v1\0` $\parallel$ `canonical_json(canonical_key_body)`        |
+| Rotation record signature (`signature`)               | `matrix-key-rotation-v1\0` $\parallel$ `canonical_json(record_body)`           |
+| Rotation record digest (`record_digest`)              | `matrix-key-rotation-rec-v1\0` $\parallel$ `canonical_json(record_body)`       |
+| Master transition old-key signature (`old_signature`) | `matrix-key-master-tx-old-v1\0` $\parallel$ `canonical_json(transition_body)`  |
+| Master transition new-key signature (`new_signature`) | `matrix-key-master-tx-new-v1\0` $\parallel$ `canonical_json(transition_body)`  |
+| Master transition digest (`transition_digest`)        | `matrix-key-master-tx-rec-v1\0` $\parallel$ `canonical_json(transition_body)`  |
+
+<!-- markdownlint-enable MD013 -->
+
+`server_name` MUST be normalized Matrix form: lowercase ASCII host (IDNs as RFC 5891 A-labels) with optional `:port`
+(`1..65535`, no leading zeros). For a Matrix `key_id` of the form `<algorithm>:<version>` (split on the first `:`, total
+length 1–255 UTF-8 bytes, `<algorithm>` equal to `"ed25519"` and non-empty `<version>`), `canonical_key_body` has
+exactly four members:
+
+```json
+{
+  "algorithm": "ed25519",
+  "key_id": "ed25519:0",
+  "public_key": "<43-char canonical base64url of the 32 decoded key bytes>",
+  "server_name": "example.org"
+}
+```
+
+`key_digest` supplements `key_id` by committing to the complete key-body tuple; it does not replace `key_id`.
+
+### A.3 DNS master binding
+
+An opting-in operator publishes a DNSSEC-signed `TXT` RRset at `_matrix-key.<host>.` when `server_name` has no explicit
+port, and `_<port>._matrix-key.<host>.` when it does. Including the port label prevents distinct Matrix server names on
+one host from colliding. IP-literal server names cannot use this DNS mechanism. Matrix server discovery is unchanged.
+
+Each `TXT` RDATA (concatenating character-strings per RFC 1035 §3.3.14) uses semicolon-delimited `tag=value` pairs with
+optional ASCII spaces or tabs around `;` and `=`:
+
+```text
+v=matrix-key-v1; gen=0; status=active; key=<43-char base64url M_0>; next=<43-char base64url C_0>
+v=matrix-key-v1; gen=3; status=retired
+```
+
+1. `v` MUST be the first tag; TXT records without `v=matrix-key-v1` are ignored. Within `v=matrix-key-v1`, duplicate
+   tags or invalid known-tag values invalidate the record; unknown tags MUST be ignored.
+2. `gen` is REQUIRED (canonical decimal integer in $0 \dots 2^{53} - 1$). `status` is OPTIONAL and defaults to `active`
+   (`active` or `retired`).
+3. When `status=active`, `key` and `next` are REQUIRED (43-char base64url). When `status=retired`, `key` and `next` MUST
+   be absent.
+4. An RRset MAY carry adjacent generations (e.g., `gen=g` and `gen=g+1` during rollover), up to 8 `v=matrix-key-v1`
+   records, evaluated in ascending `gen` order. Conflicting records with the same `gen` or any malformed
+   `v=matrix-key-v1` record invalidate the RRset (treated like `Bogus`).
+
+Receivers MUST obtain DNSSEC status from a trusted validating resolver or validate locally, clamping cached TTLs to
+`[60s, 86400s]`, and MUST distinguish four outcomes:
+
+<!-- markdownlint-disable MD013 -->
+
+| DNSSEC outcome                                                                   | State `absent` (no prior binding)                                                                           | Cached `active`, `forked`, `discontinuous`, or `retired` binding         |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Secure** (valid `v=matrix-key-v1` RRset)                                       | Bootstrap highest `gen` (`active`, or `retired` if `status=retired`); mark continuity `< gen` as `unknown`. | Evaluate against cached binding per §A.4 and §A.7.                       |
+| **Secure NODATA / NXDOMAIN** (or Secure RRset with no `v=matrix-key-v1` records) | Remain `absent`.                                                                                            | If already `retired`, remain `retired`; otherwise enter `discontinuous`. |
+| **Insecure** (unsigned zone / broken DS chain)                                   | Remain `absent` (never trust unsigned DNS).                                                                 | DNSSEC downgrade: retain cached history and enter `discontinuous`.       |
+| **Bogus / Indeterminate** (bad RRSIG, `SERVFAIL`, timeout, malformed RRset)      | Remain `absent`; negative-cache with backoff.                                                               | Preserve cached binding and state unchanged; apply backoff.              |
+
+<!-- markdownlint-enable MD013 -->
+
+DNS is a bootstrap and corroboration source, not the history store. DNS changes never erase cached history.
+
+### A.4 Master-key transitions
+
+A transition body is a canonical JSON object with **exact** 10 members:
+
+```json
+{
+  "version": 1,
+  "server_name": "example.org",
+  "action": "rotate",
+  "from_generation": 0,
+  "to_generation": 1,
+  "from_master_key": "<43-char base64url M_0>",
+  "to_master_key": "<43-char base64url M_1>",
+  "to_next_master_commit": "<43-char base64url C_1>",
+  "final_sequence": 7,
+  "final_record_digest": "<43-char base64url D(R_{0,7}), or null>"
+}
+```
+
+The signed transition adds **exact** two members: `old_signature` (86-char base64url or `null`) and `new_signature`
+(86-char base64url). Given cached binding $B_g = (\text{server\_name}, g, \texttt{active}, M_g, C_g)$,
+`verify_transition(T, B_g)` holds iff the object parses under §A.2 with `version == 1`,
+`T.server_name == B_g.server_name`, `T.from_generation == g`, `T.from_master_key == M_g`, `T.to_master_key != M_g`,
+`T.to_master_key` opens $C_g$
+($\text{SHA-256}(\texttt{"matrix-key-master-commit-v1\textbackslash 0"} \parallel
+\text{decode}(\texttt{to\_master\_key})) = C_g$),
+`new_signature` verifies under `to_master_key`, and one action rule holds:
+
+1. **`action == "rotate"`:** `to_generation == g + 1` ($\le 2^{53} - 1$), `to_next_master_commit` is 43-char base64url,
+   `final_sequence` and `final_record_digest` are either both `null` or an integer in `0..255` and 43-char base64url
+   digest, and `old_signature` MUST be non-null and verify under $M_g$. While in `active` or `forked`, a valid `rotate`
+   MAY be accepted before DNS TTL expiry.
+2. **`action == "recover"`:** `to_generation == g + 1` ($\le 2^{53} - 1$), `to_next_master_commit` is 43-char base64url,
+   and `old_signature`, `final_sequence`, and `final_record_digest` MUST all be `null` (superseding generation $g$
+   wholesale, including when $g$ is `forked`). `recover` proves authority of pre-committed $M_{g+1}$, not why $M_g$ was
+   abandoned. Any transition chain containing a `recover` step, or exiting `discontinuous`, MUST be corroborated at its
+   terminal generation $g'$ by a DNSSEC `Secure` active record matching `(gen=g', key=M_{g'}, next=C_{g'})`.
+3. **`action == "retire"`:** `to_generation` and `to_next_master_commit` MUST be `null`; `final_sequence` and
+   `final_record_digest` are either both `null` or an integer in `0..255` and 43-char base64url digest; and
+   `to_master_key` reveals $M_{g+1}$ opening $C_g$ to verify `new_signature`. `old_signature` MUST be `null` or, if
+   present, verify under $M_g$. `retire` MUST be corroborated by a DNSSEC `Secure` record with `gen=g` and
+   `status=retired`; `NODATA`/`NXDOMAIN` alone MUST NOT authorize retirement from `active`, `forked`, or
+   `discontinuous`.
+
+Two distinct valid transitions out of the same `(server_name, from_generation)` are a **transition fork**: retain both
+and enter `discontinuous`. If both $M_g$ and $M_{g+1}$ are lost, publishing an unchained DNSSEC key puts cached
+receivers in `discontinuous`, while cold receivers bootstrap at the new generation with prior continuity `unknown`. On
+`rotate` or `retire`, `(final_sequence, final_record_digest)` is an audit pin for generation $g$: validated records in
+generation $g$ outside that digest's ancestor chain SHOULD be logged as anomalies, but MUST NOT block the
+$M_{g+1}$-signed transition. Operators opting in MUST deploy `rotation_history` on `GET /_matrix/key/v2/server` before
+publishing `_matrix-key` in DNS so peers never observe an `active` binding with missing history.
+
+### A.5 Rotation records
+
+A rotation record body is a canonical JSON object with **exact** 12 members:
+
+```json
+{
+  "version": 1,
+  "server_name": "example.org",
+  "master_generation": 0,
+  "sequence": 0,
+  "previous": null,
+  "previous_transition": null,
+  "action": "authorize",
+  "min_active_sequence": 0,
+  "target_sequence": null,
+  "key_id": "ed25519:0",
+  "public_key": "<43-char canonical base64url public key>",
+  "key_digest": "<43-char canonical base64url key_digest>"
+}
+```
+
+The signed record adds **exact** one member: `signature` (86-char base64url signature by $M_g$). Given validated binding
+$B_g$, optional validated incoming transition $T_g$, and validated prefix $C = [R_{g,0}, \dots, R_{g,s-1}]$ (empty iff
+`s == 0`, with parent $P = R_{g,s-1}$ when `s > 0`), `verify_record(R, C, B_g, T_g)` holds iff `R` parses under §A.2
+with `version == 1`, `R.server_name == B_g.server_name`, `R.master_generation == g`, `R.signature` verifies under $M_g$,
+and:
+
+1. **Linkage:**
+   - At `sequence == 0`: `C` is empty, `previous` MUST be `null`, `action` MUST be `"authorize"`, and
+     `min_active_sequence` MUST be `0`. `previous_transition` MUST be `null` iff `g == 0`, and MUST be a canonical
+     43-char base64url digest for every `g > 0`. If $T_g$ is held, `previous_transition` MUST equal $D(T_g)$; on cold
+     bootstrap at `g > 0` without $T_g$, retain the digest as unverified and check it if $T_g$ is later observed.
+   - At `sequence > 0`: `P` is present with `R.sequence == P.sequence + 1`, `R.previous == D(P)`, and
+     `R.previous_transition` MUST be `null`.
+
+2. **Action rules:**
+   - **`"authorize"`:** `target_sequence` MUST be `null`; `key_id`, `public_key`, and `key_digest` MUST be valid
+     non-null strings with `key_digest` matching §A.2; and
+     `P.min_active_sequence <= R.min_active_sequence <= R.sequence` (at `s == 0`, `0`). Within `C`, `key_id` MUST NOT
+     already have been authorized and decoded `public_key` bytes MUST NOT already have been revoked. Across
+     transition-linked prior generations, `key_id` MAY reappear only with identical decoded `public_key` bytes.
+   - **`"cutoff"`:** `s > 0`; `target_sequence`, `key_id`, `public_key`, and `key_digest` MUST all be `null`; and
+     `P.min_active_sequence < R.min_active_sequence <= R.sequence`.
+   - **`"revoke"`:** `s > 0`; `key_id` and `public_key` MUST be `null`;
+     `R.min_active_sequence == P.min_active_sequence`; `target_sequence` MUST be an integer `0 <= target_sequence < s`
+     naming an `"authorize"` record on `C`; and `key_digest` MUST equal that target record's `key_digest`.
+
+Revocation is permanent for those decoded `public_key` bytes within generation `g`, never alters `min_active_sequence`
+or `expired_ts`, and never revokes accepted events. For any validated chain slice $J = [R_{g,0}, \dots, R_{g,k}]$, its
+derived active key set is all `(key_id, decoded_public_key)` pairs from `"authorize"` records in $J$ at sequence
+$i \in [R_{g,k}.\texttt{min\_active\_sequence}, k]$ whose decoded `public_key` bytes were not revoked in $J$ (not
+necessarily a contiguous suffix). Operators SHOULD NOT publish a `cutoff` or `revoke` that empties the active set unless
+intentionally failing closed during an incident.
+
+### A.6 Payload carriage and notaries
+
+Key responses MAY include top-level `rotation_history` (or unstable `tk.nutra.msc4499.rotation_history`; if both are
+present, they MUST be canonically identical or the extension is ignored as malformed). The object contains exact members
+`version` (`1`), `master_transitions` (up to 32 signed transitions ordered by `from_generation`), and `records` (up to
+256 signed records ordered by `(master_generation, sequence)`), with total serialized UTF-8 size at most 131,072 bytes
+(128 KiB).
+
+Each generation establishes its own active key set starting at `(g, 0)`. An opting-in origin MUST include the complete
+chain `0..H` for its active generation (covering its active `verify_keys`, including re-authorizing any carried-over
+online keys at `(g, 0)` on a master rotation) plus recent `master_transitions` bridging prior generations. Notaries MUST
+preserve `rotation_history` verbatim inside retained origin-signed payloads and MUST NOT synthesize, edit, strip, merge,
+or renumber entries.
+
+### A.7 Receiver state machine and X-Matrix enforcement
+
+Receivers separate **validated records** (whose full chain from `(g, 0)` passes `verify_record`, capped at 2 conflicting
+validated digests per `(g, s)`) from **orphan records** (statelessly valid `s > 0` records whose `previous` is not yet
+validated, capped at 64 per origin). Any record whose `previous` is already validated and that fails `verify_record`
+MUST be discarded immediately so invalid or unchained records cannot squat on validated slots. On cold bootstrap at
+`g > 0`, if a later payload supplies an incoming transition into `g` verified under $M_g$, receivers check `(g, 0)`'s
+`previous_transition` against it; on mismatch, `(g, 0)` and its descendants are invalidated and the origin enters
+`discontinuous`.
+
+Within active generation $g$, let $\mathcal{M}$ be the set of maximal validated chains starting from `(g, 0)`
+reconstructed from retained records:
+
+- **No genesis yet ($\mathcal{M} = \emptyset$):** Authorized active set is empty; refresh DNS and direct key endpoint
+  under MSC4499 backoff rules, and reject `X-Matrix` if still empty. Stripping `rotation_history` therefore cannot fall
+  back to unrecorded keys.
+- **Linear ($|\mathcal{M}| = 1$):** State is `active`; authorized active set is derived from the unique chain $J$.
+- **Forked ($|\mathcal{M}| \ge 2$):** State enters `forked`; log `(server_name, g, d, digest_a, digest_b)` and trigger a
+  bounded refresh. Let $d \ge 0$ be the lowest sequence where two chains in $\mathcal{M}$ differ and
+  $J = [R_{g,0}, \dots, R_{g,d-1}]$ be their longest common prefix (an 00FC-style common-ancestor freeze analogy, not a
+  claim of cross-MSC normative parity):
+  - If $d > 0$: freeze live `X-Matrix` authorization at $J$'s derived active set; records at $\ge d$ on all branches are
+    excluded.
+  - If $d == 0$: $J$ is empty; **fail closed** (authorized active set is empty) until a valid `rotate` or `recover`
+    advances to $g + 1$. Never fall back to generation $g - 1$'s keys as current, as that could undo a retirement or
+    revocation.
+
+An `X-Matrix` request for an origin in `active` or `forked` is accepted iff it satisfies MSC4499's
+[Event and request verification](#event-and-request-verification) live-payload rule **AND** its
+`(key_id, decoded_public_key)` is in the history-authorized active set above. In `absent` or `retired`, MSC4499's
+ordinary live-payload rule applies. In `discontinuous`, retain cached history and fail closed for `X-Matrix`. A
+DNS-induced discontinuity clears when the expected DNSSEC binding returns or a DNSSEC-corroborated transition chain
+bridges to the current DNSSEC generation; a cryptographic discontinuity (a transition fork or a `(g, 0)`
+`previous_transition` mismatch) clears only via an un-forked DNSSEC-corroborated transition to a higher generation (when
+no transition fork exists) or an explicit local operator reset. Event verification ALWAYS follows MSC4499 regardless of
+Appendix A state.
+
+### A.8 Filters and compact summaries
+
+Probabilistic membership filters (Bloom, Cuckoo, XOR, Binary Fuse, Ribbon) MUST NOT authorize current keys or replace
+signed rotation records. Their one-way guarantee holds only relative to the exact set built into the snapshot: inserted
+members do not produce false negatives, while non-members can produce false positives, and the filter itself proves
+neither completeness, freshness, nor non-stripping. Grinding candidate keys against an allowlist filter's false-positive
+rate would bypass authorization if hits were trusted, or cause lookup amplification if hits trigger exact checks.
+
+Appendix A already assigns dense sequence numbers alongside small exact records; an exact bitset over sequence slots can
+summarize slot status locally but still depends on the signed records to map slots to key bodies. Advisory static
+filters MAY be explored separately as notary historical-archive routing hints (where a negative answer reflects only
+that notary's advertised snapshot); exact set reconciliation belongs in MSC4521.
+
+### A.9 Storage bounds and operator actions
+
+Receivers MUST bound Appendix A storage per origin: retain at least 32 master generations/transitions (always keeping
+the active generation, unresolved fork/discontinuity proofs, and generations referenced by retained key bodies), up to
+256 validated sequence slots and at most 2 conflicting digests per `(g, s)`, and at most 64 orphan records (evicting
+lowest `(g, s)`, then highest digest, logging overflow, and never advancing the validated tip from orphans). Operators
+MUST have local-only controls (never triggered by federation traffic) to inspect binding state, active/revoked keys, and
+fork proofs, and to explicitly reset a `discontinuous` binding after out-of-band verification (logged at warning level).
+
+### A.10 Conformance scenarios and known gaps
+
+`4499_rot_ref.py` exercises `H1`–`H28` with real ZIP-215 Ed25519 signatures, strict JSON/base64url validation, and
+arrival-order permutations:
+
+<!-- markdownlint-disable MD013 -->
+
+| #       | Scenario                                                                                                                                                                                                                                              | Expected outcome                                                                                                                                                                                                                                                                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| H1–H2   | `absent` / `Insecure` DNS vs. `Secure` `gen=0` bootstrap                                                                                                                                                                                              | Legacy behavior when `absent`; history-enforced `active` when `Secure`.                                                                                                                                                                                                                     |
+| H3–H5   | Rolling overlap, `cutoff`, and immediate `authorize` cutoff                                                                                                                                                                                           | Overlap keeps `[m, H]` live; cutoff drops `< m` for `X-Matrix` without touching events.                                                                                                                                                                                                     |
+| H6–H8   | Unrecorded key injection, stripped `rotation_history`, stale payload replay                                                                                                                                                                           | All rejected for `X-Matrix` when `active`; MSC4499 event verification unaffected.                                                                                                                                                                                                           |
+| H9–H12  | Planned `rotate`, DNSSEC-corroborated `recover`, uncorroborated `recover`, bad $C_0$                                                                                                                                                                  | Valid `rotate`/`recover` advance to `g+1`; uncorroborated `recover` and bad $C_0$ fail.                                                                                                                                                                                                     |
+| H13a–b  | Fork at `s > 0` (`authorize`/`cutoff`/`revoke`) vs. fork at `s == 0`                                                                                                                                                                                  | `s > 0` freezes `request_allowed` at prefix `< s`; `s == 0` fails closed.                                                                                                                                                                                                                   |
+| H14–H16 | Corroborated `retire` (+ post-retire `NODATA`), unannounced `NODATA`/`Insecure`, `Bogus`                                                                                                                                                              | `retire` resumes MSC4499 rule; unannounced `NODATA`/`Insecure` -> `discontinuous`; `Bogus` keeps state.                                                                                                                                                                                     |
+| H17–H18 | Port-scoped DNS owner names, dual-TXT rollover, malformed JSON/base64url/bounds                                                                                                                                                                       | Ports isolated; rollover advances cleanly; malformed inputs rejected without breaking events.                                                                                                                                                                                               |
+| H19–H22 | Mid-overlap `revoke` + re-auth block, 24-permutation orphan/fork orderings, cold `g > 0` + multi-hop bridge, ZIP-215 torsion/non-canonical-$y$/$S \ge L$                                                                                              | Only target revoked permanently; all permutations identical; ZIP-215 edge cases exact.                                                                                                                                                                                                      |
+| H23–H28 | Exiting `discontinuous` without DNSSEC, orphan/invalid slot squatting, cold-bootstrap transition mismatch, stable/unstable wire conflict, DNS refresh over cryptographic discontinuity, same-payload transition forks, cross-generation key isolation | Exit requires fresh `Secure` DNS; genuine records get validated slots; mismatches enter `discontinuous`; conflicting extension is ignored without dropping events; crypto discontinuities survive DNS refresh; transition forks are order-independent; operator reset isolates key history. |
+
+<!-- markdownlint-enable MD013 -->
+
+**Known gaps:** Without independent witnesses or a transparency log, a compromised $M_g$ can serve disjoint valid
+branches to peers that never compare history (**KG1**); cached DNS answers can lag up to the clamped 24h TTL (**KG2**);
+cold receivers cannot distinguish total key loss from domain takeover (**KG3**); simultaneous compromise of $M_g$ and
+$M_{g+1}$, or of $M_{g+1}$ and DNSSEC, defeats pre-rotation (**KG4**); and sequence ordering never establishes
+wall-clock compromise time for historical events within MSC4499's `expired_ts` window (**KG5**).
