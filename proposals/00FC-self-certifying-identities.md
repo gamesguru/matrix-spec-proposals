@@ -1565,6 +1565,14 @@ of a junk epoch event is the cost of a junk join today. Relays require a joined 
    encodes the top-down epoch order, the strict `+ 1` within an epoch, the freeze on a same-generation conflict, and the
    re-anchor after an epoch advance.
 
+   The signed statement is deliberately room-independent, and a fresh $(h', 1)$ root may carry `previous_root: null`.
+   That root therefore verifies in any room where the principal's active `user_epoch` height matches, so any joined
+   member can relay it, and a compromised device that still holds the old self-signing key can reinstall it in a room
+   that has not observed a later root. Advancing `user_epoch_height` is the cross-room revocation. Binding a root to one
+   room would require a room identifier in the signed statement, which this version forbids because the statement MUST
+   NOT contain fields beyond those above; that is a room-version change, not a client choice. Deployments that cannot
+   accept cross-room relay should treat it as a known limitation and prefer epoch advances for revocation.
+
 4. **Admission cost for new principals.** Sponsor attestations ("this server is vouched for by X") would give ACLs
    something better than names to match on. That is a separate proposal.
 5. **Room upgrades from room version 12.** Upgrading an existing room requires all members to hold principals and server
