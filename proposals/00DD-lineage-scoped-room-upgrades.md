@@ -372,7 +372,15 @@ A safe upgrade needs both sides of the boundary to agree.
 1. **Freeze.** An administrator requests an upgrade. The predecessor is frozen at a checkpoint: a specific event ID and
    resolved state commitment.
 2. **Attest.** Participating servers attest to the checkpoint, or the room's existing finality mechanism produces a
-   checkpoint. Single-server rooms may use the server's own signed checkpoint.
+   checkpoint. Single-server rooms may use the server's own signed checkpoint. Before attesting, a server MUST verify
+   that the checkpoint covers every predecessor forward extremity it knows, or that the checkpoint was finalized by
+   quorum or another specified mechanism. When it holds the predecessor DAG, it MUST also verify that deterministic
+   State Res over `DAG(checkpoint_event_id)` produces the committed `state_lthash`. A server holding an unmerged join,
+   invite, or other conflicting tip MUST refuse to attest and force a fresh checkpoint after the branch is merged.
+
+   A matching hash or inclusion proof only shows that a snapshot equals the commitment. The attestation step is what
+   establishes that the commitment represents the correct resolved predecessor state.
+
 3. **Authorize.** An `m.room.upgrade` state event (`state_key: ""`) is sent in the predecessor directly on top of the
    checkpoint state. No state-mutating events may occur between the checkpoint event (Step 1) and `$upgrade_event`;
    `$upgrade_event`'s state-before MUST equal the checkpoint state. The sender MUST pass the predecessor's auth rules,
@@ -392,8 +400,9 @@ A safe upgrade needs both sides of the boundary to agree.
 5. **Publish.** The predecessor receives an `m.room.tombstone` with `replacement_room` set to the successor room ID and
    `upgrade_event_id` set to `$upgrade_event`. The tombstone MUST be a separate event from `m.room.upgrade`, because it
    publishes the successor room ID that did not exist when the upgrade event was signed.
-6. **Verify.** Clients and servers verify the chain: predecessor power levels authorized the upgrade, the state
-   commitment matches the checkpoint, and the lineage is unbroken.
+6. **Verify.** Clients and servers verify the chain: predecessor power levels authorized the upgrade, the checkpoint
+   passed both checks from Step 2, the state commitment matches the checkpoint, and the lineage is unbroken. Any
+   mismatch means the server rejects `$upgrade_event` and refuses to follow the tombstone into the successor.
 7. **Run.** New events are authorized against the carried-over state. Members do not re-join individually unless they
    choose to or their membership changed.
 8. **Abort.** Before the successor is published to remote servers, a local dry-run abort is an $O(1)$ root-pointer swap
