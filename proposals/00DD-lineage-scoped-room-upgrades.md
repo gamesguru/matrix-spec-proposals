@@ -177,7 +177,7 @@ Sketch:
   "sender": "@ops-admin:example.org",
   "state_key": "",
   "content": {
-    "room_version": "org.example.lineage.12",
+    "room_version": "tk.nutra.molt.12",
     "lineage_id": "!genesis:example.org",
     "predecessor": {
       "room_id": "!old:example.org",
@@ -192,6 +192,9 @@ Sketch:
   }
 }
 ```
+
+`tk.nutra.molt.12` is an unstable placeholder room version, not a registered Matrix room version. It uses Room v12
+authorization semantics plus the MSC00DD lineage rules.
 
 `content.creators` is the complete, canonically sorted creator set for the successor. The create `sender` is not
 implicitly a creator: in this example `@ops-admin:example.org` is an authorized administrator executing the upgrade,
