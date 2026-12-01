@@ -1533,8 +1533,11 @@ of a junk epoch event is the cost of a junk join today. Relays require a joined 
 
    with `previous_root` set to `null` when absent. The numbers use canonical JSON integer spelling, and the statement
    MUST NOT contain any other field. A verifier MUST reject `generation: 0` and a `previous_root` that is not a
-   canonical `$`-prefixed event ID. Including `principal` prevents replaying one user's signature for another. Any
-   joined member can relay the root, as with links. Within a fixed `user_epoch_height`, `generation` starts at 1 and
+   canonical `$`-prefixed event ID. Including `principal` prevents replaying one user's signature for another. Only
+   the principal publishes its own root: `sender` MUST equal `state_key`. A relayed root is rejected, because the
+   signed statement binds neither sender nor room, so a third party could copy a valid root into a new PDU or another
+   room and force a root conflict. Relaying remains available for `m.room.user_epoch` (§5.3), whose link chain
+   authenticates itself. Within a fixed `user_epoch_height`, `generation` starts at 1 and
    MUST advance by exactly one, and `previous_root` MUST name the event being replaced, which must also be in the new
    root's ancestry. Device roots resolve top-down by `user_epoch_height`, then by generation. At the highest epoch
    height with roots, generation `1` must be unambiguous; each later generation must be the unique `+ 1` successor of
@@ -1567,12 +1570,12 @@ of a junk epoch event is the cost of a junk join today. Relays require a joined 
    re-anchor after an epoch advance.
 
    The signed statement is deliberately room-independent, and a fresh $(h', 1)$ root may carry `previous_root: null`.
-   That root therefore verifies in any room where the principal's active `user_epoch` height matches, so any joined
-   member can relay it, and a compromised device that still holds the old self-signing key can reinstall it in a room
-   that has not observed a later root. Advancing `user_epoch_height` is the cross-room revocation. Binding a root to one
-   room would require a room identifier in the signed statement, which this version forbids because the statement MUST
-   NOT contain fields beyond those above; that is a room-version change, not a client choice. Deployments that cannot
-   accept cross-room relay should treat it as a known limitation and prefer epoch advances for revocation.
+   That root therefore verifies in any room where the principal's active `user_epoch` height matches, so a principal
+   that still controls its master key can publish it in a room that has not observed a later root. Advancing
+   `user_epoch_height` is the cross-room revocation. Because the statement binds neither sender nor room, only the
+   principal may publish the root; a third party cannot copy it into another PDU or room. Binding a root to one room
+   would require a room identifier in the signed statement, which this version forbids because the statement MUST NOT
+   contain fields beyond those above; that is a room-version change, not a client choice.
 
 4. **Admission cost for new principals.** Sponsor attestations ("this server is vouched for by X") would give ACLs
    something better than names to match on. That is a separate proposal.
