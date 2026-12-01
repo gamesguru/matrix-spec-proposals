@@ -7,6 +7,8 @@
   accounting.
 - MSC00DD prototype: add an epoch-dominance harness for the State Res v2 `-1` mainline floor, native-over-inherited
   conflict ordering, and transitive cross-epoch auth-event validity.
+- MSC00DD working codename: **Operation Cradle** (lineage continuity). Its adversarial State Res and proof suite is the
+  **Crucible vectors**.
 
 ---
 
