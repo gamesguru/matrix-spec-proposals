@@ -174,6 +174,7 @@ Sketch:
 ```json
 {
   "type": "m.room.create",
+  "sender": "@jerry:example.org",
   "state_key": "",
   "content": {
     "room_version": "org.example.lineage.12",
@@ -185,7 +186,7 @@ Sketch:
       "state_digest": "sha256:...",
       "epoch": 1
     },
-    "creators": ["@alice:example.org"]
+    "additional_creators": ["@alice:example.org", "@bob:example.org"]
   }
 }
 ```
@@ -203,6 +204,23 @@ $$
 The create event cannot commit to a state map that contains its own event ID. The checkpoint is taken before
 `$upgrade_event`, so excluding the upgrade state entry is defense-in-depth against an earlier or aborted upgrade, not a
 way to remove the current upgrade event from its own checkpoint.
+
+The lineage room uses MSC4289's creator representation: the effective creator set is the create event's `sender`
+together with `content.additional_creators`. The sender is therefore a creator; this is safe because a successor create
+sender MUST already belong to the predecessor's effective creator set. In the example, Jerry is the existing creator who
+executes the upgrade, while Alice and Bob remain additional creators. Bob's ordinary membership, if any, is
+independently carried in `$S_{\\text{pre}}$`; listing Bob in `additional_creators` means he is a creator, not merely a
+member.
+
+The `m.room.upgrade` event MUST commit to the complete successor creator set. The successor create event MUST encode
+exactly that set as `{create.sender} ∪ create.content.additional_creators`; the sender is removed from the additional
+list, and the order of the remaining IDs has no meaning. The default is to preserve the predecessor's effective creator
+set. Adding or removing creators requires explicit authorization under the predecessor room's upgrade rules; an executor
+MUST NOT be able to silently drop another creator. For a standard Room v12 predecessor, its effective set is its create
+sender together with its `additional_creators`.
+
+An epoch-0 anchor uses the normal MSC4289 rule: its sender and `additional_creators` are the complete creator set. It
+has no predecessor creator set to inherit.
 
 This is the best path for upgrades, but it has two hard requirements, both specified in
 [State Resolution and event fields](#state-resolution-and-event-fields):
@@ -339,7 +357,7 @@ A safe upgrade needs both sides of the boundary to agree.
    - `lineage_id`;
    - `epoch`;
    - the checkpoint event ID and state commitment;
-   - the explicit successor creator set.
+   - the explicit complete successor creator set, including the sender that will author the successor create event.
 
    It MUST NOT contain the successor room ID. Under MSC4291 the successor room ID is the hash of the successor's
    `m.room.create`, and `$upgrade_event` is the hash of this event. Including both IDs would be a circular hash
@@ -388,9 +406,16 @@ A safe upgrade needs both sides of the boundary to agree.
 - A state entry in the commitment may point to a predecessor event ID. The validator must either:
   - fetch and validate that event under the predecessor's room version; or
   - trust the commitment's value if the commitment is checkpoint-attested.
-- In a lineage room version, `m.room.create.sender` MUST NOT acquire creator privilege solely by sending the create
-  event. The authoritative creator set is `m.room.create.content.creators`, authorized by the predecessor's
-  `m.room.upgrade`. A sender not listed is an ordinary member under the inherited power levels.
+- The lineage room uses MSC4289 creator semantics: the effective set is
+  `{create.sender} ∪ create.content.additional_creators`. For a successor, the create sender MUST be in the
+  predecessor's effective creator set and in the complete successor creator set authorized by `m.room.upgrade`. The
+  create event's effective creator set MUST exactly equal the set committed by `m.room.upgrade`; the sender MUST NOT
+  also appear in `additional_creators`.
+- By default, upgrades preserve the predecessor's complete effective creator set. Any addition or removal MUST be
+  explicitly authorized under the predecessor's upgrade rules; a creator executor cannot silently omit another creator.
+  For a Room v12 predecessor, its effective set is `{create.sender} ∪ create.content.additional_creators`.
+- At epoch 0, the anchor create event uses the normal MSC4289 rule; its sender and `additional_creators` establish the
+  complete creator set.
 - Following MSC4289 / room version 12, native successor events are authorized against the successor's `$create_new` and
   MUST NOT list either `$create_new` or `$create_old` in `auth_events`.
 - `m.room.upgrade` MUST explicitly carry forward or remove the predecessor's creators. An upgrade executor must not
@@ -625,8 +650,9 @@ rather than silently downgrade. Clients should not join a lineage room they cann
 - **Rollback semantics.** Before publication, a local abort is an $O(1)$ root-pointer swap. After federation, a local
   pointer swap is not a rollback: remote servers may already have accepted successor messages. A post-federation abort
   needs a protocol-level abort or supersede PDU before the successor unfreezes, or a fresh upgrade back.
-- **Creator continuity.** A lineage room must not let the upgrade executor silently inherit MSC4289's infinite creator
-  power level. The successor creator set must be explicit and authorized by the predecessor.
+- **Creator continuity.** A lineage room preserves MSC4289's infinite creator power level while preventing an ordinary
+  upgrade executor from gaining it: the successor create sender must already be a predecessor creator, and the successor
+  effective creator set must match the set authorized by `m.room.upgrade`.
 - **Room ID commitment.** If `room_id` is derived from the create event and the create event includes the state
   commitment, the room ID commits to that commitment. The upgrade must be atomic: the checkpoint, create event, and
   tombstone must not be observable in a partially applied state.
