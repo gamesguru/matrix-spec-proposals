@@ -20,7 +20,9 @@ Keeping all keys allows verification despite that violation, but does not make r
 These rules apply to remote server signing keys obtained from `GET /_matrix/key/v2/server` or
 `POST /_matrix/key/v2/query`. They cover event signature verification and the caching needed for it. They do not change
 room authorization rules. They also specify which keys may authenticate an `X-Matrix` request; that
-request-authentication rule is below. This MSC adds no requirements for `m.federate: false` rooms.
+request-authentication rule is below. When a previously excluded event becomes `Verified` and passes the room's
+authorization rules, receivers also recalculate affected state using the room version's existing authorization and state
+resolution rules, unchanged. This MSC adds no requirements for `m.federate: false` rooms.
 
 ### Caching keys
 
@@ -52,10 +54,15 @@ targets, so target-only coalescing is insufficient. All waiters MUST observe the
 failure counts once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
 
 If an event signature fails against every retained candidate, or no retained body is eligible at the event timestamp,
-the receiver SHOULD refresh the key. The second case includes a known key ID with no active body; it is `Unresolved`,
-not a signature failure. Receivers SHOULD try a direct fetch and then a notary historical query. Failed `X-Matrix`
-request authentication MUST also trigger a fetch under the same negative-cache and backoff rules. When new evidence
-arrives, receivers MUST retry retained events that were `Unresolved` or `Failed` for that key.
+the receiver MUST seek more evidence. The second case includes a known key ID with no active body; it is `Unresolved`,
+not a signature failure. The receiver MUST try a direct fetch. If that does not make the signature verify, it MUST send
+a [historical query](#notary-queries) to at least one configured notary, if it has one. It MUST follow `next_batch`
+until the signature verifies, no pages remain, or a configured local bound is reached. These requests are subject to the
+negative-cache, backoff, and coalescing rules; a request delayed by backoff is deferred, not skipped. Until evidence
+arrives, the event keeps its `Unresolved` or `Failed` outcome. While the receiver retains such an event, it MUST retry
+on a backoff schedule, even without new inbound demand, for a bounded and configurable period. Failed `X-Matrix` request
+authentication MUST also trigger a fetch under the same negative-cache and backoff rules. When new evidence arrives,
+receivers MUST retry retained events that were `Unresolved` or `Failed` for that key.
 
 Implementations SHOULD let tests shorten the minimum backoff interval so they can exercise retries without waiting for
 the production delay. A production backoff might start at one minute and grow to an hour.
@@ -76,6 +83,13 @@ A key response is usable only when all of the following are true:
 5. For a direct fetch, federation transport authenticates the endpoint for the requested server name. For a notary
    response, the notary signature is valid and the origin-signed payload is preserved unchanged.
 
+Values in `verify_keys`, `old_verify_keys`, and event `signatures` use standard base64 (`+` and `/`). Receivers MUST
+accept both padded and unpadded input, decode to bytes before comparing bodies or verifying signatures, and treat the
+decoded bytes as authoritative. Padding and non-zero trailing bits do not create a distinct body or signature; input
+that decodes to the same bytes is equivalent. Receivers MUST reject input that does not decode to the required length
+(32 bytes for an Ed25519 key body, 64 for an Ed25519 signature) and MUST NOT accept the URL-safe alphabet for those
+fields. Shared test vectors MUST cover padded, unpadded, and non-canonical spellings.
+
 A payload that fails validation is not evidence that the origin has no key. When a notary response contains several
 payloads, a malformed payload MUST NOT prevent valid payloads in the same response from being processed.
 
@@ -86,9 +100,9 @@ relayed event, state response, or bare key supplied by another server does not a
 ### Collisions and retained bodies
 
 A key body is identified by the server name, algorithm, key ID, and decoded public-key bytes. Different base64 spellings
-of the same decoded bytes are the same body. The SHA-256 digest of the decoded bytes is the body's storage identity: a
-key ID is a label that may map to several bodies, and implementations MUST index bodies by
-`(server_name, key_id, body_digest)`. The digest is also used for logging and operator actions.
+of the same decoded bytes, including padding and non-zero trailing bits, are the same body. The SHA-256 digest of the
+decoded bytes is the body's storage identity: a key ID is a label that may map to several bodies, and implementations
+MUST index bodies by `(server_name, key_id, body_digest)`. The digest is also used for logging and operator actions.
 
 When an authenticated payload presents a different body under a key ID already seen, receivers MUST retain both bodies,
 subject to the storage limits below. They MUST NOT choose a winner based on arrival order or whether the response came
@@ -248,12 +262,33 @@ local error.
 Implementations that cache permanent rejections by event ID MUST exempt `Failed` events, so new evidence or a later
 presentation can trigger a fresh verification.
 
+### State after a verdict changes
+
+When the outcome of a retained event, or of an event presented again, changes to `Verified`, the receiver MUST apply the
+room's authorization rules to it. If it passes, the receiver MUST recalculate any retained state that was computed with
+the event treated as absent, including state derived from that result and the room's current state. Implementations
+SHOULD retain enough dependency information to identify the affected state; if they cannot reconstruct it, they MUST
+recalculate the room's current state from its extremities and MAY be unable to repair historical state. Recalculation
+MAY be asynchronous. It uses the room version's existing authorization and state resolution rules. Recalculation does
+not merge events or add a new tie-break; it applies the room's existing state resolution, so exactly one value prevails
+for each state key. The result SHOULD match what the receiver would have computed had the event been `Verified` from the
+start, given otherwise identical inputs. It can differ where the receiver made other acceptance decisions in the
+meantime. Recalculation can change which event supplies a value in room state. It does not revoke the acceptance of any
+event.
+
 For the same retained payloads, verification MUST give the same result regardless of arrival order, direct or notary
 source, and process restart. Apart from first learning an `expired_ts`, adding a key body may move an event from
 `Unresolved` or `Failed` to `Verified`, but not the reverse. Learning an `expired_ts` may make a body ineligible for
-events after that time. Already accepted events are not revoked. These guarantees depend on retaining the same evidence;
-storage limits can cause different servers to reach different outcomes. That is a difference in available evidence, not
-a difference in verification policy.
+events after that time. Already accepted events are not revoked; this protects their acceptance and does not freeze
+state derived from them. These guarantees depend on retaining the same evidence; storage limits can cause different
+servers to reach different outcomes. That is a difference in available evidence, not a difference in verification
+policy.
+
+Servers with the same admitted key evidence, event inputs, and local operator overrides SHOULD reach the same signature
+verdicts and, after the recalculation above, the same derived state. This proposal does not guarantee that servers
+obtain or retain the same key evidence, or that they reach the same room state. Servers with the same admitted evidence
+can still differ if one accepted an event before learning an `expired_ts` that excludes it. Room state can also differ
+because of missing events, local overrides, or differences in authorization or state resolution.
 
 For an offline archive or a database tool, a network call may not be possible. If a room version requires
 `valid_until_ts` and no cached payload covers `T`, the verifier SHOULD still check the signature against the retained
@@ -356,6 +391,12 @@ events where one signature fails while another signer is `Unresolved`. Historica
 larger than one page, verify that paging returns every available anchor payload per body without duplicates, and check
 that a small `historical_limit` does not turn into a per-body clamp.
 
+Tests SHOULD also give two servers the same events and key payloads in different orders, with restarts and delayed key
+evidence, then compare both signature outcomes and resolved room state. In particular, an event first omitted from state
+and later `Verified` SHOULD cause affected state to be recalculated. Late discovery of an `expired_ts` SHOULD be tested
+in both orders, with the resulting difference treated as expected. Evidence-seeking tests SHOULD cover a failed direct
+fetch, a receiver with no configured notary, and a request deferred by backoff.
+
 ## Potential issues
 
 - A peer that never saw the signing body cannot verify the event unless a notary retained its origin-signed payload. If
@@ -427,9 +468,6 @@ discovery and transport work in MSC1711, MSC1708, MSC1831, and MSC4045, but it h
 
 ## Open questions
 
-The proposal still needs one decision before finalization: whether key and event signature verification accepts
-non-canonical unpadded base64. Implementations differ, and different decoding rules can produce different results.
-
 How should moderation tools treat events that remain `Unresolved` because no source can provide a signing body: as a
 temporary outage, or as something to surface to operators?
 
@@ -462,8 +500,9 @@ history in its key response.
 
 Where a DNSSEC master binding is active, rotation history constrains live `X-Matrix` request authentication against
 compromised online keys, extension stripping, and stale-payload replay, and exposes forks and unchained DNS swaps. It
-NEVER alters MSC4499 event signature verification, `expired_ts` bounds, room authorization, or state resolution; legacy
-and supporting homeservers therefore always converge on identical room state.
+NEVER alters MSC4499 event signature verification, `expired_ts` bounds, room authorization, or state resolution.
+However, differences in which requests are accepted can delay or prevent event delivery, so legacy and supporting
+homeservers are not guaranteed to reach the same room state.
 
 ### A.1 Terms and scope
 
