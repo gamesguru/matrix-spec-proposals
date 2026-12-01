@@ -441,7 +441,7 @@ network partition, or a deep historical rebuild). It is not the preferred way to
 obtain a delta when one is knowable for free at the point a new state is
 produced: a single linear state change (one PDU altering one
 `(event_type, state_key)`) never needs step 1–3 at all — the change is already
-`O(1)` to name and `O(\log_{32} S)` to apply via a persistent insert/remove
+$O(1)$ to name and $O(\log_{32} S)$ to apply via a persistent insert/remove
 against the prior root (see Write-path cost, above). Even a multi-way
 state-resolution merge already computes its conflicted-key set as part of
 resolving conflicts; that set _is_ the delta, at zero additional cost, whenever

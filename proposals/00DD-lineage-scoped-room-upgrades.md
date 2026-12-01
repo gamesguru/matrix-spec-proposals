@@ -197,7 +197,7 @@ The commitment covers $S_{\text{pre}}$, the predecessor's resolved state at the 
 `(m.room.create, "")`, `(m.room.tombstone, "")`, and `(m.room.upgrade, "")`. The successor's post-create state is
 
 $$
-S_{\text{pre}} \cup \left\{(\texttt{m.room.create}, \verb|""|) \mapsto \$\texttt{create\_new\_event\_id}\right\}.
+S_{\text{pre}} \cup \left\{(\texttt{m.room.create}, \texttt{""}) \mapsto \$\texttt{create\_new\_event\_id}\right\}.
 $$
 
 The create event cannot commit to a state map that contains its own event ID. The checkpoint is taken before
@@ -245,7 +245,7 @@ and each member to have been joined at the predecessor checkpoint.
 It may still be worth specifying later for rooms that cannot adopt state carryover, but only after reconciliation with
 00FC's device co-signing rules.
 
-### 5. Re-anchoring and multi-predecessor merges
+### Re-anchoring and multi-predecessor merges
 
 Merging two existing rooms is harder than upgrading one because there is no single `m.room.create` that both rooms
 already recognize.
@@ -720,6 +720,3 @@ This draft consolidates a design discussion held on 2026-10-27 in the `proposals
 review. The raw transcript is kept outside this repository. The document intentionally records rejected or partially
 correct ideas (for example, copy-on-write state cloning and lineage-only event identity) so that later readers can see
 why the design moved away from them.
-
-$$
-$$
