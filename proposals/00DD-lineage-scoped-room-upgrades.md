@@ -197,7 +197,7 @@ The commitment covers $S_{\text{pre}}$, the predecessor's resolved state at the 
 `(m.room.create, "")`, `(m.room.tombstone, "")`, and `(m.room.upgrade, "")`. The successor's post-create state is
 
 $$
-S_{\text{pre}} \cup \left\{(\text{m.room.create}, "") \mapsto \$\text{create\_new}\right\}.
+S_{\text{pre}} \cup \left\{(\texttt{m.room.create}, \verb|""|) \mapsto \$\texttt{create\_new\_event\_id}\right\}.
 $$
 
 The create event cannot commit to a state map that contains its own event ID. The checkpoint is taken before
