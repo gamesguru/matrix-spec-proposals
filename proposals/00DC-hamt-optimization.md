@@ -566,15 +566,23 @@ member joins again. Two costs follow, and only one of them is a storage cost:
   would expose predecessor-only state (aliases, custom events, the old
   `m.room.create`) that the successor never adopted.
 
-For those reasons, **an upgrade is not a copy-on-write clone of the predecessor
-root**, even though both roots are persistent. No leaf is shareable across the
-boundary, so no internal node is either. A lineage-scoped `structural_key` does
-not change this: it can make routing and internal digests comparable across
-rooms, but leaves whose `event_id` values differ still produce different
-subtrees, and the namespace separation described in Fast delta isolation is
-weakened for no storage benefit. Implementations SHOULD keep the default
-`room_id` key for upgrades and MUST NOT seed the successor's map with
+For those reasons, **under MSC1501 an upgrade is not a copy-on-write clone of the
+predecessor root**, even though both roots are persistent. No leaf is shareable
+across the boundary, so no internal node is either. A lineage-scoped
+`structural_key` does not change this: it can make routing and internal digests
+comparable across rooms, but leaves whose `event_id` values differ still produce
+different subtrees, and the namespace separation described in Fast delta
+isolation is weakened for no storage benefit. Implementations SHOULD keep the
+default `room_id` key for upgrades and MUST NOT seed the successor's map with
 predecessor entries.
+
+That conclusion is specific to today's wire model. A future room version that
+carries the predecessor's state by reference (see the draft
+[lineage-scoped room upgrades](00DD-lineage-scoped-room-upgrades.md)) could
+retain `(type, state_key) -> $old_event_id` at genesis. Only then would the
+successor's leaves be identical to the predecessor's and an $O(1)$ root-pointer
+clone become physically real. This proposal does not define that wire format,
+and an implementation MUST NOT assume it when serving MSC1501 rooms.
 
 ### Room merging and $O(1)$ reversible undo
 
@@ -611,6 +619,17 @@ IDs, so it can avoid materializing a union at all:
   no cross-room subtree sharing to exploit. The union MUST use its own
   merge-group `structural_key`, not any member's `room_id`, so its internal
   digests are local to the view.
+
+**Overlay metadata cost.** A published overlay snapshot is not free: it needs a
+row `(state_group_id, base_root_hash, overlay_seq)`, roughly 48–56 bytes on top
+of the ~82-byte delta entry (about 135 bytes per operation). That still beats an
+unbuffered spine write (reported at 3,553 bytes/op for CHAMP and 6,781 bytes/op
+for a B+tree at $n = 32{,}768$) by over 20× when $\Delta < 64$. If a branching
+DAG persists a copy-on-write `OrdMap` overlay per snapshot so forks do not force
+immediate base-tree compaction, each snapshot writes roughly 200–400 bytes of
+overlay nodes, narrowing the gap. The crossover should be measured before
+changing a persistence layer: a `hamt + delta/64` arm with explicit
+`snapshot_meta_bytes` in the `state_layout` benchmark is the right validation.
 
 The merged view's State Group ID is a local content identifier computed from the
 selected entries, not by taking a member's root digest: a two-room union is

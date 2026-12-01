@@ -1,5 +1,14 @@
 # Journal / Ideas [2026]
 
+## Tue 01 Dec 2026
+
+- MSC00DD: draft lineage-scoped room upgrades (frozen predecessor state
+  carryover, epoch dominance, re-anchor inclusion proofs). 00DC: separate MSC1501
+  upgrade behaviour from future wire-level event reuse, and note overlay
+  metadata accounting.
+
+---
+
 ## Wed 28 Oct 2026
 
 - MSC00FC: Evaluation of non-linear skip pointers vs linear verification.

@@ -1,0 +1,681 @@
+# MSC00DD: Lineage-scoped room upgrades
+
+> **Status:** draft design document. This is not yet an MSC and does not claim consensus. It consolidates a 2026-10-27
+> design discussion and a later security review. It deliberately records rejected variants so that the reasons for the
+> current shape are visible.
+
+## Summary of verdicts
+
+<!-- markdownlint-disable MD013 -->
+
+| Idea                                                  | Verdict                                                                                                              |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Replace `room_id` with `lineage_id` in event identity | **Unsafe.** Breaks epoch isolation and enables intra-lineage replay.                                                 |
+| Keep `room_id` and add a signed `lineage_id`          | **Necessary, not sufficient.** Bounds replay to the epoch; still needs upgrade authorization.                        |
+| Frozen predecessor state carryover                    | **Best path for upgrades.** Requires a portable state commitment and an epoch-dominance rule in State Resolution v2. |
+| Domain batch membership attestation                   | **Not recommended.** Redundant with state carryover and incompatible with MSC00FC's per-device guarantees.           |
+| Re-anchor envelopes for merges                        | **Viable only with an inclusion proof.** A bare `proof_of_predecessor` allows historical cherry-picking.             |
+| 00DC storage changes                                  | **Ship first.** Real I/O and rollback win; no wire-level event reduction.                                            |
+
+<!-- markdownlint-enable MD013 -->
+
+## Introduction
+
+A Matrix room upgrade is currently a migration to a _new room_, not the next epoch of the same conversation. The
+successor gets a new `room_id`, a new `m.room.create`, and new copies of the predecessor's state. Every member must join
+again. For a large room this is a burst proportional to room size: state events, membership events, federation traffic,
+and — with cryptographic identity proposals such as [MSC00FC](00FC-self-certifying-identities.md) — device
+co-signatures.
+
+This draft explores a **lineage-scoped** upgrade model. An upgrade preserves a stable cryptographic identity for the
+conversation, carries the predecessor's resolved state across the boundary under a portable commitment, and lets the
+successor begin from that state instead of replaying it. The same primitives could later support deliberate room merges.
+
+The central claim is deliberately narrow:
+
+- Storage-level changes can make each event cheap, but they **cannot** remove the requirement to create new events in a
+  new room.
+- Wire-level changes can make the upgrade itself cheap, but only in a new room version, and only if the successor's
+  initial state is verifiable rather than merely asserted by one server.
+
+## Background
+
+### The current upgrade lifecycle
+
+[MSC1501](1501-room-version-upgrades.md) defines the upgrade model:
+
+1. An administrator calls `POST /_matrix/client/v3/rooms/{roomId}/upgrade`.
+2. The server creates a new room with a new `room_id`.
+3. The new room's `m.room.create` contains a `predecessor` field pointing to the old room.
+4. The old room receives an `m.room.tombstone` pointing to the new room.
+5. The server replicates selected state (power levels, join rules, topic, and so on) into the new room.
+6. Every member joins the new room again.
+
+The important property is that the predecessor's state is **re-created as new events** in the successor. It is not
+referenced. A predecessor join event does not authorize anything in the successor.
+
+### The three locks that prevent event reuse
+
+The cost is not caused by `origin_server_ts` or `depth`. Both are cheap metadata in isolation. The real locks are:
+
+1. **The replay lock (`room_id`).** `room_id` is part of every event's signed canonical JSON and therefore part of its
+   event ID. Without that binding, an event signed in one room could be replayed into another. In room versions that
+   derive `room_id` from the create event, the room identity is also cryptographically bound to the create event.
+2. **The signature lock.** An old event cannot be rewritten with a new `room_id`: changing a single byte invalidates the
+   sender's signature. A server cannot re-sign on behalf of a user whose key it does not hold.
+3. **The auth-DAG lock.** Every event names its `auth_events`. In a new room, those event IDs do not exist unless the
+   new room explicitly acknowledges the predecessor's auth graph.
+
+A design that reuses events must change protocol rules so that old events become _legally meaningful_ in the successor.
+It cannot forge or mutate the old events.
+
+### The cost today
+
+For a room with $S$ members and $H$ homeservers, a full upgrade produces roughly:
+
+- one new state event per replicated state key;
+- one membership event per member (or more, with device co-signing);
+- a federation backlog proportional to the number of events, not to the number of servers;
+- on delta-chain storage engines, repeated full-state snapshot rewrites during the re-join wave.
+
+[00DC](00DC-hamt-optimization.md) removes the snapshot cliff and makes each append cheap. It does **not** reduce the
+event count, the authorization work, or the federation burst.
+
+## Design goals and non-goals
+
+### Goals
+
+- Make an upgrade transition cost $O(1)$ or $O(\Delta)$ in state size rather than $O(S)$.
+- Avoid re-issuing membership events for members whose membership has not changed.
+- Preserve authorization, bans, power levels, moderation state, and room metadata across the boundary.
+- Make the transition verifiable: a server should not have to trust a single homeserver's assertion about the
+  predecessor's final state.
+- Allow an operator to roll back a failed upgrade without replaying the room.
+- Keep the door open for explicit, consented room merges.
+
+### Non-goals
+
+- Changing the behaviour of existing rooms or existing room versions.
+- Hiding the upgrade from clients or servers that do not understand the new room version.
+- Automatic or silent merging of arbitrary rooms.
+- Removing `room_id`. The per-epoch routing identifier remains necessary for replay separation, federation routing, and
+  event identity.
+- Carrying the predecessor's timeline into the successor's DAG. State carryover and timeline stitching are separate
+  problems.
+
+## Design space
+
+### 1. Storage-level relief: MSC00DC
+
+[MSC00DC](00DC-hamt-optimization.md) replaces delta chains with a persistent 32-way HAMT. Each state append writes
+$O(\log_{32} S)$ nodes instead of amortized full snapshots. Because roots are immutable and persistent, the predecessor
+root can remain pinned for rollback.
+
+This is already documented and is the correct first step. It is storage-only:
+
+- It flattens the disk-write spike.
+- It makes rollback a root-pointer swap.
+- It does **not** reduce the number of wire events.
+- It does **not** make the successor's state the predecessor's state. Replicated entries are still new events with new
+  event IDs.
+
+#### The contradiction to avoid
+
+It is tempting to write that an upgrade "seeds the successor from the predecessor's HAMT root" and then also write that
+every successor event is new. Both cannot be true at once under MSC1501.
+
+- **Under MSC1501 today:** the successor starts nearly empty. Seeding its state map with predecessor event IDs would
+  inject events from another room into the new room's auth graph. A lineage-scoped `structural_key` also shares no
+  nodes, because every leaf value is a new event ID. The real 00DC wins are burst smoothing and abort-by-root-pin.
+- **Under a future event-reuse room version:** the successor's state map may retain `(type, state_key) -> $old_event_id`
+  at genesis. Only then does an $O(1)$ copy-on-write root pointer and a lineage-scoped `structural_key` become
+  physically real, because the leaves are now identical.
+
+The rest of this document is about the second case. 00DC should state the split explicitly whenever it discusses
+upgrades.
+
+#### Overlay accounting caveat
+
+The local merge view in 00DC is not free. A published overlay snapshot needs a metadata row
+`(state_group_id, base_root_hash, overlay_seq)`, roughly 48–56 bytes on top of the ~82-byte delta entry (about 135 bytes
+per operation). That still beats an unbuffered spine write (reported at 3,553 bytes/op for CHAMP and 6,781 bytes/op for
+a B+tree at $n = 32{,}768$) by over 20× when $\Delta < 64$.
+
+If a branching DAG persists a copy-on-write `OrdMap` overlay per snapshot so forks do not force immediate base-tree
+compaction, each snapshot writes roughly 200–400 bytes of overlay nodes, narrowing the gap. The crossover should be
+measured before changing a persistence layer: a `hamt + delta/64` benchmark arm with explicit `snapshot_meta_bytes` in
+the `state_layout` benchmark is the right validation.
+
+### 2. Stable lineage identity
+
+The first wire-level primitive is a stable `lineage_id` that survives upgrades.
+
+- The **anchor room** is the first room in the lineage.
+- `lineage_id` is the anchor room's `room_id`, or a hash committed by the anchor create event.
+- Every event in a lineage-aware epoch carries both:
+  - `room_id`: the current epoch's routing identifier; and
+  - `lineage_id`: the stable family identifier.
+- `room_id` remains part of the signed event and event ID. This preserves cross-room replay separation. `lineage_id` is
+  an additional, signed binding that lets the successor recognize events from earlier epochs.
+- The successor's `m.room.create` records the immediate predecessor, the lineage, and an epoch counter.
+
+#### The unsafe variant
+
+Do **not** simply replace `room_id` with `lineage_id` in event identity. That breaks epoch isolation:
+
+- Rooms often upgrade precisely to escape broken power levels, compromised admins, or old rules.
+- If Alice signed a `join` or `m.room.power_levels` PDU over `lineage_id` in epoch 1 and later left or was demoted, an
+  attacker could try to replay that old PDU in epoch 2.
+- Her signed `auth_events` still name epoch-1 event IDs, so the replay is not free, but a design that treats old PDUs as
+  ordinary timeline events makes the attack surface much larger than it needs to be.
+
+Keeping both identifiers is safer: old events remain bound to their original epoch, and the lineage is what grants
+continuity. An old PDU is legal in the successor only as **frozen initial state** committed by the successor's create
+event, never as a new timeline event.
+
+`lineage_id` alone is not authorization. A malicious server can copy a `lineage_id` into a fake successor. The upgrade
+must be authorized by the predecessor's power levels, and the chain must be verifiable.
+
+### 3. Frozen predecessor state carryover
+
+Instead of replaying membership and state as new events, the successor can begin from a commitment to the predecessor's
+resolved state.
+
+Sketch:
+
+```json
+{
+  "type": "m.room.create",
+  "state_key": "",
+  "content": {
+    "room_version": "org.example.lineage.v1",
+    "lineage_id": "!genesis:example.org",
+    "predecessor": {
+      "room_id": "!old:example.org",
+      "event_id": "$upgrade_event",
+      "state_lthash": "base64:...",
+      "state_digest": "sha256:...",
+      "epoch": 1
+    },
+    "initial_state_lthash": "base64:...",
+    "initial_state_digest": "sha256:..."
+  }
+}
+```
+
+The new room begins with the predecessor's resolved state. A server that needs to know whether `@alice:example.org` was
+joined can verify an inclusion proof against the state commitment instead of replaying a join event.
+
+This is the best path for upgrades, but it has two hard requirements.
+
+#### Requirement 1: a portable commitment
+
+[00DC](00DC-hamt-optimization.md) intentionally separates portable state-group identity from local storage routing:
+
+- `LtHash16` is homomorphic: it supports $O(1)$ whole-map verification when a federating server transfers initial state,
+  but it is not a Merkle tree and does not by itself produce an $O(\log S)$ single-key inclusion proof.
+- 00DC's CHAMP root depends on node binary encoding and `structural_key`, so it is a local storage root, not a wire
+  format.
+
+A lineage room therefore needs either:
+
+- a portable commitment containing both `state_lthash` (for streaming whole-state verification) and a canonical
+  Merkle/Prolly/CHAMP digest (for inclusion proofs); or
+- a one-time predecessor snapshot transfer at join time, verified against `state_lthash`, with the canonical digest
+  retained for later proofs.
+
+The local store can still use 00DC's exact CHAMP layout. If the wire format commits to the same canonical encoding, the
+local root can be cloned in $O(1)$. If it does not, the store can rebuild its local root once from the verified
+snapshot, or keep a translation layer.
+
+#### Requirement 2: epoch dominance in State Resolution v2
+
+Inherited events are not ordinary current-epoch events. If State Resolution v2 treats them as such, `origin_server_ts`
+becomes an attack surface.
+
+State Res v2 orders conflicted auth events by `(-power_level, origin_server_ts, event_id)` and breaks ties between
+conflicted non-auth events with `origin_server_ts`. An inherited predecessor event can carry a future-skewed timestamp
+from a buggy or malicious server. If a pre-upgrade join or power-level event is compared directly with a post-upgrade
+ban or demotion at the same mainline position, the old event can win.
+
+The fix is an **epoch-dominance rule**: every inherited baseline event belongs to epoch 0, causally anchored before the
+successor's create event. State Res v2 for the successor must sort by `(is_native_to_current_room, ...)` before
+`origin_server_ts`, so any valid event signed for the current `room_id` strictly dominates an inherited baseline event
+unless it conflicts with another native event. `origin_server_ts` on old events is then only compared when merging two
+predecessors at epoch 0.
+
+This is a room-version-specific State Res v2 extension. It must be specified normatively, not left as an implementation
+detail.
+
+### 4. Domain batch membership attestation
+
+For a room with $S$ members across $H$ homeservers, most re-join events are generated by a small number of servers. A
+new room version could allow a server to attest to the membership of its own users in one event:
+
+```json
+{
+  "type": "m.room.batch_membership",
+  "state_key": "matrix.org",
+  "content": {
+    "membership": "join",
+    "members": ["@alice:matrix.org", "@bob:matrix.org"],
+    "predecessor": "!old:example.org",
+    "predecessor_state_digest": "sha256:..."
+  }
+}
+```
+
+Auth rules would require the sender's domain to equal `state_key`, every listed member's domain to equal `state_key`,
+and each member to have been joined at the predecessor checkpoint.
+
+**Verdict: not part of the recommended path.** The review identified two problems:
+
+- **It violates MSC00FC's zero-trust custodianship.** 00FC exists so homeservers cannot mint memberships without a live
+  user device key. A server-signed batch makes the predecessor state proof do the real security work while the batch PDU
+  still mints a new event ID and destroys HAMT leaf sharing.
+- **It is redundant with frozen-state carryover.** If the successor already inherits the predecessor's state map,
+  unchanged members need no membership event at all. Batch attestation only helps if state carryover is unavailable.
+
+It may still be worth specifying later for rooms that cannot adopt state carryover, but only after reconciliation with
+00FC's device co-signing rules.
+
+### 5. Re-anchoring and multi-predecessor merges
+
+Merging two existing rooms is harder than upgrading one because there is no single `m.room.create` that both rooms
+already recognize.
+
+Two models:
+
+- **Survivor plus re-anchor envelopes.** Room A survives. Room B is tombstoned into A. Events from B are wrapped in an
+  `m.room.reanchor` event in A:
+
+  ```json
+  {
+    "type": "m.room.reanchor",
+    "content": {
+      "source_room": "!room_b:server",
+      "source_event_id": "$...",
+      "inner_event": { "...": "original unmodified event" },
+      "source_state_digest": "sha256:...",
+      "inclusion_proof": ["..."],
+      "merge_authorisation": "$merge_event_id"
+    }
+  }
+  ```
+
+  The inner event keeps its original signature. Auth checks verify that the inner event is valid in the source room,
+  that it is included in the source room's terminal state commitment, and that the source room is linked to the target.
+  The outer event establishes causal placement in A; the inner event's timestamp is preserved for display.
+
+- **Multi-predecessor create.** A new room M is created with an `m.room.create` that references both A and B, including
+  their final state commitments. Both old rooms are tombstoned. State conflicts are resolved by an explicit priority
+  order or a deterministic policy.
+
+#### The cherry-picking attack
+
+A bare `proof_of_predecessor: $tombstone` is not enough. A malicious admin can wrap a _superseded_ event from years ago
+— before Eve was demoted or Charlie left — and claim it is part of the merge. The proof only shows that Room B was
+tombstoned into A; it does not show that the wrapped event is part of B's terminal state.
+
+The fix is a Merkle inclusion proof against the source room's terminal state commitment, plus a merge authorization
+signed by both rooms' administrators. The inclusion proof must cover the `(type, state_key, event_id)` entry, not just
+the event body.
+
+Multi-predecessor is cleaner on the wire but requires every participating server to understand the new room version.
+Re-anchoring is more incremental but introduces a wrapper event and a second validation path. Both need explicit merge
+authorization.
+
+## Proposed composition
+
+This draft is best read as a phased programme, not a single all-or-nothing change.
+
+### Phase 0: storage-only
+
+Ship 00DC's persistent HAMT and root pinning. No protocol change. This gives:
+
+- flat write cost during the re-join wave;
+- cheap rollback to the predecessor root;
+- a foundation for a wire-verifiable state commitment later.
+
+### Phase 1: lineage rooms
+
+A new room version adds:
+
+- `lineage_id` and `epoch` to event identity, while keeping `room_id`;
+- `predecessor.state_lthash` and `predecessor.state_digest` in `m.room.create`;
+- a two-sided upgrade handshake (`m.room.upgrade` in the predecessor plus the successor create);
+- frozen-state carryover for membership and replicated state;
+- an epoch-dominance rule in State Resolution v2.
+
+The predecessor's timeline remains in the predecessor. The successor starts with state, not history. Clients continue to
+stitch timelines across the `predecessor` link.
+
+### Phase 2: merge extensions
+
+Add re-anchor envelopes or multi-predecessor create, with explicit merge authorization, inclusion proofs, and a conflict
+policy. This is likely a separate MSC because the authorization and state-resolution questions are distinct from
+upgrade.
+
+## Upgrade handshake
+
+A safe upgrade needs both sides of the boundary to agree.
+
+1. **Freeze.** An administrator requests an upgrade. The predecessor is frozen at a checkpoint: a specific event ID and
+   resolved state commitment.
+2. **Attest.** Participating servers attest to the checkpoint, or the room's existing finality mechanism produces a
+   checkpoint. Single-server rooms may use the server's own signed checkpoint.
+3. **Authorize.** An `m.room.upgrade` event is sent in the predecessor, signed by a sender with sufficient power level.
+   It contains:
+   - the successor room ID;
+   - the new room version;
+   - `lineage_id`;
+   - `epoch`;
+   - the checkpoint event ID and state commitment.
+4. **Create.** The successor `m.room.create` references the predecessor, the upgrade event, the lineage, and the state
+   commitment.
+5. **Tombstone.** The predecessor receives an `m.room.tombstone` pointing to the successor. The upgrade event and
+   tombstone may be the same event, or the tombstone may reference the upgrade event.
+6. **Verify.** Clients and servers verify the chain: predecessor power levels authorized the upgrade, the state
+   commitment matches the checkpoint, and the lineage is unbroken.
+7. **Run.** New events are authorized against the carried-over state. Members do not re-join individually unless they
+   choose to or their membership changed.
+8. **Commit or roll back.** If the successor fails, the predecessor root remains pinned and the operator can point
+   clients back to it. The tombstone must therefore not be treated as an irreversible deletion until the migration
+   window closes.
+
+## Event identity and authorization
+
+### `lineage_id`
+
+- Present in every lineage-aware event as a signed top-level field.
+- Equal to the anchor room's `room_id` (or a hash committed by the anchor).
+- Included in the event ID derivation, alongside `room_id`.
+- Old events from a legacy predecessor do not carry `lineage_id`. They remain valid in the predecessor under its room
+  version. The successor's state commitment covers their event IDs, so they can be referenced without rewriting them.
+
+### `epoch`
+
+- A monotonic integer incremented on each upgrade.
+- Included in `m.room.create` and the upgrade event.
+- Two successors of the same predecessor at the same epoch are equivocation evidence.
+- An event from epoch $n$ is not a valid `prev_event` for an event in epoch $n+1$. Cross-epoch references go through the
+  state commitment, not the timeline.
+
+### Authorization
+
+- New events are authorized under the new room version's rules.
+- The initial state for authorization is the carried-over state commitment.
+- A state entry in the commitment may point to a predecessor event ID. The validator must either:
+  - fetch and validate that event under the predecessor's room version; or
+  - trust the commitment's value if the commitment is checkpoint-attested.
+- Bans, kicks, power levels, join rules, and moderation state must be carried over explicitly. An upgrade must not
+  become a moderation reset.
+
+## State Resolution and event fields
+
+The original discussion claimed that only signatures and `room_id` matter when reusing events. That is too loose. Once
+the successor inherits a predecessor state map, the fields below matter as follows.
+
+<!-- markdownlint-disable MD013 -->
+
+| Field              | Role after carryover                            | Handling                                                                                                                                     |
+| ------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `origin_server_ts` | State Res v2 tie-breaker                        | Not free metadata. Epoch dominance must be applied before timestamp comparison.                                                              |
+| `depth`            | DAG ordering hint and tie-breaker in some paths | Keep the original value for inherited events, but do not let inherited depth outrank native epoch events. Recompute for new events as usual. |
+| `content`          | Actual state or message payload                 | Reusable byte-for-byte. Redaction and auth rules still apply.                                                                                |
+| `sender`           | Author identity                                 | Stable across upgrades. A legacy event keeps its original sender.                                                                            |
+| `signatures`       | Cryptographic authorship                        | Must be preserved exactly. No rewriting.                                                                                                     |
+| `room_id`          | Epoch and replay separation                     | Old PDUs remain bound to the old room. They are legal in the successor only as frozen state, never as timeline events.                       |
+| `lineage_id`       | Stable family identity                          | New field, signed and included in event ID derivation.                                                                                       |
+| `auth_events`      | Authorization graph                             | Outbound old chains are not walked per event; inbound references follow the cross-epoch rule below.                                          |
+
+<!-- markdownlint-enable MD013 -->
+
+### Trap A: `origin_server_ts` is a State Res v2 tie-breaker
+
+If the successor inherits `$bob_join_old` and a fork later introduces `$bob_ban_new`, both enter the conflicted set. A
+future-skewed timestamp on the inherited join can make it beat the new ban at the same mainline position.
+
+The epoch-dominance rule fixes this: sort by `(is_native_to_current_room, ...)` before `origin_server_ts`. Any valid
+event signed for the current `room_id` dominates an inherited baseline event unless it conflicts with another native
+event. Timestamps are only compared between events from the same epoch.
+
+### Trap B: `auth_events` pointing into inherited state
+
+There are two directions to handle without rewriting bytes.
+
+**Outbound** — an old event's `auth_events` point into the predecessor. Do not walk that internal chain during successor
+state resolution. Inclusion in the successor create's state commitment is an axiomatic genesis anchor, verified once at
+the upgrade boundary.
+
+**Inbound** — a new successor PDU references an old event as an auth event. Add one clean auth rule:
+
+```text
+An auth_event E with E.room_id != current_room_id is valid iff:
+  1. E.room_id == create.content.predecessor.room_id, AND
+  2. (E.type, E.state_key) -> E.event_id is committed in the successor's
+     initial state commitment.
+```
+
+This is why replay is bounded. An incoming timeline PDU must still have `"room_id": "!new_room"`. Nobody can inject an
+older, superseded `"room_id": "!old_room"` join into the successor's timeline. Old PDUs are only legal as frozen initial
+state.
+
+### Trap C: portable commitment vs local HAMT root
+
+`00DC` separates portable state-group identity from local storage routing:
+
+- `LtHash16` is homomorphic and supports $O(1)$ whole-map verification, but it is not a Merkle tree and cannot produce
+  an $O(\log S)$ single-key proof alone.
+- The CHAMP root hash depends on node encoding and `structural_key`, so it is local.
+
+The wire commitment can carry both `state_lthash` and a canonical Merkle/Prolly/CHAMP digest. Federation can then
+transfer the predecessor snapshot once at join time and verify it against `state_lthash`, while later single-key proofs
+use the canonical digest. With that split, a local store can keep 00DC's CHAMP layout, set `structural_key = room_id_0`,
+clone the predecessor root pointer in $O(1)$, overwrite `(m.room.create, "")`, delete `(m.room.tombstone, "")`, and
+start the successor with zero re-join PDUs and zero offline-device wakeups under 00FC.
+
+If the wire format does not commit to the local node encoding, the local store must rebuild its root from the verified
+snapshot or keep a translation layer. The doc should not claim $O(1)$ root cloning until that encoding is fixed.
+
+## Merging rooms
+
+The create event is the deepest structural obstacle to merging. Every Matrix event's auth chain is rooted in
+`(m.room.create, "")`. If two rooms have different create events, their historical events cannot both be natively valid
+in one DAG.
+
+The available models are:
+
+<!-- markdownlint-disable MD013 -->
+
+| Model                    | Wire or local             | Create handling                                              | Trade-off                                                                  |
+| ------------------------ | ------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Overlay view (00DC)      | Local only                | One room is the base; the other is overlaid                  | Cheap and reversible; not valid for auth or federation                     |
+| Survivor plus tombstone  | Wire, no new room version | Survivor keeps its create; the other room tombstones into it | Simple; absorbed room's events are not native in the survivor              |
+| Multi-predecessor create | Wire, new room version    | New create references both rooms and their state commitments | Clean semantics; requires a room-version bump and migration handshake      |
+| Re-anchor envelopes      | Wire, new room version    | Survivor keeps its create; absorbed events are wrapped       | Preserves original signatures; needs inclusion proofs and extra validation |
+
+<!-- markdownlint-enable MD013 -->
+
+A local merge view remains useful regardless. It is an overlay of member roots with explicit conflict resolutions. It
+must not be used for event authorization, state resolution, or federation, and it must not disclose state from a room
+the viewer could not already read.
+
+## Security considerations
+
+### Replay
+
+- **Cross-lineage replay.** `lineage_id` must be part of the signed event and event ID. An event from one lineage must
+  never authorize in another.
+- **Intra-lineage replay.** Keeping `room_id` in the event identity bounds an old event to its original epoch. A valid
+  old event can be referenced as predecessor state, but it cannot be re-anchored as a new event in the successor's
+  timeline without changing `prev_events`, which invalidates its signature.
+- **State-commitment replay.** A state commitment is meaningful only with its checkpoint event ID and lineage. It must
+  not be accepted in a different lineage or at a different epoch.
+
+### Forged successors
+
+A `lineage_id` is not proof of succession. An attacker can create a room with the same lineage and a different create
+event. The upgrade must be authorized by the predecessor's power levels, and the successor create must reference the
+predecessor's upgrade event. Clients should treat two successors of the same checkpoint as equivocation evidence.
+
+### State-root equivocation
+
+If the predecessor's servers disagree about the final state, the successor's initial state is subjective. This is the
+hardest open problem. Mitigations:
+
+- a checkpoint signed by a quorum of the predecessor's servers;
+- an existing finality mechanism ([MSC00FA](00FA-WIP-dag-finality-majority-creators.md));
+- a trust-on-first-use model for single-server rooms;
+- refusing state carryover when the predecessor is not finalized.
+
+### Re-anchor cherry-picking
+
+A bare `proof_of_predecessor` lets an administrator wrap a superseded event. Re-anchoring must require an inclusion
+proof against the source room's terminal state commitment, plus a merge authorization signed by both rooms'
+administrators. The proof must cover the state entry, not just the event body.
+
+### Batch attestation forgery
+
+If batch membership is ever specified, a server may only attest for users in its own domain. The auth rule must bind
+`state_key` and every member's domain to the server name. Prior membership must be proven against the predecessor
+commitment. Under 00FC, the server-signed batch must not substitute for the user's device co-signature.
+
+### Moderation and consent
+
+- Bans, kicks, ACLs, and power levels must be carried over. An upgrade must not let a user escape a ban by moving to the
+  successor.
+- Auto-joining unchanged members is a convenience, not a consent bypass. Users who left must not be re-added. Users must
+  retain the ability to leave the new room.
+- A server attesting to its own users' membership is already within its authority for those users, but the protocol
+  should make the claim auditable.
+
+### End-to-end encryption
+
+A new `room_id` breaks Megolm session continuity. A lineage-aware design could treat the lineage as the encryption
+context and rotate keys per epoch, but reusing keys across epochs is risky. The conservative option is to rotate keys at
+the upgrade and keep old messages decryptable in the old room. This needs a separate design.
+
+### Old clients and servers
+
+Servers that do not understand the new room version will see the predecessor's tombstone and the successor as an
+ordinary room. They may be unable to validate the successor's state commitment or lineage. The upgrade must fail closed
+rather than silently downgrade. Clients should not join a lineage room they cannot verify.
+
+### Denial of service
+
+- Large state commitments and inclusion proofs add bandwidth and validation cost.
+- Batch membership events, if used, concentrate many users in one event; limits and pagination are needed.
+- Malicious upgrade chains can create long lineage histories; epoch and predecessor lookups must be bounded.
+
+## Potential issues
+
+- **No incremental deployment.** This requires a new room version. Existing rooms cannot opt in without a normal
+  upgrade.
+- **State commitment standardization.** There is no accepted portable wire-verifiable state commitment today. 00DC is
+  local; MSC4500 is an accumulator; MSC4511C is future work.
+- **Finality.** State carryover is only as trustworthy as the checkpoint. Without finality, it is a single-server
+  optimization.
+- **State Res v2 extension.** Epoch dominance changes conflict ordering. It needs a normative room-version rule and
+  careful test vectors.
+- **Timeline stitching.** State carryover does not merge history. Clients still need to stitch the predecessor's
+  timeline across the tombstone.
+- **Encryption.** Key continuity is unresolved.
+- **Device co-signing.** Batch membership is incompatible with MSC00FC unless separately reconciled.
+- **Rollback semantics.** MSC1501 treats the tombstone as final. A reversible upgrade needs a defined abort window and a
+  way to un-tombstone or supersede the tombstone.
+- **Room ID commitment.** If `room_id` is derived from the create event and the create event includes the state
+  commitment, the room ID commits to that commitment. The upgrade must be atomic: the checkpoint, create event, and
+  tombstone must not be observable in a partially applied state.
+- **Overlay metadata cost.** Local merge views add per-snapshot metadata; the crossover against a flat spine write must
+  be benchmarked.
+
+## Alternatives
+
+- **MSC1501 as-is plus 00DC.** Keep the current wire model; use 00DC for flat writes and rollback. This is the
+  lowest-risk path and should ship first.
+- **MSC1501 in-place split DAG.** The dismissed counter-proposal in MSC1501 divides the DAG into versioned segments and
+  tracks the room version in state. It avoids a new `room_id`, but old servers see only part of the DAG and the auth
+  rules become version-segmented.
+- **Minor versions without a full upgrade.** [MSC00B1](00B1-mandatory-lexicographic-production-room-semver-format.md)
+  allows backward-compatible minor-version features without a new DAG. It does not solve state or membership migration.
+- **Server-side migration improvements.** [MSC3385](https://github.com/matrix-org/matrix-spec-proposals/pull/3385) and
+  [MSC4467](https://github.com/matrix-org/matrix-spec-proposals/pull/4467) improve what a server copies and let clients
+  control it. They reduce surprise, not the event count.
+- **Client-signed migration (MSC00FC).** Cryptographically strong, but the per-user device co-signature cost remains a
+  hard floor.
+- **Batch membership attestation.** Useful only where state carryover is unavailable and only after reconciling with
+  00FC.
+- **Local merge views (00DC).** Cheap and reversible, but not a federated room merge.
+
+## Open questions
+
+1. Is `lineage_id` the anchor room's `room_id`, or a separate random value committed by the anchor create event?
+2. Exactly where does `lineage_id` live in canonical JSON, and how does it enter event ID derivation without breaking
+   existing room versions?
+3. Is the upgrade authorized by an `m.room.upgrade` event in the predecessor, by the successor's create event, or by
+   both?
+4. How is the predecessor's final state finalized? Quorum, MSC00FA, or single-server trust?
+5. Which state commitment is normative: a dual `state_lthash` plus canonical Merkle/Prolly/CHAMP digest, or a checkpoint
+   event with per-server roots?
+6. Does the canonical commitment include the local CHAMP node encoding? If not, where is the translation layer?
+7. How are legacy predecessor events referenced without `lineage_id`?
+8. Which state carries over: membership only, or every state event? How are invites, knocks, restricted join rules, and
+   spaces handled?
+9. How does epoch dominance interact with mainline ordering and the auth-chain sort in State Res v2? What are the test
+   vectors?
+10. How does end-to-end encryption key continuity work across epochs?
+11. Can batch membership coexist with per-device co-signing, and is it worth specifying at all?
+12. Should merges be wire-level (multi-predecessor create) or a local view plus re-anchor envelopes?
+13. What is the abort/rollback procedure, and for how long is the predecessor root pinned?
+14. How do aliases, room directory entries, spaces, and `m.room.create` fields migrate?
+
+## Dependencies
+
+- [MSC1501](1501-room-version-upgrades.md): current room upgrade lifecycle.
+- [MSC4291](https://github.com/matrix-org/matrix-spec-proposals/pull/4291): room IDs as hashes of the create event.
+- [MSC4500](4500-state-accumulators.md): state accumulators.
+- [MSC00DC](00DC-hamt-optimization.md): persistent state storage and rollback.
+- [MSC00FC](00FC-self-certifying-identities.md): device co-signing and identity continuity.
+- [MSC4511C](4511-c-merkleized-room-version-upgrade.md): Merkleized event identity and metadata.
+- [MSC3818](3818-copy-room-type-on-upgrade.md): copying room type on upgrade.
+- [MSC4289](4289-privilege-creators.md): creator privileges across upgrades.
+
+## Appendix A: comparison
+
+<!-- markdownlint-disable MD013 -->
+
+| Approach                     | Layer                  | State migration                                  | Membership                       | Event count                | I/O profile                       | Rollback             |
+| ---------------------------- | ---------------------- | ------------------------------------------------ | -------------------------------- | -------------------------- | --------------------------------- | -------------------- |
+| MSC1501 baseline             | Wire + storage         | Re-create state events                           | Every member re-joins            | $O(S)$                     | Snapshot spikes on delta chains   | Manual               |
+| 00DC Augmented HAMT          | Storage only           | Re-create events, cheap appends                  | Every member re-joins            | $O(S)$                     | Flat, $O(\log_{32} S)$ per append | Root pin             |
+| 00FC client-signed migration | Wire                   | New signed envelopes per user/device             | Users bring devices online       | $O(S)$, higher constant    | Cryptographic burst               | Depends on design    |
+| Frozen-state carryover       | Wire, new room version | Carry resolved state under a portable commitment | No re-join for unchanged members | $O(\Delta)$ state          | Low, plus proof verification      | Predecessor root pin |
+| Multi-predecessor merge      | Wire, new room version | Merge state commitments                          | Reconcile both rooms             | Depends on conflict policy | Depends on state size             | Explicit merge undo  |
+
+<!-- markdownlint-enable MD013 -->
+
+## Appendix B: idea inventory and outcome
+
+The original discussion proposed four ways to avoid re-issuing events:
+
+1. **Lineage identifiers.** Sign a stable lineage instead of only the ephemeral `room_id`. Outcome: keep both; never
+   replace `room_id`.
+2. **State-root carryover.** Have the successor's create commit to the predecessor's final state, so membership is
+   pre-populated and proven by inclusion proofs rather than replay. Outcome: best path, with portable commitment and
+   epoch dominance.
+3. **Domain batch attestation.** Let each homeserver attest to its own users' membership in one event. Outcome: not
+   recommended; redundant with state carryover and incompatible with 00FC.
+4. **Re-anchor envelopes.** Wrap unmodified events from another room in an outer event that proves lineage. Outcome:
+   viable for merges only with an inclusion proof against the source's terminal state commitment.
+
+The discussion also considered storage-level copy-on-write cloning. That does not work under MSC1501: new events have
+new event IDs, so leaves and internal nodes cannot be shared across the upgrade boundary. It becomes physically real
+only under a wire-level event-reuse room version.
+
+## Appendix C: provenance
+
+This draft consolidates a design discussion held on 2026-10-27 in the `proposals` workspace and a follow-up security
+review. The raw transcript is kept outside this repository. The document intentionally records rejected or partially
+correct ideas (for example, copy-on-write state cloning and lineage-only event identity) so that later readers can see
+why the design moved away from them.
