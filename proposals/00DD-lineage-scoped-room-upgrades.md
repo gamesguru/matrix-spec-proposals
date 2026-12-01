@@ -193,6 +193,11 @@ Sketch:
 }
 ```
 
+`content.creators` is the complete creator set for the successor. The create `sender` is not implicitly a creator: in
+this example `@ops-admin:example.org` is an authorized administrator executing the upgrade, while `@alice:example.org`
+is the sole creator. If the sender is also a creator, their MXID MUST appear in the list; if the predecessor has several
+creators, the successor lists all of them.
+
 The new room begins with the predecessor's resolved state. A server that needs to know whether `@alice:example.org` was
 joined can verify an inclusion proof against the state commitment instead of replaying a join event.
 
