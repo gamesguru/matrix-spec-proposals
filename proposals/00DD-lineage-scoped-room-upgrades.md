@@ -193,10 +193,10 @@ Sketch:
 }
 ```
 
-`content.creators` is the complete creator set for the successor. The create `sender` is not implicitly a creator: in
-this example `@ops-admin:example.org` is an authorized administrator executing the upgrade, while `@alice:example.org`
-is the sole creator. If the sender is also a creator, their MXID MUST appear in the list; if the predecessor has several
-creators, the successor lists all of them.
+`content.creators` is the complete, canonically sorted creator set for the successor. The create `sender` is not
+implicitly a creator: in this example `@ops-admin:example.org` is an authorized administrator executing the upgrade,
+while `@alice:example.org` is the sole creator. If the sender is also a creator, their MXID MUST appear in the list. The
+sender does not choose the set; it MUST equal the predecessor's authorized creator set (see below).
 
 The new room begins with the predecessor's resolved state. A server that needs to know whether `@alice:example.org` was
 joined can verify an inclusion proof against the state commitment instead of replaying a join event.
@@ -218,17 +218,24 @@ executor may send the successor create event without becoming a creator, and the
 membership, if any, is independently carried in $S_{\text{pre}}$; membership alone does not make Bob a creator.
 
 The `m.room.upgrade` event MUST commit to the complete successor creator set, and the successor create event MUST carry
-exactly that set in `content.creators`. For a Room v12 predecessor, the predecessor set is its create sender together
-with `content.additional_creators`. By default, the successor set MUST equal that predecessor set. A single creator or
-power-level administrator MUST NOT unilaterally remove another creator during an upgrade; a later protocol may define
-creator-set changes with explicit co-authorization.
+exactly that set in `content.creators`. The set is determined by the predecessor's authorized set, not negotiated by the
+upgrade sender. For a Room v12 predecessor, the predecessor set is its create sender together with
+`content.additional_creators`; the successor set MUST equal it exactly. A creator or power-level administrator MUST NOT
+add or remove anyone during an upgrade. Creators may change only under a separate protocol defining co-authorization.
 
 A fresh epoch-0 anchor has no predecessor and MUST specify its creator set explicitly (which MAY be empty). A lineage
-room created by upgrading a pre-v12 room also has a predecessor: since that room version has no MSC4289 creator set, the
-`m.room.upgrade` event MUST authorize the initial `content.creators` set under the predecessor's ordinary auth rules.
-This permits an authorized administrator to preserve an empty creator set or establish the set explicitly. The create
-sender does not gain creator privilege merely by authoring the event. The event MUST require at least the predecessor's
-configured `m.room.tombstone` power level, so ordinary moderators cannot mint new `+∞` creators through an upgrade.
+room created by upgrading a pre-v12 room also has a predecessor, but that room version has no MSC4289 creator set, so
+there is no authoritative predecessor set to carry forward. The initial `content.creators` list MUST NOT be accepted
+from the upgrade sender under ordinary upgrade authority: a sender could name accounts they control and mint `+∞`
+creators, which is a Sybil self-grant. Initializing the set therefore requires a defined rule, such as starting from
+empty and leaving legacy administrators with their carried-over power levels, or authorizing entries under a separate
+co-authorization protocol. This is an open governance question (§ Open questions). Until it is settled, implementations
+SHOULD initialize the set to empty (or refuse the upgrade) rather than infer it from the sender.
+
+The upgrade event MUST still meet at least the predecessor's configured `m.room.tombstone` power level, but that
+threshold authorizes the upgrade only, not the minting of new `+∞` creators. Resolve the threshold from
+`events["m.room.tombstone"]` when present and otherwise `state_default`; it is not a fixed 100 or 150. The create sender
+does not gain creator privilege merely by authoring the event.
 
 This is the best path for upgrades, but it has two hard requirements, both specified in
 [State Resolution and event fields](#state-resolution-and-event-fields):
@@ -420,18 +427,19 @@ A safe upgrade needs both sides of the boundary to agree.
   execute an upgrade while preserving the existing creators, and the set MAY be empty.
 - For a Room v12 predecessor, its effective creator set is
   $\{create.sender\} \cup \texttt{create.content.additional\_creators}$. The successor `content.creators` MUST equal
-  this set. For a pre-v12 predecessor, which has no MSC4289 creator set, the `m.room.upgrade` event MUST authorize the
-  initial successor set under that predecessor's ordinary auth rules, with the upgrade threshold at least the configured
-  `m.room.tombstone` power level.
+  this set exactly. For a pre-v12 predecessor there is no MSC4289 creator set, so the initial set is an unresolved
+  governance question: it MUST NOT be taken from the upgrade sender, and an upgrader-chosen list would grant `+∞` and
+  enable a Sybil self-grant. Until a separate rule is defined, the conservative default is an empty set (or refusal to
+  upgrade). The upgrade itself still requires at least the configured `m.room.tombstone` power level.
 - A fresh epoch-0 anchor MUST specify `content.creators` explicitly. Across upgrades from lineage rooms, the creator set
   MUST remain unchanged. Creator-set changes require a separate protocol defining co-authorization; neither one creator
-  nor a power-level administrator may unilaterally remove or add creators through an upgrade.
+  nor a power-level administrator may unilaterally add or remove creators through an upgrade.
 - Following MSC4289 / room version 12, native successor events are authorized against the successor's `$create_new` and
   MUST NOT list either `$create_new` or `$create_old` in `auth_events`.
-- `m.room.upgrade` MUST commit to the successor creator set. For lineage predecessors this set is immutable across the
-  upgrade; for a pre-v12 predecessor it is authorized under that room's ordinary auth rules, with a threshold at least
-  as high as the configured `m.room.tombstone` power level. An upgrade executor does not gain creator power merely by
-  being the sender of the new create event.
+- `m.room.upgrade` MUST commit to the successor creator set. For lineage predecessors and Room v12 predecessors this set
+  is immutable across the upgrade; for a pre-v12 predecessor the initial set remains an open question and MUST NOT be
+  inferred from the sender. An upgrade executor does not gain creator power merely by being the sender of the new create
+  event or by naming itself in `content.creators`.
 - Bans, kicks, power levels, join rules, and moderation state must be carried over explicitly. An upgrade must not
   become a moderation reset.
 
@@ -722,6 +730,9 @@ rather than silently downgrade. Clients should not join a lineage room they cann
 11. Should merges be wire-level (multi-predecessor create) or a local view plus re-anchor envelopes?
 12. What is the abort/rollback procedure, and for how long is the predecessor root pinned?
 13. How do aliases, room directory entries, spaces, and `m.room.create` fields migrate?
+14. How is the initial creator set for a pre-v12 predecessor authorized? There is no MSC4289 set to carry forward, and
+    accepting a sender-chosen list would grant `+∞` and enable a Sybil self-grant. Options include starting from empty,
+    requiring a separate co-authorization protocol, or anchoring to another authoritative predecessor fact.
 
 ## Dependencies
 
