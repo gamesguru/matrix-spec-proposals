@@ -427,6 +427,19 @@ A safe upgrade needs both sides of the boundary to agree.
 - Bans, kicks, power levels, join rules, and moderation state must be carried over explicitly. An upgrade must not
   become a moderation reset.
 
+### Direct first hop from a legacy room
+
+A Room v11 or v12 predecessor MAY upgrade directly into a lineage room; an intermediate MSC1501 hop is not required. The
+legacy room keeps its own room version for the handshake: `m.room.upgrade` and `m.room.tombstone` are ordinary state
+events there, and inherited PDUs keep their original event IDs and `room_id`. The successor sets `state_digest_key` to
+the legacy `room_id`, so an `00DC` server can clone that room's CHAMP root and remove at most the create, tombstone, and
+upgrade entries.
+
+The cost is that the legacy room version cannot enforce the checkpoint freeze. On this first hop, checkpoint finality
+relies on server-side quorum or attestation, or on single-server control. Once the room is in a lineage version, later
+$n \to n+1$ upgrades have full protocol-enforced handshake rules on both sides. Servers and clients that do not
+understand the lineage room version cannot join the successor and MUST fail closed, as with any other room-version bump.
+
 ## State Resolution and event fields
 
 The original discussion claimed that only signatures and `room_id` matter when reusing events. That is too loose. Once
