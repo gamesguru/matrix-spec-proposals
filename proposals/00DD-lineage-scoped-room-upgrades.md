@@ -176,7 +176,7 @@ Sketch:
   "type": "m.room.create",
   "state_key": "",
   "content": {
-    "room_version": "tk.nutra.lineage.12",
+    "room_version": "org.example.lineage.12",
     "lineage_id": "!genesis:example.org",
     "predecessor": {
       "room_id": "!old:example.org",
@@ -196,7 +196,9 @@ joined can verify an inclusion proof against the state commitment instead of rep
 The commitment covers $S_{\text{pre}}$, the predecessor's resolved state at the checkpoint, excluding
 `(m.room.create, "")`, `(m.room.tombstone, "")`, and `(m.room.upgrade, "")`. The successor's post-create state is
 $S_{\text{pre}} \cup \{(m.room.create, "") \mapsto \$create_{\text{new}}\}$. The create event cannot commit to a state
-map that contains its own event ID.
+map that contains its own event ID. The checkpoint is taken before `$upgrade_event`, so excluding the upgrade state
+entry is defense-in-depth against an earlier or aborted upgrade, not a way to remove the current upgrade event from its
+own checkpoint.
 
 This is the best path for upgrades, but it has two hard requirements, both specified in
 [State Resolution and event fields](#state-resolution-and-event-fields):
@@ -303,7 +305,8 @@ A new room version adds:
 
 - `lineage_id` and `epoch` to event identity, while keeping `room_id`;
 - `predecessor.state_lthash` and `predecessor.state_digest` in `m.room.create`;
-- a two-sided upgrade handshake (`m.room.upgrade` in the predecessor plus the successor create);
+- a three-event upgrade handshake (`m.room.upgrade` in the predecessor, the successor `m.room.create`, and a separate
+  publication `m.room.tombstone` in the predecessor);
 - frozen-state carryover for membership and replicated state;
 - an epoch-dominance rule in State Resolution v2.
 
@@ -324,8 +327,10 @@ A safe upgrade needs both sides of the boundary to agree.
    resolved state commitment.
 2. **Attest.** Participating servers attest to the checkpoint, or the room's existing finality mechanism produces a
    checkpoint. Single-server rooms may use the server's own signed checkpoint.
-3. **Authorize.** An `m.room.upgrade` event is sent in the predecessor, signed by a sender with sufficient power level.
-   It contains:
+3. **Authorize.** An `m.room.upgrade` state event (`state_key: ""`) is sent in the predecessor directly on top of the
+   checkpoint state. No state-mutating events may occur between the checkpoint event (Step 1) and `$upgrade_event`;
+   `$upgrade_event`'s state-before MUST equal the checkpoint state. It is signed by a sender with sufficient power level
+   and contains:
    - the new room version;
    - `lineage_id`;
    - `epoch`;
@@ -382,6 +387,8 @@ A safe upgrade needs both sides of the boundary to agree.
 - In a lineage room version, `m.room.create.sender` MUST NOT acquire creator privilege solely by sending the create
   event. The authoritative creator set is `m.room.create.content.creators`, authorized by the predecessor's
   `m.room.upgrade`. A sender not listed is an ordinary member under the inherited power levels.
+- Following MSC4289 / room version 12, native successor events are authorized against the successor's `$create_new` and
+  MUST NOT list either `$create_new` or `$create_old` in `auth_events`.
 - `m.room.upgrade` MUST explicitly carry forward or remove the predecessor's creators. An upgrade executor must not
   silently gain MSC4289's infinite creator power level merely by being the sender of the new create event.
 - Bans, kicks, power levels, join rules, and moderation state must be carried over explicitly. An upgrade must not
@@ -421,16 +428,17 @@ comparison cannot occur; timestamps are compared between inherited events only i
 #### Mainline floor
 
 State Res v2 builds the mainline from the resolved `m.room.power_levels` event. In a successor, the inherited `$pl_old`
-— or `$create_new` when there is no inherited power-level event — is the terminal floor of the mainline at index 0.
+— or `$create_new` when there is no inherited power-level event — is the terminal floor of the mainline at index 0:
 
-- Every inherited state event has mainline position 0.
-- A native event that references `$pl_old` has mainline position 1 or greater.
+- Every inherited baseline state event is assigned virtual mainline position `-1` (strictly prior to index `0`).
+- A native event whose closest mainline event is `$pl_old` maps to mainline position `0`; subsequent native power-level
+  events occupy positions `1, 2, ...`.
 - Do not walk past `$pl_old` into older predecessor auth chains when constructing the mainline.
-- If no native power-level event exists yet, `$pl_old` remains the mainline base; an inherited join must not land at the
-  same mainline index as a native ban.
 
-Without this floor, refusing to walk an inherited event's outbound `auth_events` places it at position 0 while a native
-event referencing `$pl_old` can also map to `$pl_old`'s index, making the tie-break arbitrary.
+Without that `-1` virtual baseline, refusing to walk an inherited event's outbound `auth_events` clamps it to position
+`0` while a native ban referencing `$pl_old` also maps to position `0` whenever no native power-level event has been
+sent yet. Note that State Res v2 only uses mainline position to order conflicted auth events; non-auth conflicted state
+still relies on the `(is_native_to_current_room, origin_server_ts, event_id)` tie-breaker above.
 
 #### Iterative auth checks
 
@@ -458,6 +466,10 @@ An auth_event E with E.room_id != current_room_id is valid iff:
   1. E.type is not m.room.create, m.room.tombstone, or m.room.upgrade, AND
   2. (E.type, E.state_key) -> E.event_id is committed in S_pre.
 ```
+
+Native events are still authorized against `$create_new`; this rule only governs which non-create inherited events may
+appear in `auth_events`. It mirrors room v12, where `m.room.create` is not listed in `auth_events` and auth rules
+consult the create event directly.
 
 Do not require `E.room_id == create.content.predecessor.room_id`. That condition breaks transitive upgrades:
 
@@ -640,22 +652,20 @@ rather than silently downgrade. Clients should not join a lineage room they cann
 1. Is `lineage_id` the anchor room's `room_id`, or a separate random value committed by the anchor create event?
 2. Exactly where does `lineage_id` live in canonical JSON, and how does it enter event ID derivation without breaking
    existing room versions?
-3. Is the upgrade authorized by an `m.room.upgrade` event in the predecessor, by the successor's create event, or by
-   both?
-4. How is the predecessor's final state finalized? Quorum, MSC00FA, or single-server trust?
-5. Which state commitment is normative: a dual `state_lthash` plus canonical Merkle/Prolly/CHAMP digest, or a checkpoint
+3. How is the predecessor's final state finalized? Quorum, MSC00FA, or single-server trust?
+4. Which state commitment is normative: a dual `state_lthash` plus canonical Merkle/Prolly/CHAMP digest, or a checkpoint
    event with per-server roots?
-6. Does the canonical commitment include the local CHAMP node encoding? If not, where is the translation layer?
-7. How are legacy predecessor events referenced without `lineage_id`?
-8. Which state carries over: membership only, or every state event? How are invites, knocks, restricted join rules, and
-   spaces handled?
-9. How does epoch dominance interact with mainline ordering and the auth-chain sort in State Res v2? What are the test
-   vectors?
-10. How does end-to-end encryption key continuity work across epochs?
-11. Can batch membership coexist with per-device co-signing, and is it worth specifying at all?
-12. Should merges be wire-level (multi-predecessor create) or a local view plus re-anchor envelopes?
-13. What is the abort/rollback procedure, and for how long is the predecessor root pinned?
-14. How do aliases, room directory entries, spaces, and `m.room.create` fields migrate?
+5. Does the canonical commitment include the local CHAMP node encoding? If not, where is the translation layer?
+6. How are legacy predecessor events referenced without `lineage_id`?
+7. `S_pre` now defines the carried state set. Which special membership states still need explicit treatment: invites,
+   knocks, restricted join rules, and spaces?
+8. What test vectors are needed for epoch dominance, the `-1` mainline floor, and multi-predecessor inherited-event
+   tie-breaking?
+9. How does end-to-end encryption key continuity work across epochs?
+10. Can batch membership coexist with per-device co-signing, and is it worth specifying at all?
+11. Should merges be wire-level (multi-predecessor create) or a local view plus re-anchor envelopes?
+12. What is the abort/rollback procedure, and for how long is the predecessor root pinned?
+13. How do aliases, room directory entries, spaces, and `m.room.create` fields migrate?
 
 ## Dependencies
 

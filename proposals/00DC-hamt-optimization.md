@@ -229,16 +229,16 @@ the word but not the data structure or the correctness argument.
 - That remains more than 20× below an unbuffered spine write — reported at
   3,553 bytes/op for CHAMP and 6,781 bytes/op for a B+tree at
   $n = 32{,}768$ — when $\Delta < 64$.
-- If a branching DAG persists a copy-on-write `OrdMap` overlay per snapshot so
-  forks do not force immediate base-tree compaction, each snapshot writes roughly
-  200–400 bytes of overlay nodes, narrowing the gap.
+- If a branching DAG persists a copy-on-write ordered-map overlay per snapshot
+  so forks do not force immediate base-tree compaction, each snapshot writes
+  roughly 200–400 bytes of overlay nodes, narrowing the gap.
 - The overlay MUST compact into CHAMP before the base root's retention or
   point-query latency crosses the chosen bound. The exact crossover is
   workload-dependent.
 
-The `state_layout` benchmark should include a `hamt + delta/64` arm with
-explicit `snapshot_meta_bytes`; that measurement is the right validation before
-changing a persistence layer.
+Before adopting a buffered overlay in production, implementations SHOULD
+benchmark bounded delta windows (for example, $\Delta < 64$) with explicit
+per-snapshot metadata bytes included against unbuffered CHAMP spine writes.
 
 ### Fast delta isolation algorithm
 
@@ -593,7 +593,7 @@ member joins again. Two costs follow, and only one of them is a storage cost:
 
 For those reasons, **under MSC1501 an upgrade is not a copy-on-write clone of the
 predecessor root**, even though both roots are persistent. No leaf is shareable
-across the boundary, so no internal node is either. A lineage-scoped
+across the boundary, so no internal node is either. Reusing the predecessor's
 `structural_key` does not change this: it can make routing and internal digests
 comparable across rooms, but leaves whose `event_id` values differ still produce
 different subtrees, and the namespace separation described in Fast delta
