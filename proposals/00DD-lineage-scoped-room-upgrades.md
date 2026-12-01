@@ -206,9 +206,9 @@ The create event cannot commit to a state map that contains its own event ID. Th
 way to remove the current upgrade event from its own checkpoint.
 
 The lineage room uses `content.creators` as the complete set of users with MSC4289 creator privilege. This deliberately
-differs from Room v12's `{create.sender} ∪ content.additional_creators`: an upgrade executor may send the successor
-create event without becoming a creator, and the set may be empty. Bob's ordinary membership, if any, is independently
-carried in `$S_{\text{pre}}$`; membership alone does not make Bob a creator.
+differs from Room v12's $\left\{\texttt{create.sender}\right\} \cup \texttt{content.additional\_creators}$: an upgrade
+executor may send the successor create event without becoming a creator, and the set may be empty. Bob's ordinary
+membership, if any, is independently carried in $S_{\text{pre}}$; membership alone does not make Bob a creator.
 
 The `m.room.upgrade` event MUST commit to the complete successor creator set, and the successor create event MUST carry
 exactly that set in `content.creators`. For a Room v12 predecessor, the predecessor set is its create sender together
@@ -217,8 +217,8 @@ power-level administrator MUST NOT unilaterally remove another creator during an
 creator-set changes with explicit co-authorization.
 
 A fresh epoch-0 anchor has no predecessor and MUST specify its creator set explicitly (which MAY be empty). A lineage
-room created by upgrading a pre-v12 room also has a predecessor: since that room version has no MSC4289 creator set,
-the `m.room.upgrade` event MUST authorize the initial `content.creators` set under the predecessor's ordinary auth rules.
+room created by upgrading a pre-v12 room also has a predecessor: since that room version has no MSC4289 creator set, the
+`m.room.upgrade` event MUST authorize the initial `content.creators` set under the predecessor's ordinary auth rules.
 This permits an authorized administrator to preserve an empty creator set or establish the set explicitly. The create
 sender does not gain creator privilege merely by authoring the event.
 
@@ -406,12 +406,13 @@ A safe upgrade needs both sides of the boundary to agree.
 - A state entry in the commitment may point to a predecessor event ID. The validator must either:
   - fetch and validate that event under the predecessor's room version; or
   - trust the commitment's value if the commitment is checkpoint-attested.
-- The lineage room's authoritative creator set is `m.room.create.content.creators`, authorized by `m.room.upgrade` for
-  a successor. Unlike Room v12, `m.room.create.sender` does not implicitly belong to this set; a non-creator admin can
+- The lineage room's authoritative creator set is `m.room.create.content.creators`, authorized by `m.room.upgrade` for a
+  successor. Unlike Room v12, `m.room.create.sender` does not implicitly belong to this set; a non-creator admin can
   execute an upgrade while preserving the existing creators, and the set MAY be empty.
-- For a Room v12 predecessor, its effective creator set is `{create.sender} ∪ create.content.additional_creators`. The
-  successor `content.creators` MUST equal this set. For a pre-v12 predecessor, which has no MSC4289 creator set, the
-  `m.room.upgrade` event MUST authorize the initial successor set under that predecessor's ordinary auth rules.
+- For a Room v12 predecessor, its effective creator set is
+  $\{create.sender\} \cup \texttt{create.content.additional\_creators}$. The successor `content.creators` MUST equal
+  this set. For a pre-v12 predecessor, which has no MSC4289 creator set, the `m.room.upgrade` event MUST authorize the
+  initial successor set under that predecessor's ordinary auth rules.
 - A fresh epoch-0 anchor MUST specify `content.creators` explicitly. Across upgrades from lineage rooms, the creator set
   MUST remain unchanged. Creator-set changes require a separate protocol defining co-authorization; neither one creator
   nor a power-level administrator may unilaterally remove or add creators through an upgrade.
