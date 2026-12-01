@@ -277,19 +277,20 @@ state key. The result SHOULD match what the receiver would have computed had the
 given otherwise identical inputs. It can differ where the receiver made other acceptance decisions in the meantime.
 Recalculation can change which event supplies a value in room state. It does not revoke the acceptance of any event.
 
-For the same retained payloads, verification MUST give the same result regardless of arrival order, direct or notary
-source, and process restart. Apart from first learning an `expired_ts`, adding a key body may move an event from
-`Unresolved` or `Failed` to `Verified`, but not the reverse. Learning an `expired_ts` may make a body ineligible for
-events after that time. Already accepted events are not revoked; this protects their acceptance and does not freeze
-state derived from them. These guarantees depend on retaining the same evidence; storage limits can cause different
-servers to reach different outcomes. That is a difference in available evidence, not a difference in verification
-policy.
+Given the same complete set of retained payloads, signature verification MUST produce the same result regardless of
+payload arrival order, direct or notary source, or process restart. Adding a key body may move an event from
+`Unresolved` or `Failed` to `Verified`, but not the reverse. The exception is when a receiver accepts an event before
+later learning an `expired_ts` that makes its signing body ineligible: the receiver MUST NOT revoke that acceptance,
+while a receiver that learned the `expired_ts` first MUST treat the body as ineligible. Thus the same final evidence can
+still leave different acceptance histories. Learning an `expired_ts` may make a body ineligible for events after that
+time. These guarantees depend on retaining the same evidence; storage limits can cause different servers to reach
+different outcomes. That is a difference in available evidence, not a difference in verification policy.
 
-Servers with the same admitted key evidence, event inputs, local operator overrides, and accepted events SHOULD reach
-the same derived state after the recalculation above. This proposal does not guarantee that servers obtain or retain the
-same key evidence, or that they reach the same room state. Servers with the same admitted evidence can still differ if
-one accepted an event before learning an `expired_ts` that excludes it. Room state can also differ because of missing
-events, local overrides, or differences in authorization or state resolution.
+Given the same accepted event set, admitted key evidence, event inputs, and local operator overrides, servers SHOULD
+derive the same room state after the recalculation above, using the room version's existing authorization and state
+resolution rules. This proposal does not guarantee that servers obtain or retain the same key evidence, or that they
+reach the same room state. Servers can still differ because of late-learned `expired_ts` values and the resulting
+acceptance histories, missing events, local overrides, or differences in authorization or state resolution.
 
 For an offline archive or a database tool, a network call may not be possible. If a room version requires
 `valid_until_ts` and no cached payload covers `T`, the verifier SHOULD still check the signature against the retained
