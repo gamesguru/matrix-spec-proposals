@@ -183,6 +183,7 @@ Sketch:
       "room_id": "!old:example.org",
       "event_id": "$upgrade_event",
       "state_lthash": "base64:...",
+      "state_lthash_profile": "lthash16-blake3-v1",
       "state_digest": "blake3:...",
       "state_digest_key": "!old:example.org",
       "state_digest_profile": "mthn-blake3:v1",
@@ -197,9 +198,13 @@ Sketch:
 authorization semantics plus the MSC00DD lineage rules.
 
 `state_lthash` and `state_digest` are different commitments. `state_lthash` is the homomorphic LtHash16 digest used for
-whole-map verification. `state_digest` is the canonical BLAKE3-keyed `MTHN\x01` CHAMP Merkle root selected by
-`state_digest_profile` (`mthn-blake3:v1`), used for per-key inclusion and non-inclusion proofs. The profile describes
-only `state_digest`; it does not describe the LtHash lattice.
+whole-map verification. `state_lthash_profile` selects the accumulator algorithm and is `lthash16-blake3-v1`, the
+[MSC4500](./4500-state-accumulators.md) primary `lthash16-blake3-v1` profile. `state_digest` is the canonical
+BLAKE3-keyed `MTHN\x01` CHAMP Merkle root selected by `state_digest_profile` (`mthn-blake3:v1`), used for per-key
+inclusion and non-inclusion proofs. Each profile describes only its own commitment: `state_lthash_profile` does not
+describe the Merkle root, and `state_digest_profile` does not describe the LtHash lattice. They can therefore change
+independently. An unknown profile is a hard checkpoint-verification failure; unlike MSC4500's advisory transaction
+digests, a lineage commitment MUST NOT skip verification merely because a verifier does not recognize the profile.
 
 `content.creators` is the complete, canonically sorted creator set for the successor. The create `sender` is not
 implicitly a creator: in this example `@ops-admin:example.org` is an authorized administrator executing the upgrade,
@@ -349,8 +354,8 @@ Ship 00DC's persistent HAMT and root pinning. No protocol change. This gives:
 A new room version adds:
 
 - `lineage_id` and `epoch` to event identity, while keeping `room_id`;
-- `predecessor.state_lthash`, `predecessor.state_digest`, and the public `predecessor.state_digest_key` /
-  `predecessor.state_digest_profile` in `m.room.create`;
+- `predecessor.state_lthash` / `predecessor.state_lthash_profile`, `predecessor.state_digest`, and the public
+  `predecessor.state_digest_key` / `predecessor.state_digest_profile` in `m.room.create`;
 - a three-event upgrade handshake (`m.room.upgrade` in the predecessor, the successor `m.room.create`, and a separate
   publication `m.room.tombstone` in the predecessor);
 - frozen-state carryover for membership and replicated state;
@@ -573,9 +578,9 @@ state.
   an $O(\log S)$ single-key proof alone.
 - The CHAMP root hash depends on node encoding and `structural_key`, so it is local.
 
-The wire commitment can carry both `state_lthash` and a canonical Merkle/Prolly/CHAMP digest. Federation can then
-transfer the predecessor snapshot once at join time and verify it against `state_lthash`, while later single-key proofs
-use the canonical digest.
+The wire commitment can carry both `state_lthash` (with its `state_lthash_profile`) and a canonical Merkle/Prolly/CHAMP
+digest. Federation can then transfer the predecessor snapshot once at join time and verify it against `state_lthash`,
+while later single-key proofs use the canonical digest.
 
 For the local root clone, set `structural_key` to the wire `predecessor.state_digest_key` (the local
 `carryover_anchor_id`), where the carryover anchor is the immediate predecessor's structural key. Do not use the
