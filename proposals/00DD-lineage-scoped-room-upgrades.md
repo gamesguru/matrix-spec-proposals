@@ -184,6 +184,8 @@ Sketch:
       "event_id": "$upgrade_event",
       "state_lthash": "base64:...",
       "state_digest": "sha256:...",
+      "state_digest_key": "!old:example.org",
+      "state_digest_profile": "msc00dc:v1",
       "epoch": 1
     },
     "creators": ["@alice:example.org"]
@@ -327,7 +329,8 @@ Ship 00DC's persistent HAMT and root pinning. No protocol change. This gives:
 A new room version adds:
 
 - `lineage_id` and `epoch` to event identity, while keeping `room_id`;
-- `predecessor.state_lthash` and `predecessor.state_digest` in `m.room.create`;
+- `predecessor.state_lthash`, `predecessor.state_digest`, and the public `predecessor.state_digest_key` /
+  `predecessor.state_digest_profile` in `m.room.create`;
 - a three-event upgrade handshake (`m.room.upgrade` in the predecessor, the successor `m.room.create`, and a separate
   publication `m.room.tombstone` in the predecessor);
 - frozen-state carryover for membership and replicated state;
@@ -431,9 +434,10 @@ A safe upgrade needs both sides of the boundary to agree.
 
 A Room v11 or v12 predecessor MAY upgrade directly into a lineage room; an intermediate MSC1501 hop is not required. The
 legacy room keeps its own room version for the handshake: `m.room.upgrade` and `m.room.tombstone` are ordinary state
-events there, and inherited PDUs keep their original event IDs and `room_id`. The successor sets `state_digest_key` to
-the legacy `room_id`, so an `00DC` server can clone that room's CHAMP root and remove at most the create, tombstone, and
-upgrade entries.
+events there, and inherited PDUs keep their original event IDs and `room_id`. The predecessor commitment's
+`state_digest_key` identifies the structural key used for its state digest. Locally, an `00DC` server calls this key the
+`carryover_anchor_id`; it can clone the predecessor's CHAMP root and remove at most the create, tombstone, and upgrade
+entries.
 
 The cost is that the legacy room version cannot enforce the checkpoint freeze. On this first hop, checkpoint finality
 relies on server-side quorum or attestation, or on single-server control. Once the room is in a lineage version, later
@@ -543,9 +547,9 @@ The wire commitment can carry both `state_lthash` and a canonical Merkle/Prolly/
 transfer the predecessor snapshot once at join time and verify it against `state_lthash`, while later single-key proofs
 use the canonical digest.
 
-For the local root clone, set `structural_key = carryover_anchor_id`, where the carryover anchor is the immediate
-predecessor's structural key. Do not use the lineage's original room ID (`room_id_0`). An existing room may already have
-been upgraded through MSC1501:
+For the local root clone, set `structural_key` to the wire `predecessor.state_digest_key` (the local
+`carryover_anchor_id`), where the carryover anchor is the immediate predecessor's structural key. Do not use the
+lineage's original room ID (`room_id_0`). An existing room may already have been upgraded through MSC1501:
 
 - Room X is created as `!v11_id`.
 - MSC1501 upgrades it to `!v12_id`; its 00DC HAMT is keyed by `!v12_id`, not `!v11_id`.
