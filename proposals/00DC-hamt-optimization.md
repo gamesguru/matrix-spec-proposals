@@ -215,6 +215,31 @@ fully materialized, queryable snapshot after every append, so no replay of a
 dependent chain is ever needed to produce one — that is what eliminates the
 snapshot cliff in Background item 1.
 
+### Bounded write-ahead delta overlay
+
+A local store MAY buffer a bounded number of state deltas over a base CHAMP root
+before publishing a new snapshot. This is a single-room write-ahead overlay, not
+the multi-room merge view described under Room merging; the two overlays share
+the word but not the data structure or the correctness argument.
+
+- Each published snapshot needs a metadata row
+  `(state_group_id, base_root_hash, overlay_seq)`, roughly 48–56 bytes, plus
+  about 82 bytes per delta entry. At $\Delta < 64$ this is roughly 135 bytes per
+  operation.
+- That remains more than 20× below an unbuffered spine write — reported at
+  3,553 bytes/op for CHAMP and 6,781 bytes/op for a B+tree at
+  $n = 32{,}768$ — when $\Delta < 64$.
+- If a branching DAG persists a copy-on-write `OrdMap` overlay per snapshot so
+  forks do not force immediate base-tree compaction, each snapshot writes roughly
+  200–400 bytes of overlay nodes, narrowing the gap.
+- The overlay MUST compact into CHAMP before the base root's retention or
+  point-query latency crosses the chosen bound. The exact crossover is
+  workload-dependent.
+
+The `state_layout` benchmark should include a `hamt + delta/64` arm with
+explicit `snapshot_meta_bytes`; that measurement is the right validation before
+changing a persistence layer.
+
 ### Fast delta isolation algorithm
 
 When comparing two state maps (e.g., $A$ and $B$) during a deep rebuild or
@@ -581,8 +606,11 @@ carries the predecessor's state by reference (see the draft
 [lineage-scoped room upgrades](00DD-lineage-scoped-room-upgrades.md)) could
 retain `(type, state_key) -> $old_event_id` at genesis. Only then would the
 successor's leaves be identical to the predecessor's and an $O(1)$ root-pointer
-clone become physically real. This proposal does not define that wire format,
-and an implementation MUST NOT assume it when serving MSC1501 rooms.
+clone become physically real. The local key for that clone is the immediate
+predecessor's structural key (`carryover_anchor_id`), not necessarily the
+lineage's first room ID: an earlier MSC1501 upgrade may already have changed the
+key. This proposal does not define that wire format, and an implementation MUST
+NOT assume it when serving MSC1501 rooms.
 
 ### Room merging and $O(1)$ reversible undo
 
@@ -619,17 +647,6 @@ IDs, so it can avoid materializing a union at all:
   no cross-room subtree sharing to exploit. The union MUST use its own
   merge-group `structural_key`, not any member's `room_id`, so its internal
   digests are local to the view.
-
-**Overlay metadata cost.** A published overlay snapshot is not free: it needs a
-row `(state_group_id, base_root_hash, overlay_seq)`, roughly 48–56 bytes on top
-of the ~82-byte delta entry (about 135 bytes per operation). That still beats an
-unbuffered spine write (reported at 3,553 bytes/op for CHAMP and 6,781 bytes/op
-for a B+tree at $n = 32{,}768$) by over 20× when $\Delta < 64$. If a branching
-DAG persists a copy-on-write `OrdMap` overlay per snapshot so forks do not force
-immediate base-tree compaction, each snapshot writes roughly 200–400 bytes of
-overlay nodes, narrowing the gap. The crossover should be measured before
-changing a persistence layer: a `hamt + delta/64` arm with explicit
-`snapshot_meta_bytes` in the `state_layout` benchmark is the right validation.
 
 The merged view's State Group ID is a local content identifier computed from the
 selected entries, not by taking a member's root digest: a two-room union is

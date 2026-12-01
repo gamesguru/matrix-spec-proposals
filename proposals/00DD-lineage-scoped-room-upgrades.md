@@ -125,26 +125,14 @@ It is tempting to write that an upgrade "seeds the successor from the predecesso
 every successor event is new. Both cannot be true at once under MSC1501.
 
 - **Under MSC1501 today:** the successor starts nearly empty. Seeding its state map with predecessor event IDs would
-  inject events from another room into the new room's auth graph. A lineage-scoped `structural_key` also shares no
-  nodes, because every leaf value is a new event ID. The real 00DC wins are burst smoothing and abort-by-root-pin.
+  inject events from another room into the new room's auth graph. A carryover-anchor-scoped `structural_key` also shares
+  no nodes, because every leaf value is a new event ID. The real 00DC wins are burst smoothing and abort-by-root-pin.
 - **Under a future event-reuse room version:** the successor's state map may retain `(type, state_key) -> $old_event_id`
-  at genesis. Only then does an $O(1)$ copy-on-write root pointer and a lineage-scoped `structural_key` become
+  at genesis. Only then does an $O(1)$ copy-on-write root pointer and a carryover-anchor-scoped `structural_key` become
   physically real, because the leaves are now identical.
 
 The rest of this document is about the second case. 00DC should state the split explicitly whenever it discusses
 upgrades.
-
-#### Overlay accounting caveat
-
-The local merge view in 00DC is not free. A published overlay snapshot needs a metadata row
-`(state_group_id, base_root_hash, overlay_seq)`, roughly 48–56 bytes on top of the ~82-byte delta entry (about 135 bytes
-per operation). That still beats an unbuffered spine write (reported at 3,553 bytes/op for CHAMP and 6,781 bytes/op for
-a B+tree at $n = 32{,}768$) by over 20× when $\Delta < 64$.
-
-If a branching DAG persists a copy-on-write `OrdMap` overlay per snapshot so forks do not force immediate base-tree
-compaction, each snapshot writes roughly 200–400 bytes of overlay nodes, narrowing the gap. The crossover should be
-measured before changing a persistence layer: a `hamt + delta/64` benchmark arm with explicit `snapshot_meta_bytes` in
-the `state_layout` benchmark is the right validation.
 
 ### 2. Stable lineage identity
 
@@ -188,7 +176,7 @@ Sketch:
   "type": "m.room.create",
   "state_key": "",
   "content": {
-    "room_version": "org.example.lineage.v1",
+    "room_version": "tk.nutra.lineage.12",
     "lineage_id": "!genesis:example.org",
     "predecessor": {
       "room_id": "!old:example.org",
@@ -197,8 +185,7 @@ Sketch:
       "state_digest": "sha256:...",
       "epoch": 1
     },
-    "initial_state_lthash": "base64:...",
-    "initial_state_digest": "sha256:..."
+    "creators": ["@alice:example.org"]
   }
 }
 ```
@@ -206,46 +193,19 @@ Sketch:
 The new room begins with the predecessor's resolved state. A server that needs to know whether `@alice:example.org` was
 joined can verify an inclusion proof against the state commitment instead of replaying a join event.
 
-This is the best path for upgrades, but it has two hard requirements.
+The commitment covers $S_{\text{pre}}$, the predecessor's resolved state at the checkpoint, excluding
+`(m.room.create, "")`, `(m.room.tombstone, "")`, and `(m.room.upgrade, "")`. The successor's post-create state is
+$S_{\text{pre}} \cup \{(m.room.create, "") \mapsto \$create_{\text{new}}\}$. The create event cannot commit to a state
+map that contains its own event ID.
 
-#### Requirement 1: a portable commitment
+This is the best path for upgrades, but it has two hard requirements, both specified in
+[State Resolution and event fields](#state-resolution-and-event-fields):
 
-[00DC](00DC-hamt-optimization.md) intentionally separates portable state-group identity from local storage routing:
+- a portable state commitment (`state_lthash` plus a canonical Merkle/Prolly/CHAMP digest); and
+- an epoch-dominance rule that keeps inherited state from outranking native events.
 
-- `LtHash16` is homomorphic: it supports $O(1)$ whole-map verification when a federating server transfers initial state,
-  but it is not a Merkle tree and does not by itself produce an $O(\log S)$ single-key inclusion proof.
-- 00DC's CHAMP root depends on node binary encoding and `structural_key`, so it is a local storage root, not a wire
-  format.
-
-A lineage room therefore needs either:
-
-- a portable commitment containing both `state_lthash` (for streaming whole-state verification) and a canonical
-  Merkle/Prolly/CHAMP digest (for inclusion proofs); or
-- a one-time predecessor snapshot transfer at join time, verified against `state_lthash`, with the canonical digest
-  retained for later proofs.
-
-The local store can still use 00DC's exact CHAMP layout. If the wire format commits to the same canonical encoding, the
-local root can be cloned in $O(1)$. If it does not, the store can rebuild its local root once from the verified
-snapshot, or keep a translation layer.
-
-#### Requirement 2: epoch dominance in State Resolution v2
-
-Inherited events are not ordinary current-epoch events. If State Resolution v2 treats them as such, `origin_server_ts`
-becomes an attack surface.
-
-State Res v2 orders conflicted auth events by `(-power_level, origin_server_ts, event_id)` and breaks ties between
-conflicted non-auth events with `origin_server_ts`. An inherited predecessor event can carry a future-skewed timestamp
-from a buggy or malicious server. If a pre-upgrade join or power-level event is compared directly with a post-upgrade
-ban or demotion at the same mainline position, the old event can win.
-
-The fix is an **epoch-dominance rule**: every inherited baseline event belongs to epoch 0, causally anchored before the
-successor's create event. State Res v2 for the successor must sort by `(is_native_to_current_room, ...)` before
-`origin_server_ts`, so any valid event signed for the current `room_id` strictly dominates an inherited baseline event
-unless it conflicts with another native event. `origin_server_ts` on old events is then only compared when merging two
-predecessors at epoch 0.
-
-This is a room-version-specific State Res v2 extension. It must be specified normatively, not left as an implementation
-detail.
+The full mechanics are not repeated here. Trap A covers `origin_server_ts`, Trap B covers inherited `auth_events`, and
+Trap C covers the portable commitment versus the local HAMT root.
 
 ### 4. Domain batch membership attestation
 
@@ -366,22 +326,30 @@ A safe upgrade needs both sides of the boundary to agree.
    checkpoint. Single-server rooms may use the server's own signed checkpoint.
 3. **Authorize.** An `m.room.upgrade` event is sent in the predecessor, signed by a sender with sufficient power level.
    It contains:
-   - the successor room ID;
    - the new room version;
    - `lineage_id`;
    - `epoch`;
-   - the checkpoint event ID and state commitment.
-4. **Create.** The successor `m.room.create` references the predecessor, the upgrade event, the lineage, and the state
-   commitment.
-5. **Tombstone.** The predecessor receives an `m.room.tombstone` pointing to the successor. The upgrade event and
-   tombstone may be the same event, or the tombstone may reference the upgrade event.
+   - the checkpoint event ID and state commitment;
+   - the explicit successor creator set.
+
+   It MUST NOT contain the successor room ID. Under MSC4291 the successor room ID is the hash of the successor's
+   `m.room.create`, and `$upgrade_event` is the hash of this event. Including both IDs would be a circular hash
+   dependency.
+
+4. **Create.** The successor `m.room.create` references the predecessor, `$upgrade_event`, the lineage, the state
+   commitment, and the creator set. Hashing this event yields the successor room ID.
+5. **Publish.** The predecessor receives an `m.room.tombstone` with `replacement_room` set to the successor room ID and
+   `upgrade_event_id` set to `$upgrade_event`. The tombstone MUST be a separate event from `m.room.upgrade`, because it
+   publishes the successor room ID that did not exist when the upgrade event was signed.
 6. **Verify.** Clients and servers verify the chain: predecessor power levels authorized the upgrade, the state
    commitment matches the checkpoint, and the lineage is unbroken.
 7. **Run.** New events are authorized against the carried-over state. Members do not re-join individually unless they
    choose to or their membership changed.
-8. **Commit or roll back.** If the successor fails, the predecessor root remains pinned and the operator can point
-   clients back to it. The tombstone must therefore not be treated as an irreversible deletion until the migration
-   window closes.
+8. **Abort.** Before the successor is published to remote servers, a local dry-run abort is an $O(1)$ root-pointer swap
+   to the pinned predecessor root. After federation, a local pointer swap is not a rollback: remote servers may already
+   have accepted messages in the successor. A post-federation abort needs a protocol-level abort or supersede PDU before
+   the successor unfreezes, or a fresh upgrade back to a new room. Otherwise messages sent during the window are
+   orphaned.
 
 ## Event identity and authorization
 
@@ -400,6 +368,9 @@ A safe upgrade needs both sides of the boundary to agree.
 - Two successors of the same predecessor at the same epoch are equivocation evidence.
 - An event from epoch $n$ is not a valid `prev_event` for an event in epoch $n+1$. Cross-epoch references go through the
   state commitment, not the timeline.
+- An inherited event keeps the epoch of the room that signed it. For conflict ordering, implementations MAY collapse all
+  inherited epochs into one `inherited` rank, because a single-predecessor upgrade carries at most one winning event per
+  `(type, state_key)`.
 
 ### Authorization
 
@@ -408,6 +379,11 @@ A safe upgrade needs both sides of the boundary to agree.
 - A state entry in the commitment may point to a predecessor event ID. The validator must either:
   - fetch and validate that event under the predecessor's room version; or
   - trust the commitment's value if the commitment is checkpoint-attested.
+- In a lineage room version, `m.room.create.sender` MUST NOT acquire creator privilege solely by sending the create
+  event. The authoritative creator set is `m.room.create.content.creators`, authorized by the predecessor's
+  `m.room.upgrade`. A sender not listed is an ordinary member under the inherited power levels.
+- `m.room.upgrade` MUST explicitly carry forward or remove the predecessor's creators. An upgrade executor must not
+  silently gain MSC4289's infinite creator power level merely by being the sender of the new create event.
 - Bans, kicks, power levels, join rules, and moderation state must be carried over explicitly. An upgrade must not
   become a moderation reset.
 
@@ -438,7 +414,34 @@ future-skewed timestamp on the inherited join can make it beat the new ban at th
 
 The epoch-dominance rule fixes this: sort by `(is_native_to_current_room, ...)` before `origin_server_ts`. Any valid
 event signed for the current `room_id` dominates an inherited baseline event unless it conflicts with another native
-event. Timestamps are only compared between events from the same epoch.
+event. An inherited event keeps its origin epoch, or a single collapsed `inherited` rank. In a single-predecessor
+upgrade there is at most one inherited winner per `(type, state_key)`, so inherited-versus-inherited timestamp
+comparison cannot occur; timestamps are compared between inherited events only in a multi-predecessor merge.
+
+#### Mainline floor
+
+State Res v2 builds the mainline from the resolved `m.room.power_levels` event. In a successor, the inherited `$pl_old`
+— or `$create_new` when there is no inherited power-level event — is the terminal floor of the mainline at index 0.
+
+- Every inherited state event has mainline position 0.
+- A native event that references `$pl_old` has mainline position 1 or greater.
+- Do not walk past `$pl_old` into older predecessor auth chains when constructing the mainline.
+- If no native power-level event exists yet, `$pl_old` remains the mainline base; an inherited join must not land at the
+  same mainline index as a native ban.
+
+Without this floor, refusing to walk an inherited event's outbound `auth_events` places it at position 0 while a native
+event referencing `$pl_old` can also map to `$pl_old`'s index, making the tie-break arbitrary.
+
+#### Iterative auth checks
+
+During State Res v2's iterative auth phase, conflicted events are re-authenticated against the partially built state
+map. An inherited state entry `(K -> $e_old)` is axiomatically authorized at genesis: its PDU signature and
+`auth_events` chain were verified once at the upgrade boundary and MUST NOT be re-executed during state resolution.
+
+It loses to any valid native event on `K`. If two inherited entries for `K` are compared during a multi-predecessor
+merge, the merge priority or epoch ordering decides. This prevents a baseline event from vanishing when it is fed into
+current-epoch auth rules without its predecessor chain, and prevents a bypassed baseline event from overriding an
+earlier native kick in a multi-way fork.
 
 ### Trap B: `auth_events` pointing into inherited state
 
@@ -452,10 +455,19 @@ the upgrade boundary.
 
 ```text
 An auth_event E with E.room_id != current_room_id is valid iff:
-  1. E.room_id == create.content.predecessor.room_id, AND
-  2. (E.type, E.state_key) -> E.event_id is committed in the successor's
-     initial state commitment.
+  1. E.type is not m.room.create, m.room.tombstone, or m.room.upgrade, AND
+  2. (E.type, E.state_key) -> E.event_id is committed in S_pre.
 ```
+
+Do not require `E.room_id == create.content.predecessor.room_id`. That condition breaks transitive upgrades:
+
+- Alice joins in epoch 0: `$alice_join.room_id == "!room_0"`.
+- The room upgrades to epoch 1. Alice's unchanged membership still points to `$alice_join`.
+- Epoch 1 upgrades to epoch 2. Alice's membership is still `$alice_join`, now two epochs back.
+
+Requiring the event's room to equal the immediate predecessor would lock Alice out of epoch 2 until she re-joins.
+Condition 2 is sufficient across arbitrary epochs because each epoch's `S_pre` carries the winning event ID forward. The
+origin epoch is retained for ordering, not for auth matching.
 
 This is why replay is bounded. An incoming timeline PDU must still have `"room_id": "!new_room"`. Nobody can inject an
 older, superseded `"room_id": "!old_room"` join into the successor's timeline. Old PDUs are only legal as frozen initial
@@ -471,9 +483,21 @@ state.
 
 The wire commitment can carry both `state_lthash` and a canonical Merkle/Prolly/CHAMP digest. Federation can then
 transfer the predecessor snapshot once at join time and verify it against `state_lthash`, while later single-key proofs
-use the canonical digest. With that split, a local store can keep 00DC's CHAMP layout, set `structural_key = room_id_0`,
-clone the predecessor root pointer in $O(1)$, overwrite `(m.room.create, "")`, delete `(m.room.tombstone, "")`, and
-start the successor with zero re-join PDUs and zero offline-device wakeups under 00FC.
+use the canonical digest.
+
+For the local root clone, set `structural_key = carryover_anchor_id`, where the carryover anchor is the immediate
+predecessor's structural key. Do not use the lineage's original room ID (`room_id_0`). An existing room may already have
+been upgraded through MSC1501:
+
+- Room X is created as `!v11_id`.
+- MSC1501 upgrades it to `!v12_id`; its 00DC HAMT is keyed by `!v12_id`, not `!v11_id`.
+- A later lineage upgrade from `!v12_id` can clone the predecessor root only if it adopts `!v12_id` as its structural
+  key.
+
+Naming the key `carryover_anchor_id` makes that dependency explicit. With it, a local store can keep 00DC's CHAMP
+layout, clone the predecessor root pointer in $O(1)$, overwrite `(m.room.create, "")`, remove the predecessor-only
+tombstone and upgrade entries, and start the successor with zero re-join PDUs and zero offline-device wakeups under
+00FC.
 
 If the wire format does not commit to the local node encoding, the local store must rebuild its root from the verified
 snapshot or keep a translation layer. The doc should not claim $O(1)$ root cloning until that encoding is fixed.
@@ -582,13 +606,16 @@ rather than silently downgrade. Clients should not join a lineage room they cann
   timeline across the tombstone.
 - **Encryption.** Key continuity is unresolved.
 - **Device co-signing.** Batch membership is incompatible with MSC00FC unless separately reconciled.
-- **Rollback semantics.** MSC1501 treats the tombstone as final. A reversible upgrade needs a defined abort window and a
-  way to un-tombstone or supersede the tombstone.
+- **Rollback semantics.** Before publication, a local abort is an $O(1)$ root-pointer swap. After federation, a local
+  pointer swap is not a rollback: remote servers may already have accepted successor messages. A post-federation abort
+  needs a protocol-level abort or supersede PDU before the successor unfreezes, or a fresh upgrade back.
+- **Creator continuity.** A lineage room must not let the upgrade executor silently inherit MSC4289's infinite creator
+  power level. The successor creator set must be explicit and authorized by the predecessor.
 - **Room ID commitment.** If `room_id` is derived from the create event and the create event includes the state
   commitment, the room ID commits to that commitment. The upgrade must be atomic: the checkpoint, create event, and
   tombstone must not be observable in a partially applied state.
-- **Overlay metadata cost.** Local merge views add per-snapshot metadata; the crossover against a flat spine write must
-  be benchmarked.
+- **Handshake ordering.** The predecessor's `m.room.upgrade` cannot contain the successor room ID, and the successor
+  create cannot contain the tombstone. The three-event order (upgrade, create, tombstone) must be enforced.
 
 ## Alternatives
 
