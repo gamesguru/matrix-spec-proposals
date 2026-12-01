@@ -183,9 +183,9 @@ Sketch:
       "room_id": "!old:example.org",
       "event_id": "$upgrade_event",
       "state_lthash": "base64:...",
-      "state_digest": "sha256:...",
+      "state_digest": "blake3:...",
       "state_digest_key": "!old:example.org",
-      "state_digest_profile": "msc00dc:v1",
+      "state_digest_profile": "mthn-blake3:v1",
       "epoch": 1
     },
     "creators": ["@alice:example.org"]
@@ -195,6 +195,11 @@ Sketch:
 
 `tk.nutra.molt.12` is an unstable placeholder room version, not a registered Matrix room version. It uses Room v12
 authorization semantics plus the MSC00DD lineage rules.
+
+`state_lthash` and `state_digest` are different commitments. `state_lthash` is the homomorphic LtHash16 digest used for
+whole-map verification. `state_digest` is the canonical BLAKE3-keyed `MTHN\x01` CHAMP Merkle root selected by
+`state_digest_profile` (`mthn-blake3:v1`), used for per-key inclusion and non-inclusion proofs. The profile describes
+only `state_digest`; it does not describe the LtHash lattice.
 
 `content.creators` is the complete, canonically sorted creator set for the successor. The create `sender` is not
 implicitly a creator: in this example `@ops-admin:example.org` is an authorized administrator executing the upgrade,
@@ -262,7 +267,7 @@ new room version could allow a server to attest to the membership of its own use
     "membership": "join",
     "members": ["@alice:matrix.org", "@bob:matrix.org"],
     "predecessor": "!old:example.org",
-    "predecessor_state_digest": "sha256:..."
+    "predecessor_state_digest": "blake3:..."
   }
 }
 ```
@@ -298,7 +303,7 @@ Two models:
       "source_room": "!room_b:server",
       "source_event_id": "$...",
       "inner_event": { "...": "original unmodified event" },
-      "source_state_digest": "sha256:...",
+      "source_state_digest": "blake3:...",
       "inclusion_proof": ["..."],
       "merge_authorisation": "$merge_event_id"
     }
