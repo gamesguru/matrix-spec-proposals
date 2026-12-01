@@ -2,27 +2,25 @@
 
 ## Tue 01 Dec 2026
 
-- MSC00DD: draft lineage-scoped room upgrades (frozen predecessor state
-  carryover, epoch dominance, re-anchor inclusion proofs). 00DC: separate MSC1501
-  upgrade behaviour from future wire-level event reuse, and note overlay
-  metadata accounting.
+- MSC00DD: draft lineage-scoped room upgrades (frozen predecessor state carryover, epoch dominance, re-anchor inclusion
+  proofs). 00DC: separate MSC1501 upgrade behaviour from future wire-level event reuse, and note overlay metadata
+  accounting.
+- MSC00DD prototype: add an epoch-dominance harness for the State Res v2 `-1` mainline floor, native-over-inherited
+  conflict ordering, and transitive cross-epoch auth-event validity.
 
 ---
 
 ## Wed 28 Oct 2026
 
-- MSC00FC: Evaluation of non-linear skip pointers vs linear verification.
-  Retained strictly linear `verify_slice` (Appendix D) after confirming
-  single-pointer $s(h) = h \mathbin{\&} (-h)$ ladders are $\Theta(\log^2 t)$ and
-  pre-committed skip keys break forward-secure key erasure, equivocation
-  checking, and endpoint security.
+- MSC00FC: Evaluation of non-linear skip pointers vs linear verification. Retained strictly linear `verify_slice`
+  (Appendix D) after confirming single-pointer $s(h) = h \mathbin{\&} (-h)$ ladders are $\Theta(\log^2 t)$ and
+  pre-committed skip keys break forward-secure key erasure, equivocation checking, and endpoint security.
 
 ---
 
 ## Tue 27 Oct 2026
 
-TODO [draft]: `roomId` extensions: domain or abbreviation PREFIX tags and
-mandatory, cryptographic room version suffixes
+TODO [draft]: `roomId` extensions: domain or abbreviation PREFIX tags and mandatory, cryptographic room version suffixes
 
 ---
 
