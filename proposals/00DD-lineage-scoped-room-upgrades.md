@@ -408,13 +408,43 @@ A safe upgrade needs both sides of the boundary to agree.
 6. **Verify.** Clients and servers verify the chain: predecessor power levels authorized the upgrade, the checkpoint
    passed both checks from Step 2, the state commitment matches the checkpoint, and the lineage is unbroken. Any
    mismatch means the server rejects `$upgrade_event` and refuses to follow the tombstone into the successor.
-7. **Run.** New events are authorized against the carried-over state. Members do not re-join individually unless they
-   choose to or their membership changed.
+7. **Run and seal.** New events are authorized against the carried-over state. Members do not re-join individually
+   unless they choose to or their membership changed. Once the tombstone is published, the predecessor is read-only: it
+   rejects new non-handshake events, including membership and profile updates, and clients route those updates to the
+   successor. See [Predecessor read-only seal](#predecessor-read-only-seal).
 8. **Abort.** Before the successor is published to remote servers, a local dry-run abort is an $O(1)$ root-pointer swap
    to the pinned predecessor root. After federation, a local pointer swap is not a rollback: remote servers may already
    have accepted messages in the successor. A post-federation abort needs a protocol-level abort or supersede PDU before
    the successor unfreezes, or a fresh upgrade back to a new room. Otherwise messages sent during the window are
    orphaned.
+
+### Predecessor read-only seal
+
+`m.room.tombstone` closes the predecessor epoch. Passing the tombstone is a state transition, not a hint: the old room
+stops being a writable conversation. After a server accepts the tombstone:
+
+- The predecessor MUST reject new non-handshake events, including `m.room.member` joins, leaves, invites, profile
+  changes, and renames. The only legal post-tombstone predecessor events are retries or duplicates of `$upgrade_event`
+  and the tombstone itself, plus events already in the checkpoint's causal past.
+- A carried member's membership and profile updates MUST be sent to the successor identified by
+  `tombstone.content.replacement_room`, never to the predecessor. A client that has not yet followed the tombstone MUST
+  stop sending updates to the predecessor and retry against the successor after verifying the lineage.
+- A server MUST NOT apply a predecessor profile or membership update to successor state. Successor state changes are
+  native events authorized in the successor epoch; inherited entries remain frozen in $S_{\text{pre}}$.
+
+This rule is what prevents post-upgrade membership churn, including repeated display-name and avatar updates, from
+accumulating in the tombstoned room. It also prevents a late predecessor membership event from reopening a branch that
+the checkpoint already closed.
+
+A pre-v12 predecessor cannot enforce the seal itself because it does not understand the lineage rules. On the
+[direct first hop from a legacy room](#direct-first-hop-from-a-legacy-room), the seal is a client and receiving-server
+rule: clients switch at the tombstone, and lineage-aware servers MUST reject predecessor membership updates when
+applying or forwarding successor state. The legacy room may still accept events it does not know to reject; this is a
+known limitation of upgrading an old room version, not a property the new room version can impose retroactively.
+
+Events sent before the tombstone but delivered after it are a race. The seal rejects them in the predecessor; clients
+that need delivery guarantees must retry against the successor, and servers SHOULD surface the upgrade to clients before
+processing the tombstone.
 
 ## Event identity and authorization
 
@@ -714,6 +744,9 @@ rather than silently downgrade. Clients should not join a lineage room they cann
   tombstone must not be observable in a partially applied state.
 - **Handshake ordering.** The predecessor's `m.room.upgrade` cannot contain the successor room ID, and the successor
   create cannot contain the tombstone. The three-event order (upgrade, create, tombstone) must be enforced.
+- **Predecessor seal race.** Events sent before the tombstone but delivered after it are rejected by the read-only seal,
+  so clients may need to retry them against the successor. The seal cannot be enforced by a pre-v12 predecessor; there
+  it depends on clients and lineage-aware receiving servers.
 
 ## Alternatives
 
