@@ -220,7 +220,8 @@ A fresh epoch-0 anchor has no predecessor and MUST specify its creator set expli
 room created by upgrading a pre-v12 room also has a predecessor: since that room version has no MSC4289 creator set, the
 `m.room.upgrade` event MUST authorize the initial `content.creators` set under the predecessor's ordinary auth rules.
 This permits an authorized administrator to preserve an empty creator set or establish the set explicitly. The create
-sender does not gain creator privilege merely by authoring the event.
+sender does not gain creator privilege merely by authoring the event. The event MUST require at least the predecessor's
+configured `m.room.tombstone` power level, so ordinary moderators cannot mint new `+∞` creators through an upgrade.
 
 This is the best path for upgrades, but it has two hard requirements, both specified in
 [State Resolution and event fields](#state-resolution-and-event-fields):
@@ -351,8 +352,8 @@ A safe upgrade needs both sides of the boundary to agree.
    checkpoint. Single-server rooms may use the server's own signed checkpoint.
 3. **Authorize.** An `m.room.upgrade` state event (`state_key: ""`) is sent in the predecessor directly on top of the
    checkpoint state. No state-mutating events may occur between the checkpoint event (Step 1) and `$upgrade_event`;
-   `$upgrade_event`'s state-before MUST equal the checkpoint state. It is signed by a sender with sufficient power level
-   and contains:
+   `$upgrade_event`'s state-before MUST equal the checkpoint state. The sender MUST pass the predecessor's auth rules,
+   and the required power level MUST be at least the configured `m.room.tombstone` threshold. The event contains:
    - the new room version;
    - `lineage_id`;
    - `epoch`;
@@ -412,15 +413,17 @@ A safe upgrade needs both sides of the boundary to agree.
 - For a Room v12 predecessor, its effective creator set is
   $\{create.sender\} \cup \texttt{create.content.additional\_creators}$. The successor `content.creators` MUST equal
   this set. For a pre-v12 predecessor, which has no MSC4289 creator set, the `m.room.upgrade` event MUST authorize the
-  initial successor set under that predecessor's ordinary auth rules.
+  initial successor set under that predecessor's ordinary auth rules, with the upgrade threshold at least the configured
+  `m.room.tombstone` power level.
 - A fresh epoch-0 anchor MUST specify `content.creators` explicitly. Across upgrades from lineage rooms, the creator set
   MUST remain unchanged. Creator-set changes require a separate protocol defining co-authorization; neither one creator
   nor a power-level administrator may unilaterally remove or add creators through an upgrade.
 - Following MSC4289 / room version 12, native successor events are authorized against the successor's `$create_new` and
   MUST NOT list either `$create_new` or `$create_old` in `auth_events`.
 - `m.room.upgrade` MUST commit to the successor creator set. For lineage predecessors this set is immutable across the
-  upgrade; for a pre-v12 predecessor it is authorized under that room's ordinary auth rules. An upgrade executor does
-  not gain creator power merely by being the sender of the new create event.
+  upgrade; for a pre-v12 predecessor it is authorized under that room's ordinary auth rules, with a threshold at least
+  as high as the configured `m.room.tombstone` power level. An upgrade executor does not gain creator power merely by
+  being the sender of the new create event.
 - Bans, kicks, power levels, join rules, and moderation state must be carried over explicitly. An upgrade must not
   become a moderation reset.
 
