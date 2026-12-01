@@ -267,14 +267,15 @@ presentation can trigger a fresh verification.
 When the outcome of a retained event, or of an event presented again, changes to `Verified`, the receiver MUST apply the
 room's authorization rules to it. If it passes, the receiver MUST recalculate any retained state that was computed with
 the event treated as absent, including state derived from that result and the room's current state. Implementations
-SHOULD retain enough dependency information to identify the affected state; if they cannot reconstruct it, they MUST
-recalculate the room's current state from its extremities and MAY be unable to repair historical state. Recalculation
-MAY be asynchronous. It uses the room version's existing authorization and state resolution rules. Recalculation does
-not merge events or add a new tie-break; it applies the room's existing state resolution, so exactly one value prevails
-for each state key. The result SHOULD match what the receiver would have computed had the event been `Verified` from the
-start, given otherwise identical inputs. It can differ where the receiver made other acceptance decisions in the
-meantime. Recalculation can change which event supplies a value in room state. It does not revoke the acceptance of any
-event.
+SHOULD retain enough dependency information to identify the affected state. If they cannot identify it, they MUST
+recalculate the room's current state without reusing any saved state that might have been computed with the event
+treated as absent, rebuilding that state from retained events. If the retained data is insufficient to do so, the
+receiver MAY be unable to repair current or historical state, and SHOULD log a warning. Recalculation MAY be
+asynchronous. It uses the room version's existing authorization and state resolution rules. Recalculation does not merge
+events or add a new tie-break; it applies the room's existing state resolution, so exactly one value prevails for each
+state key. The result SHOULD match what the receiver would have computed had the event been `Verified` from the start,
+given otherwise identical inputs. It can differ where the receiver made other acceptance decisions in the meantime.
+Recalculation can change which event supplies a value in room state. It does not revoke the acceptance of any event.
 
 For the same retained payloads, verification MUST give the same result regardless of arrival order, direct or notary
 source, and process restart. Apart from first learning an `expired_ts`, adding a key body may move an event from
@@ -284,11 +285,11 @@ state derived from them. These guarantees depend on retaining the same evidence;
 servers to reach different outcomes. That is a difference in available evidence, not a difference in verification
 policy.
 
-Servers with the same admitted key evidence, event inputs, and local operator overrides SHOULD reach the same signature
-verdicts and, after the recalculation above, the same derived state. This proposal does not guarantee that servers
-obtain or retain the same key evidence, or that they reach the same room state. Servers with the same admitted evidence
-can still differ if one accepted an event before learning an `expired_ts` that excludes it. Room state can also differ
-because of missing events, local overrides, or differences in authorization or state resolution.
+Servers with the same admitted key evidence, event inputs, local operator overrides, and accepted events SHOULD reach
+the same derived state after the recalculation above. This proposal does not guarantee that servers obtain or retain the
+same key evidence, or that they reach the same room state. Servers with the same admitted evidence can still differ if
+one accepted an event before learning an `expired_ts` that excludes it. Room state can also differ because of missing
+events, local overrides, or differences in authorization or state resolution.
 
 For an offline archive or a database tool, a network call may not be possible. If a room version requires
 `valid_until_ts` and no cached payload covers `T`, the verifier SHOULD still check the signature against the retained
