@@ -70,28 +70,30 @@ ensures that authorship proofs do not inadvertently leak the full MXID: a prover
 can disclose just the `sender_domain` to verify signature entitlement without
 exposing the localpart.
 
-The hash algorithm is `SHA-256`. Each hash input is domain-separated:
+The hash algorithm is `BLAKE3` in its default hash mode with a 32-byte output;
+`BLAKE3(x)` below means that function applied to the byte string `x`. Each hash
+input is domain-separated:
 
 ```text
 leaf_hash =
-  SHA-256("msc4511:leaf:v1" || field_name || "\x00" || canonical_value)
+  BLAKE3("msc4511:leaf:blake3:v1" || field_name || "\x00" || canonical_value)
 
 inner_hash =
-  SHA-256("msc4511:node:v1" || left_hash || right_hash)
+  BLAKE3("msc4511:node:blake3:v1" || left_hash || right_hash)
 
 redacted_content_hash =
-  SHA-256("msc4511:leaf:v1" || "redacted_content" || "\x00" ||
+  BLAKE3("msc4511:leaf:blake3:v1" || "redacted_content" || "\x00" ||
            canonical_redacted_value)
 
 redactable_content_hash =
-  SHA-256("msc4511:leaf:v1" || "redactable_content" || "\x00" ||
+  BLAKE3("msc4511:leaf:blake3:v1" || "redactable_content" || "\x00" ||
            canonical_redactable_value)
 
 content_hash =
-  SHA-256("msc4511:node:v1" || redacted_content_hash || redactable_content_hash)
+  BLAKE3("msc4511:node:blake3:v1" || redacted_content_hash || redactable_content_hash)
 
 event_root =
-  SHA-256("msc4511:root:v1" || prev_events_hash || auth_events_hash ||
+  BLAKE3("msc4511:root:blake3:v1" || prev_events_hash || auth_events_hash ||
            state_predecessors_hash || event_header_root || content_hash ||
            other_signed_fields_hash)
 ```
@@ -150,7 +152,7 @@ The event signature covers the canonical signed envelope containing this root:
 {
   "room_id": "!room:example.org",
   "room_version": "<room_version>",
-  "event_root": "unpadded_base64url_sha256_hash"
+  "event_root": "unpadded_base64url_blake3_hash"
 }
 ```
 
@@ -177,8 +179,8 @@ For a room version with State DAGs, `prev_state_events` edges are additional
 state-predecessor relations and are included in the same set-union recurrence:
 
 $$
-C(E) = \bigcup_{P \in \operatorname{prev\_events}(E) \cup
-                 \operatorname{prev\_state\_events}(E)}
+C(E) = \bigcup_{P \in \operatorname{prevEvents}(E) \bigcup
+                 \operatorname{prevStateEvents}(E)}
        \left(C(P) \cup \{P\}\right).
 $$
 
@@ -200,10 +202,10 @@ hashes are:
 
 ```text
 causal_leaf(key) =
-  SHA-256("msc4511:causal-leaf:v1" || key)
+  BLAKE3("msc4511:causal-leaf:blake3:v1" || key)
 
 causal_node(depth, left_hash, left_count, right_hash, right_count) =
-  SHA-256("msc4511:causal-node:v1" || u16be(depth) ||
+  BLAKE3("msc4511:causal-node:blake3:v1" || u16be(depth) ||
            left_hash || u64be(left_count) ||
            right_hash || u64be(right_count))
 ```
@@ -212,7 +214,7 @@ causal_node(depth, left_hash, left_count, right_hash, right_count) =
 defined recursively from a distinguished empty leaf:
 
 ```text
-empty[256] = SHA-256("msc4511:causal-empty-leaf:v1")
+empty[256] = BLAKE3("msc4511:causal-empty-leaf:blake3:v1")
 empty[d] = causal_node(d, empty[d+1], 0, empty[d+1], 0)
 ```
 
@@ -226,7 +228,7 @@ The event carries:
 ```json
 "causal_set": {
   "algorithm": "msc4511.sparse_merkle_sum_v1",
-  "root": "unpadded_base64url_sha256_hash",
+  "root": "unpadded_base64url_blake3_hash",
   "count": 1234
 }
 ```
@@ -427,7 +429,7 @@ exist, not how they connect to each other. Specifically:
   below), making depth proofs a byproduct of membership proofs for receivers who
   lack local parent data. The residual gap is not forgeability but **enforcement
   correctness**: a server that fails to perform the single-hop check (e.g. the
-  historical `2^53 - 1` overflow clamping in some implementations, which
+  historical $2^{53} - 1$ overflow clamping in some implementations, which
   silently repeats the same depth forever once hit) breaks the induction for
   everything downstream. That is an implementation defect, not a cryptographic
   limitation, and is out of scope for this trie.
@@ -548,7 +550,7 @@ range in the causal past, useful for sizing reconciliation work.
 recurrence check cheap; they do not make anyone perform it. Nothing in this
 proposal currently obligates a verifier to check the recurrence, lazily or
 exhaustively, before trusting a `causal_set` as valid — the same gap that lets
-implementation bugs (the historical `2^53 - 1` clamping) go unnoticed today. A
+implementation bugs (the historical $2^{53} - 1$ clamping) go unnoticed today. A
 room version that wants this to be an enforced invariant, not merely a cheaper
 available check, needs to say so explicitly: a verifier MUST hold or obtain trie
 inclusion proofs for the immediate `prev_events` of any event whose depth it
@@ -574,12 +576,14 @@ is a protocol-level obligation, not a cryptographic guarantee.
 ### Draft test vectors
 
 The following vectors are non-normative implementation regression vectors,
-generated by the reference `gomatrixcrypto` and `rezzy` implementations
-alongside this revision, and are included to make the causal sparse Merkle sum
-trie construction and the redacted/redactable content split easy to cross-check
-while this MSC is still unstable. They do not cover `event_root`'s top-level
-component ordering or `causal_set` absorption into `other_signed_fields_hash`; a
-header-tree vector exercising those remains to be produced.
+regenerated by `rezzy` for the BLAKE3 instantiation (the causal empty and
+single-key roots were also checked against an independent Python BLAKE3
+computation), and are not yet cross-checked by a second implementation. They are
+included to make the causal sparse Merkle sum trie construction and the
+redacted/redactable content split easy to cross-check while this MSC is still
+unstable. They do not cover `event_root`'s top-level component ordering or
+`causal_set` absorption into `other_signed_fields_hash`; a header-tree vector
+exercising those remains to be produced.
 
 #### Draft causal sparse Merkle sum trie vectors
 
@@ -589,11 +593,11 @@ respectively), and a fourth digest `D` (`0xd4` repeated) that is never inserted:
 
 ```text
 [msc4511-causal-vectors]
-empty_root_hex = 293689eda818133b4186c211acd350e9abec011a5d90fbfb3234321d76596093
+empty_root_hex = a4a2cf91c7dede71285caa606c9092d81ea43cd80c5369c635f12fecef0d31bb
 empty_count = 0
-single_predecessor_root_hex = 4c74b37b5d98971c00b15ba01c1cccdc15015fda9a5f03fc4a34f72bcf9e2493
+single_predecessor_root_hex = 511a7dbc364bbfb055c02abd16ab71bc92e5fcad4f448b940d7bf75bdf22e2fe
 single_predecessor_count = 1
-merge_union_root_hex = c9507c08800822e798105c0a8d5ba48bdb71b9917f956240f32caada3eae9c47
+merge_union_root_hex = 047052b9dc247ec9ca69572ccc229451ac10a808b5877eabeabbdb460b81e338
 merge_union_count = 3
 inclusion_query_key_hex = b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
 inclusion_result = true
@@ -627,27 +631,30 @@ extraction and verification (used in the vector below) ship as
 
 #### End-to-end redacted event vector
 
-The following worked example, generated by `cmd/redacted-event-vectors` in
-`gomatrixcrypto`, computes one `m.room.member` event's `event_root` and event ID
-both before and after redaction, and confirms they are identical: the server
-retains only the 32-byte `redactable_content_hash` after dropping the censored
+The following worked example, originally generated by
+`cmd/redacted-event-vectors` in `gomatrixcrypto`, computes one `m.room.member`
+event's `event_root` and event ID both before and after redaction, and confirms
+they are identical: the server retains only the 32-byte
+`redactable_content_hash` after dropping the censored
 `third_party_invite.display_name`, and reconstructs the same `content_hash` from
 that retained hash plus the still-held `redacted_content`. It also proves the
 header's `sender_domain` leaf and one `causal_set` inclusion, tying together
-every primitive in this document over a single concrete event:
+every primitive in this document over a single concrete event. The content
+hashes below are regenerated under BLAKE3; the event root and event IDs depend
+on header fields not listed here and are pending regeneration:
 
 ```text
 [msc4511-redacted-event-vector]
 event_type = m.room.member
 redacted_content = {"membership":"invite","third_party_invite":{"signed":{"mxid":"@bob:example.org","token":"abc"}}}
 redactable_content_before_redaction = {"third_party_invite":{"display_name":"Bob"}}
-redacted_content_hash_hex = 647157b56dbb7fd191aa2315995dd33cebd5d72d6917a36a3c529ff96126dc7f
-redactable_content_hash_hex = d99e3c41773e0314030b5dbadcbe38dba2020b885660d9cb96181d54b4f326e0
-content_hash_hex = dd764f7298dde9098ef8296be383c63b2c235544d88ae8cd1d121cf314f6d521
-event_root_before_redaction_hex = f2c2f939107810b70d8ab2f8c49e7f3393280986a521df3c6bd30efc778c804d
-event_id_before_redaction = $8sL5ORB4ELcNirL4xJ5_M5MoCYalId88a9MO_HeMgE0
-event_root_after_redaction_hex = f2c2f939107810b70d8ab2f8c49e7f3393280986a521df3c6bd30efc778c804d
-event_id_after_redaction = $8sL5ORB4ELcNirL4xJ5_M5MoCYalId88a9MO_HeMgE0
+redacted_content_hash_hex = e5c45ea413cedfc8dde49a1933b1f85035d67882f2f4c9f512d1b4185f5dcc3f
+redactable_content_hash_hex = 7560317e5b9d5e1e871750fef2fbf082726f3ff9fffdf94e2f597cc55d014fab
+content_hash_hex = 2c6011803c36ea9d86e83a57e869def7d35aa3ab3992ea495aa8e7d6fe1ac6bc
+event_root_before_redaction_hex = <pending: regenerate under BLAKE3>
+event_id_before_redaction = <pending: regenerate under BLAKE3>
+event_root_after_redaction_hex = <pending: regenerate under BLAKE3>
+event_id_after_redaction = <pending: regenerate under BLAKE3>
 event_id_unchanged_by_redaction = true
 sender_domain_leaf_path_matches_header_root = true
 sender_domain_leaf_path_steps = 3
@@ -686,20 +693,20 @@ provides any required top-level component hashes needed to reconstruct
     "leaf_paths": {
       "prev_events": [],
       "sender_domain": [
-        { "side": "right", "hash": "base64url_sha256_hash" },
-        { "side": "right", "hash": "base64url_sha256_hash" },
-        { "side": "left", "hash": "base64url_sha256_hash" }
+        { "side": "right", "hash": "base64url_blake3_hash" },
+        { "side": "right", "hash": "base64url_blake3_hash" },
+        { "side": "left", "hash": "base64url_blake3_hash" }
       ],
       "origin_server_ts": [
-        { "side": "left", "hash": "base64url_sha256_hash" },
-        { "side": "right", "hash": "base64url_sha256_hash" },
-        { "side": "right", "hash": "base64url_sha256_hash" }
+        { "side": "left", "hash": "base64url_blake3_hash" },
+        { "side": "right", "hash": "base64url_blake3_hash" },
+        { "side": "right", "hash": "base64url_blake3_hash" }
       ]
     },
     "top_level_hashes": {
-      "auth_events_hash": "base64url_sha256_hash",
-      "content_hash": "base64url_sha256_hash",
-      "other_signed_fields_hash": "base64url_sha256_hash"
+      "auth_events_hash": "base64url_blake3_hash",
+      "content_hash": "base64url_blake3_hash",
+      "other_signed_fields_hash": "base64url_blake3_hash"
     },
     "signatures": {
       "example.org": {
