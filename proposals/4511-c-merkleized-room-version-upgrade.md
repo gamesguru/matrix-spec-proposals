@@ -639,9 +639,9 @@ they are identical: the server retains only the 32-byte
 `third_party_invite.display_name`, and reconstructs the same `content_hash` from
 that retained hash plus the still-held `redacted_content`. It also proves the
 header's `sender_domain` leaf and one `causal_set` inclusion, tying together
-every primitive in this document over a single concrete event. The content
-hashes below are regenerated under BLAKE3; the event root and event IDs depend
-on header fields not listed here and are pending regeneration:
+every primitive in this document over a single concrete event. All values are
+for the BLAKE3 instantiation, and `rezzy`'s `msc_redacted_event_vector` test
+reproduces them independently:
 
 ```text
 [msc4511-redacted-event-vector]
@@ -651,10 +651,10 @@ redactable_content_before_redaction = {"third_party_invite":{"display_name":"Bob
 redacted_content_hash_hex = e5c45ea413cedfc8dde49a1933b1f85035d67882f2f4c9f512d1b4185f5dcc3f
 redactable_content_hash_hex = 7560317e5b9d5e1e871750fef2fbf082726f3ff9fffdf94e2f597cc55d014fab
 content_hash_hex = 2c6011803c36ea9d86e83a57e869def7d35aa3ab3992ea495aa8e7d6fe1ac6bc
-event_root_before_redaction_hex = <pending: regenerate under BLAKE3>
-event_id_before_redaction = <pending: regenerate under BLAKE3>
-event_root_after_redaction_hex = <pending: regenerate under BLAKE3>
-event_id_after_redaction = <pending: regenerate under BLAKE3>
+event_root_before_redaction_hex = e2bdfb4fbe6b58c0ac58487c88f3cc73a9782e3c924ba2cac341d6e152eae798
+event_id_before_redaction = $4r37T75rWMCsWEh8iPPMc6l4LjySS6LKw0HW4VLq55g
+event_root_after_redaction_hex = e2bdfb4fbe6b58c0ac58487c88f3cc73a9782e3c924ba2cac341d6e152eae798
+event_id_after_redaction = $4r37T75rWMCsWEh8iPPMc6l4LjySS6LKw0HW4VLq55g
 event_id_unchanged_by_redaction = true
 sender_domain_leaf_path_matches_header_root = true
 sender_domain_leaf_path_steps = 3
