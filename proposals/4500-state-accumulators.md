@@ -1,141 +1,104 @@
 # MSC4500: State accumulator and transaction digests
 
-A room's state is a map with one event ID per `(type, state_key)` slot. Two
-servers can hold different maps and never notice until a user sees stale state
-or a missing event. There is no cheap way to ask whether they agree:
-`/state_ids` returns the whole map, and an ordinary transaction carries no state
-summary at all.
+A room's state is a map with one event ID per `(type, state_key)` slot. Two servers can hold different maps and never
+notice until a user sees stale state or a missing event. There is no cheap way to ask whether they agree: `/state_ids`
+returns the whole map, and an ordinary transaction carries no state summary at all.
 
-This proposal defines an incremental cryptographic[^1.1.a] digest for that map.
-A state event is expanded into a 2048-byte lattice and added; replacing it is
-one subtraction and one addition, so the digest follows state changes in $O(1)$.
-The lattice stays local. It collapses to a 32-byte digest, and that digest is
-what goes on the wire. Attaching it to `PUT /_matrix/federation/v1/send/{txnId}`
-gives both sides an early warning that they disagree, and the same digest serves
-as a cheap ETag for `/state_ids`.
+This proposal defines an incremental cryptographic[^1.1.a] digest for that map. A state event is expanded into a
+2048-byte lattice and added; replacing it is one subtraction and one addition, so the digest follows state changes in
+$O(1)$. The lattice stays local. It collapses to a 32-byte digest, and that digest is what goes on the wire. Attaching
+it to `PUT /_matrix/federation/v1/send/{txnId}` gives both sides an early warning that they disagree, and the same
+digest serves as a cheap ETag for `/state_ids`.
 
-The base accumulator commits only to the selected state event IDs. A redaction
-changes an event's content without changing its ID, so a second accumulator
-covers effective redactions of the selected state. A third, optional digest
-covers the labelled input DAG handed to state resolution: the closest thing here
-to a state "predecessor" accumulator. That one exists to separate a divergent
-input graph from a resolver disagreement over the same input; it is a
+The base accumulator commits only to the selected state event IDs. A redaction changes an event's content without
+changing its ID, so a second accumulator covers effective redactions of the selected state. A third, optional digest
+covers the labelled input DAG handed to state resolution: the closest thing here to a state "predecessor" accumulator.
+That one exists to separate a divergent input graph from a resolver disagreement over the same input; it is a
 diagnostic, not a second state commitment.
 
-The construction is `LtHash16` with `BLAKE3` for expansion and collapse rather
-than `SHAKE256` and `BLAKE2b-256`. Reference implementations and test vectors
-are available in Rust[^1.2.rust] and Go[^1.2.go]. Similar constructions are used
-in production by Ethereum, Facebook's RocksDB `folly`, and others[^0.e].
+The construction is `LtHash16` with `BLAKE3` for expansion and collapse rather than `SHAKE256` and `BLAKE2b-256`.
+Reference implementations and test vectors are available in Rust[^1.2.rust] and Go[^1.2.go]. Similar constructions are
+used in production by Ethereum, Facebook's RocksDB `folly`, and others[^0.e].
 
 ## Proposal
 
 The proposal has three parts.
 
-A transaction that contains a state event, or an effective redaction of a state
-event selected at that DAG point, carries a `state_hashes` object. Every PDU in
-that transaction gets an entry, including non-state events; for those, the
-before and after digests are identical. An entry describes the sender's local
-resolved state before and after that PDU. It does not describe the origin
-server's view when the transaction is relayed: each relay asserts its own.
+A transaction that contains a state event, or an effective redaction of a state event selected at that DAG point,
+carries a `state_hashes` object. Every PDU in that transaction gets an entry, including non-state events; for those, the
+before and after digests are identical. An entry describes the sender's local resolved state before and after that PDU.
+It does not describe the origin server's view when the transaction is relayed: each relay asserts its own.
 
-A receiver compares the sender's digests with its own. If they match, nothing
-else is needed. If they differ, the receiver records a `state_hash_mismatch` in
-the per-PDU result and may fetch missing events in the background. It does not
-reject the PDU, and it never adopts the sender's state. The digest is a
-diagnostic signal, not an authority.
+A receiver compares the sender's digests with its own. If they match, nothing else is needed. If they differ, the
+receiver records a `state_hash_mismatch` in the per-PDU result and may fetch missing events in the background. It does
+not reject the PDU, and it never adopts the sender's state. The digest is a diagnostic signal, not an authority.
 
-`/state_ids` gains an ETag over the same resolved state. A requester that
-already holds the state can send `If-None-Match` and receive `304 Not Modified`
-instead of the full map. There is no required client-server endpoint in this
-proposal; surfacing a detected divergence to clients is left to implementations.
+`/state_ids` gains an ETag over the same resolved state. A requester that already holds the state can send
+`If-None-Match` and receive `304 Not Modified` instead of the full map. There is no required client-server endpoint in
+this proposal; surfacing a detected divergence to clients is left to implementations.
 
 ### Relationship to existing specification
 
-The proposal is purely additive. `state_hashes` is a new root-level member of
-the federation `/send` body, and it does not alter PDU structure, authorization,
-or state resolution. Keeping it out of the signed PDU is deliberate: the
-transaction is already authenticated by `X-Matrix`, and a digest over the
-sender's local view should not become part of the event or its reference hash.
-The `unsigned` dictionary is the other obvious home, but it is routinely
-stripped or rewritten, and putting the digest there would give it no better
-survival than the transaction body.
+The proposal is purely additive. `state_hashes` is a new root-level member of the federation `/send` body, and it does
+not alter PDU structure, authorization, or state resolution. Keeping it out of the signed PDU is deliberate: the
+transaction is already authenticated by `X-Matrix`, and a digest over the sender's local view should not become part of
+the event or its reference hash. The `unsigned` dictionary is the other obvious home, but it is routinely stripped or
+rewritten, and putting the digest there would give it no better survival than the transaction body.
 
-When a homeserver sends or relays a transaction containing a state event, or an
-effective redaction of a state event selected at that DAG point, it computes the
-accumulator at the PDU's DAG position. Under State DAGs (MSC4242), digests need
-only be computed during state transitions rather than against every resolved
-`prev_events`. Each PDU's vectorial state is then collapsed to a standard
-32-byte digest and placed in the transaction dictionary.
+When a homeserver sends or relays a transaction containing a state event, or an effective redaction of a state event
+selected at that DAG point, it computes the accumulator at the PDU's DAG position. Under State DAGs (MSC4242), digests
+need only be computed during state transitions rather than against every resolved `prev_events`. Each PDU's vectorial
+state is then collapsed to a standard 32-byte digest and placed in the transaction dictionary.
 
-`base64url`-encoded, that digest is a compact identifier for the resolved state
-map. It can be reused by other endpoints, tools, and future MSCs, but this
-proposal only specifies the federation transaction and `/state_ids` uses.
+`base64url`-encoded, that digest is a compact identifier for the resolved state map. It can be reused by other
+endpoints, tools, and future MSCs, but this proposal only specifies the federation transaction and `/state_ids` uses.
 
 ### Algorithm specification
 
-To guarantee interoperability and collision resistance, the algorithm MUST be
-implemented as follows:
+To guarantee interoperability and collision resistance, the algorithm MUST be implemented as follows:
 
-1. **Input encoding.** Each entry in the room's resolved state map is serialized
-   as `len(type) || type || len(state_key) || state_key || event_id`, where each
-   `len()` is an unsigned 16-bit little-endian byte count of the UTF-8 field
-   that follows. `event_id` is last and needs no length prefix. The prefixes
-   make the encoding injective for arbitrary field contents, including embedded
-   null bytes, with no rejection or escaping rules. Two bytes per length is
-   enough because no field in a valid PDU can exceed the global 65 KB event size
+1. **Input encoding.** Each entry in the room's resolved state map is serialized as
+   `len(type) || type || len(state_key) || state_key || event_id`, where each `len()` is an unsigned 16-bit
+   little-endian byte count of the UTF-8 field that follows. `event_id` is last and needs no length prefix. The prefixes
+   make the encoding injective for arbitrary field contents, including embedded null bytes, with no rejection or
+   escaping rules. Two bytes per length is enough because no field in a valid PDU can exceed the global 65 KB event size
    limit.
-2. **Input expansion.** The encoded element is prefixed with the domain
-   separation tag `msc4500:lthash16:blake3:v1` and expanded to exactly 2048
-   bytes with the `BLAKE3` extendable-output function (XOF):
-   `expansion = BLAKE3("msc4500:lthash16:blake3:v1" || element)[0..2048]`. A
-   fixed-width hash cannot fill the lattice; the uniform XOF expansion is what
-   gives every lane the same distribution. `BLAKE3` also covers the collapse in
-   step 6, needs no custom parameter block, and is hardware-accelerated on
-   mainstream CPUs. Squeezing 2048 bytes from `SHAKE256`, by contrast, costs 16
-   `Keccak-f1600` permutations per insert, and no mainstream CPU ships a Keccak
-   instruction. The `blake3:v1` suffix keeps this instantiation from being
-   confused with the earlier `SHAKE256` + `BLAKE2b-256` profile.
-3. **Accumulation.** The 2048-byte expansion is read as 1024 little-endian
-   unsigned 16-bit lanes and added into the local lattice with lane-wise
-   wrapping addition.
-4. **Removal and replacement.** Removing an element is lane-wise wrapping
-   subtraction of its expansion. Replacing the event for a `(type, state_key)`
-   pair is one subtraction of the old element and one addition of the new one:
-   the $O(1)$ update at the heart of the proposal. A replace MUST only be
-   accepted when the removed and added entries refer to the same
-   `(type, state_key)` tuple. If the tuples differ, implementations MUST fail
-   closed with a panic, exception, or equivalent hard error, and MUST NOT
-   reinterpret the call as a replace, add, or remove.
+2. **Input expansion.** The encoded element is prefixed with the domain separation tag `msc4500:lthash16:blake3:v1` and
+   expanded to exactly 2048 bytes with the `BLAKE3` extendable-output function (XOF):
+   `expansion = BLAKE3("msc4500:lthash16:blake3:v1" || element)[0..2048]`. A fixed-width hash cannot fill the lattice;
+   the uniform XOF expansion is what gives every lane the same distribution. `BLAKE3` also covers the collapse in step
+   6, needs no custom parameter block, and is hardware-accelerated on mainstream CPUs. Squeezing 2048 bytes from
+   `SHAKE256`, by contrast, costs 16 `Keccak-f1600` permutations per insert, and no mainstream CPU ships a Keccak
+   instruction. The `blake3:v1` suffix keeps this instantiation from being confused with the earlier `SHAKE256` +
+   `BLAKE2b-256` profile.
+3. **Accumulation.** The 2048-byte expansion is read as 1024 little-endian unsigned 16-bit lanes and added into the
+   local lattice with lane-wise wrapping addition.
+4. **Removal and replacement.** Removing an element is lane-wise wrapping subtraction of its expansion. Replacing the
+   event for a `(type, state_key)` pair is one subtraction of the old element and one addition of the new one: the
+   $O(1)$ update at the heart of the proposal. A replace MUST only be accepted when the removed and added entries refer
+   to the same `(type, state_key)` tuple. If the tuples differ, implementations MUST fail closed with a panic,
+   exception, or equivalent hard error, and MUST NOT reinterpret the call as a replace, add, or remove.
 5. **Initial state.** The accumulator of the empty state set is 2048 zero bytes.
-6. **Collapse.** The final 32-byte digest $D$ is `BLAKE3-256` over the final
-   2048-byte sum lattice $S$, encoded as an unpadded `base64url` string (43
-   characters) to match Matrix's event-ID convention:
-   $$D = \text{base64url}(\text{BLAKE3}(S))$$ where $S$ is hashed as its 2048
-   bytes of little-endian lane serialization.
+6. **Collapse.** The final 32-byte digest $D$ is `BLAKE3-256` over the final 2048-byte sum lattice $S$, encoded as an
+   unpadded `base64url` string (43 characters) to match Matrix's event-ID convention:
+   $$D = \text{base64url}(\text{BLAKE3}(S))$$ where $S$ is hashed as its 2048 bytes of little-endian lane serialization.
 
 **Reference implementations** are available in Rust[^1.2.rust] and Go[^1.2.go].
 
-**NOTE:** An element binds only the `event_id`, never the event content.
-Redacting an event has no effect on the accumulator because it has no effect on
-the event ID.
+**NOTE:** An element binds only the `event_id`, never the event content. Redacting an event has no effect on the
+accumulator because it has no effect on the event ID.
 
-**Resolution-input accumulator.** The primary accumulator commits to the
-selected _output_ of state resolution. It cannot tell a divergent input DAG from
-two resolvers disagreeing over the same input. For that diagnostic, the input
-has to be independent of responder-local processing policy. For each PDU $P$,
-this proposal therefore defines a sibling LtHash input set $I(P)$ over the
-complete raw labelled DAG input to resolution. $I(P)$ is the least set of event
-records that contains every event in the state maps at each of $P$'s
-`prev_events`, plus every event transitively referenced from those records by
-`auth_events` and, where the room version defines it, `prev_state_events`. Room
-versions without `prev_state_events` have no state-predecessor relation;
-`prev_events` is deliberately not used as a fallback, because that would make
-$I(P)$ the entire causal past, which state resolution does not read and whose
-union at merges costs $O(\text{history})$. The set commits to the auth topology
-as well as the node labels. If a referenced event is missing, only the
-resolution-input assertion becomes unavailable: the entry's
-`resolution_inputs_before` is JSON `null` and its other digests are unaffected.
-A gap is never represented by a synthetic placeholder.
+**Resolution-input accumulator.** The primary accumulator commits to the selected _output_ of state resolution. It
+cannot tell a divergent input DAG from two resolvers disagreeing over the same input. For that diagnostic, the input has
+to be independent of responder-local processing policy. For each PDU $P$, this proposal therefore defines a sibling
+LtHash input set $I(P)$ over the complete raw labelled DAG input to resolution. $I(P)$ is the least set of event records
+that contains every event in the state maps at each of $P$'s `prev_events`, plus every event transitively referenced
+from those records by `auth_events` and, where the room version defines it, `prev_state_events`. Room versions without
+`prev_state_events` have no state-predecessor relation; `prev_events` is deliberately not used as a fallback, because
+that would make $I(P)$ the entire causal past, which state resolution does not read and whose union at merges costs
+$O(\text{history})$. The set commits to the auth topology as well as the node labels. If a referenced event is missing,
+only the resolution-input assertion becomes unavailable: the entry's `resolution_inputs_before` is JSON `null` and its
+other digests are unaffected. A gap is never represented by a synthetic placeholder.
 
 Each element of $I(P)$ is serialized as
 
@@ -144,77 +107,60 @@ len(event_id) || event_id || len(type) || type || len(state_key) || state_key ||
 auth_events || state_predecessors
 ```
 
-where `auth_events` is `uint32le(count)` followed by its event IDs in bytewise
-UTF-8 ascending order, each encoded as `uint16le(length) || id`.
-`state_predecessors` uses the same encoding over `prev_state_events`, and is
-encoded as `uint32le(0)` when the room version does not define it. An event with
-the same ID and different outgoing edges is a distinct labelled input element;
-identical records reached by multiple paths are included once. The set is
-expanded and accumulated exactly as the primary accumulator, but under the
-distinct domain separation tag `msc4500:resolution_inputs:blake3:v1`.
+where `auth_events` is `uint32le(count)` followed by its event IDs in bytewise UTF-8 ascending order, each encoded as
+`uint16le(length) || id`. `state_predecessors` uses the same encoding over `prev_state_events`, and is encoded as
+`uint32le(0)` when the room version does not define it. An event with the same ID and different outgoing edges is a
+distinct labelled input element; identical records reached by multiple paths are included once. The set is expanded and
+accumulated exactly as the primary accumulator, but under the distinct domain separation tag
+`msc4500:resolution_inputs:blake3:v1`.
 
-This digest is diagnostic only. It MUST NOT include `rejected`, `soft_failed`,
-or any other responder-local processing status: those observations are not raw
-resolution inputs and would produce false mismatches between otherwise identical
-graphs. It neither establishes protocol-invalid behaviour nor alters state
-resolution, authorization, or event acceptance. Unlike the selected-state
-accumulator, it does distinguish a mismatch in recursive input topology from a
+This digest is diagnostic only. It MUST NOT include `rejected`, `soft_failed`, or any other responder-local processing
+status: those observations are not raw resolution inputs and would produce false mismatches between otherwise identical
+graphs. It neither establishes protocol-invalid behaviour nor alters state resolution, authorization, or event
+acceptance. Unlike the selected-state accumulator, it does distinguish a mismatch in recursive input topology from a
 resolver disagreement over an identical canonical input graph.
 
-**Redaction accumulator.** Redaction visibility gets its own accumulator rather
-than changing the primary element tuple. It uses the same
-`(type, state_key, event_id)` encoding and lattice parameters, but expands
-elements under the domain separation tag `msc4500:redactions:blake3:v1`. Its
-normative input at a DAG point `E` is this derived set:
+**Redaction accumulator.** Redaction visibility gets its own accumulator rather than changing the primary element tuple.
+It uses the same `(type, state_key, event_id)` encoding and lattice parameters, but expands elements under the domain
+separation tag `msc4500:redactions:blake3:v1`. Its normative input at a DAG point `E` is this derived set:
 
 $$
 R(E) = \{\operatorname{tuple}(s) \mid s \in \operatorname{resolved\_state}(E)
 \land \operatorname{effectively\_redacted\_in\_past}(E, s)\}.
 $$
 
-An incrementally maintained redaction lattice is only a cache of this function;
-it MUST NOT be treated as an independent source of redaction or state
-membership. Multiple accepted redactions of the same selected event still
-contribute one accumulated element. Redactions of timeline events, and
-redactions of state events not selected in the resolved state at `E`, contribute
-nothing.
+An incrementally maintained redaction lattice is only a cache of this function; it MUST NOT be treated as an independent
+source of redaction or state membership. Multiple accepted redactions of the same selected event still contribute one
+accumulated element. Redactions of timeline events, and redactions of state events not selected in the resolved state at
+`E`, contribute nothing.
 
 ### Synergy with MSC4521: state-set sketch reconciliation
 
-This redaction accumulator answers a narrower question than history-wide
-reconciliation: do the peers agree about redactions that affect the presentation
-of the selected state at this DAG point? It intentionally does not accumulate
-every redaction in the room. Servers legitimately have different retained
-history horizons, so an unframed room-global redaction digest would not be
-comparable. History-wide redaction gaps belong to framed MSC4521 reconciliation
-instead.
+This redaction accumulator answers a narrower question than history-wide reconciliation: do the peers agree about
+redactions that affect the presentation of the selected state at this DAG point? It intentionally does not accumulate
+every redaction in the room. Servers legitimately have different retained history horizons, so an unframed room-global
+redaction digest would not be comparable. History-wide redaction gaps belong to framed MSC4521 reconciliation instead.
 
-MSC4500's accumulators detect only redactions that affect state events selected
-at the asserted DAG point. Omissions or redactions of ordinary (non-state)
-messages are a different problem — MSC4521's state-map profile does not cover
-the timeline — and are out of scope for this proposal.
+MSC4500's accumulators detect only redactions that affect state events selected at the asserted DAG point. Omissions or
+redactions of ordinary (non-state) messages are a different problem — MSC4521's state-map profile does not cover the
+timeline — and are out of scope for this proposal.
 
-Hash-failure redaction of a locally corrupt event is also excluded. It is a
-local, reversible repair condition, not consensus state. A server may use it for
-local telemetry or refetch decisions, but MUST NOT include it in federated
+Hash-failure redaction of a locally corrupt event is also excluded. It is a local, reversible repair condition, not
+consensus state. A server may use it for local telemetry or refetch decisions, but MUST NOT include it in federated
 redaction digests.
 
-**NOTE:** The caller has to keep the input a set [^1.2.n2]. The digest will
-happily subtract an element that was never added, or add the same element twice
-and produce a different result. Because the lanes wrap at 16 bits, adding one
-element $2^{16}$ (65,536) times returns the lattice to zero and reproduces the
-starting digest. That is not reachable for a resolved state map, whose elements
-all have multiplicity 1, but it is another reason the accumulator is not a set
-manager. The inbound accumulator is a one-way _comparative_ tool. Homeservers
-MUST keep their local resolved state map, keyed by `(type, state_key)`, as the
-authoritative source of membership, replacement, and deduplication. The
-accumulator is a non-invertible commitment to that map's current
-`(type, state_key, event_id)` assignments, not a set manager or delta decoder.
+**NOTE:** The caller has to keep the input a set [^1.2.n2]. The digest will happily subtract an element that was never
+added, or add the same element twice and produce a different result. Because the lanes wrap at 16 bits, adding one
+element $2^{16}$ (65,536) times returns the lattice to zero and reproduces the starting digest. That is not reachable
+for a resolved state map, whose elements all have multiplicity 1, but it is another reason the accumulator is not a set
+manager. The inbound accumulator is a one-way _comparative_ tool. Homeservers MUST keep their local resolved state map,
+keyed by `(type, state_key)`, as the authoritative source of membership, replacement, and deduplication. The accumulator
+is a non-invertible commitment to that map's current `(type, state_key, event_id)` assignments, not a set manager or
+delta decoder.
 
 ### Capability discovery
 
-Servers advertise redaction and resolution-input digest support through
-`GET /_matrix/federation/v1/version`:
+Servers advertise redaction and resolution-input digest support through `GET /_matrix/federation/v1/version`:
 
 ```json
 {
@@ -225,145 +171,103 @@ Servers advertise redaction and resolution-input digest support through
 }
 ```
 
-Once a server advertises `tk.nutra.msc4500.redactions`, it MUST emit the
-redaction digest wherever this proposal requires `state_hashes` and on all
-resolvable `/state_ids` responses. Once it advertises
-`tk.nutra.msc4500.resolution_input_digest`, it MUST emit
-`resolution_inputs_before` for every non-limited transaction assertion: the
-digest of the complete input closure, or JSON `null` when a referenced event is
-missing. Absence or `null` from an advertising server means no assertion was
-made; it MUST NOT be interpreted as an empty sentinel or as agreement. Servers
-that do not advertise these flags remain compatible with legacy federation
-behavior.
+Once a server advertises `tk.nutra.msc4500.redactions`, it MUST emit the redaction digest wherever this proposal
+requires `state_hashes` and on all resolvable `/state_ids` responses. Once it advertises
+`tk.nutra.msc4500.resolution_input_digest`, it MUST emit `resolution_inputs_before` for every non-limited transaction
+assertion: the digest of the complete input closure, or JSON `null` when a referenced event is missing. Absence or
+`null` from an advertising server means no assertion was made; it MUST NOT be interpreted as an empty sentinel or as
+agreement. Servers that do not advertise these flags remain compatible with legacy federation behavior.
 
 ### Transaction payload
 
-Servers implementing this proposal MUST embed a `state_hashes` object at the
-root of the `PUT /_matrix/federation/v1/send/{txnId}` request body when the
-transaction contains a state event or an effective redaction targeting a state
-event selected at that DAG point. Such a transaction MUST have an entry for
-every PDU in the transaction, including every non-state PDU. Other transactions
-MAY include `state_hashes`, but are not required to do so. The object has two
-fields: a scalar `algorithm` identifying the digest algorithm used for every
-entry (see below), and an `entries` dictionary mapping the IDs of the PDUs
-included in the transaction to their respective state assertions. Namespacing
-both fields under `state_hashes` avoids collisions with root-level transaction
-fields in other proposals. The `state_hashes` values always represent the
-transaction sender's local resolved state, not necessarily the origin server's
-(i.e. relays forward their own view).
+Servers implementing this proposal MUST embed a `state_hashes` object at the root of the
+`PUT /_matrix/federation/v1/send/{txnId}` request body when the transaction contains a state event or an effective
+redaction targeting a state event selected at that DAG point. Such a transaction MUST have an entry for every PDU in the
+transaction, including every non-state PDU. Other transactions MAY include `state_hashes`, but are not required to do
+so. The object has two fields: a scalar `algorithm` identifying the digest algorithm used for every entry (see below),
+and an `entries` dictionary mapping the IDs of the PDUs included in the transaction to their respective state
+assertions. Namespacing both fields under `state_hashes` avoids collisions with root-level transaction fields in other
+proposals. The `state_hashes` values always represent the transaction sender's local resolved state, not necessarily the
+origin server's (i.e. relays forward their own view).
 
-When a PDU lists multiple `prev_events`, the `before` state is the output of the
-room version's state resolution algorithm applied across the states after each
-predecessor. This includes the auth-chain difference, reverse-topological
-ordering and iterative authorization of conflicted power events (including power
-levels, kicks, bans, and join rules), followed by mainline ordering and
-iterative authorization of the remaining conflicted state. Thus `before` is the
-state at the PDU's own DAG position used for the state-before-event
-authorization check; it is not necessarily the receiver's current state resolved
-across all of its forward extremities.
+When a PDU lists multiple `prev_events`, the `before` state is the output of the room version's state resolution
+algorithm applied across the states after each predecessor. This includes the auth-chain difference, reverse-topological
+ordering and iterative authorization of conflicted power events (including power levels, kicks, bans, and join rules),
+followed by mainline ordering and iterative authorization of the remaining conflicted state. Thus `before` is the state
+at the PDU's own DAG position used for the state-before-event authorization check; it is not necessarily the receiver's
+current state resolved across all of its forward extremities.
 
-If the PDU is a non-rejected state event, `after` is that DAG-position state
-with the PDU's `(type, state_key)` binding replaced by the PDU's event ID. For a
-non-state or rejected event, `after` equals `before`. If the PDU is an effective
-redaction whose target is selected in that DAG-position state,
-`redactions_after` adds the target's `(type, state_key, event_id)` redacted
-element even though `after` equals `before`. This replacement is not a shortcut
-around state resolution: when this branch is later resolved with other branches,
-the room version's complete state resolution algorithm decides whether the PDU
-survives into the resulting state.
+If the PDU is a non-rejected state event, `after` is that DAG-position state with the PDU's `(type, state_key)` binding
+replaced by the PDU's event ID. For a non-state or rejected event, `after` equals `before`. If the PDU is an effective
+redaction whose target is selected in that DAG-position state, `redactions_after` adds the target's
+`(type, state_key, event_id)` redacted element even though `after` equals `before`. This replacement is not a shortcut
+around state resolution: when this branch is later resolved with other branches, the room version's complete state
+resolution algorithm decides whether the PDU survives into the resulting state.
 
-In particular, a PDU can name a sole, old predecessor from before a ban or join
-rule change and pass authorization at its own DAG position. A receiver that has
-newer extremities separately checks the PDU against its current resolved state
-and can soft-fail it. Soft-failed state events still participate in state
-resolution if later events reference them, so the resulting current-state
-accumulator MUST be computed from the resolution result, not by unconditionally
-applying that stale branch's `after` delta to the receiver's current lattice.
+In particular, a PDU can name a sole, old predecessor from before a ban or join rule change and pass authorization at
+its own DAG position. A receiver that has newer extremities separately checks the PDU against its current resolved state
+and can soft-fail it. Soft-failed state events still participate in state resolution if later events reference them, so
+the resulting current-state accumulator MUST be computed from the resolution result, not by unconditionally applying
+that stale branch's `after` delta to the receiver's current lattice.
 
-A soft-failed state event is not rejected for these assertions. Its DAG-position
-`after` state includes the event normally, and subsequent events that reference
-it compute their accumulators through ordinary state resolution with that event
-participating. Soft-failure affects whether the receiving server advances its
-forward extremities and immediately relays the event to clients; it does not
-remove the event from the federated room DAG or change its `before` or `after`
+A soft-failed state event is not rejected for these assertions. Its DAG-position `after` state includes the event
+normally, and subsequent events that reference it compute their accumulators through ordinary state resolution with that
+event participating. Soft-failure affects whether the receiving server advances its forward extremities and immediately
+relays the event to clients; it does not remove the event from the federated room DAG or change its `before` or `after`
 digest at that DAG position.
 
-- `algorithm`: A single string identifying the complete digest profile used for
-  every entry in this transaction's `state_hashes.entries` dictionary. This
-  proposal defines `lthash16-blake3-v1+redactions-blake3-v1`, comprising the
-  primary `lthash16-blake3-v1` accumulator and the redaction supplement with its
-  separate DST (see [Algorithm specification](#algorithm-specification)). A
-  server advertising `tk.nutra.msc4500.resolution_input_digest` instead uses
-  `lthash16-blake3-v1+redactions-blake3-v1+resolution-inputs-blake3-v1`, which
-  additionally commits the labelled resolver-input set. One value governs the
-  whole transaction; mixing algorithms within a single transaction serves no
-  purpose and is not supported. A receiver that does not recognize the algorithm
-  MUST silently skip hash validation for the entire transaction, the same as any
-  other deferral case in the [Receiver contract](#receiver-contract).
-- `entries`: A dictionary keyed by the IDs of the PDUs included in the
-  transaction. It MUST contain exactly one entry for every PDU in `pdus` when
-  `state_hashes` is present. Under `lthash16-blake3-v1+redactions-blake3-v1`,
-  each value either asserts that PDU's primary and redaction `before` and
-  `after` digests, or explicitly marks the assertion as limited. A supporting
-  sender MUST emit all four digest fields for a non-limited entry. Under the
-  resolution-input algorithm an entry also carries `resolution_inputs_before`,
-  as a digest or JSON `null`; a receiver treats an omitted field as `null`, not
-  as malformed (see below). Omission of any of the four is malformed, not an
-  assertion that the redaction accumulator is empty; the empty accumulator is
-  represented by its defined sentinel digest. A receiver that observed the
-  sender advertise `tk.nutra.msc4500.redactions` SHOULD report an omitted
-  redaction digest as a protocol violation, while continuing ordinary PDU
-  processing.
-  - `before`: The 32-byte digest of the room state evaluated exactly at the
-    given PDU's `prev_events`, excluding and preceding the given event. This is
-    JSON `null` when `limited` is `true` and the sender cannot resolve that DAG
+- `algorithm`: A single string identifying the complete digest profile used for every entry in this transaction's
+  `state_hashes.entries` dictionary. This proposal defines `lthash16-blake3-v1+redactions-blake3-v1`, comprising the
+  primary `lthash16-blake3-v1` accumulator and the redaction supplement with its separate DST (see
+  [Algorithm specification](#algorithm-specification)). A server advertising `tk.nutra.msc4500.resolution_input_digest`
+  instead uses `lthash16-blake3-v1+redactions-blake3-v1+resolution-inputs-blake3-v1`, which additionally commits the
+  labelled resolver-input set. One value governs the whole transaction; mixing algorithms within a single transaction
+  serves no purpose and is not supported. A receiver that does not recognize the algorithm MUST silently skip hash
+  validation for the entire transaction, the same as any other deferral case in the
+  [Receiver contract](#receiver-contract).
+- `entries`: A dictionary keyed by the IDs of the PDUs included in the transaction. It MUST contain exactly one entry
+  for every PDU in `pdus` when `state_hashes` is present. Under `lthash16-blake3-v1+redactions-blake3-v1`, each value
+  either asserts that PDU's primary and redaction `before` and `after` digests, or explicitly marks the assertion as
+  limited. A supporting sender MUST emit all four digest fields for a non-limited entry. Under the resolution-input
+  algorithm an entry also carries `resolution_inputs_before`, as a digest or JSON `null`; a receiver treats an omitted
+  field as `null`, not as malformed (see below). Omission of any of the four is malformed, not an assertion that the
+  redaction accumulator is empty; the empty accumulator is represented by its defined sentinel digest. A receiver that
+  observed the sender advertise `tk.nutra.msc4500.redactions` SHOULD report an omitted redaction digest as a protocol
+  violation, while continuing ordinary PDU processing.
+  - `before`: The 32-byte digest of the room state evaluated exactly at the given PDU's `prev_events`, excluding and
+    preceding the given event. This is JSON `null` when `limited` is `true` and the sender cannot resolve that DAG
     point.
-  - `after`: The 32-byte digest of the room state after the current PDU is
-    applied. For non-state events, this is identical to `before`. This field
-    MUST be omitted when `limited` is `true`.
-  - `redactions_before`: The 32-byte redaction digest evaluated over the
-    selected state at the same DAG point as `before`. This is JSON `null` when
+  - `after`: The 32-byte digest of the room state after the current PDU is applied. For non-state events, this is
+    identical to `before`. This field MUST be omitted when `limited` is `true`.
+  - `redactions_before`: The 32-byte redaction digest evaluated over the selected state at the same DAG point as
+    `before`. This is JSON `null` when `limited` is `true`.
+  - `redactions_after`: The 32-byte redaction digest after the current PDU is applied. This field MUST be omitted when
     `limited` is `true`.
-  - `redactions_after`: The 32-byte redaction digest after the current PDU is
-    applied. This field MUST be omitted when `limited` is `true`.
-  - `resolution_inputs_before`: The 32-byte digest of the complete labelled
-    input set handed to state resolution for the PDU's `prev_events`, as defined
-    above. This field is meaningful only under the `resolution-inputs-blake3-v1`
-    algorithm. It is JSON `null` when `limited` is `true` and when a referenced
-    event is missing from the input closure. A sender that does not advertise
-    `tk.nutra.msc4500.resolution_input_digest` MAY omit it. A receiver MUST
-    treat an omitted or `null` value as "no assertion" for this component only,
-    and MUST NOT treat the omission as a protocol violation or defer the entry's
-    other digests. A server that advertises
-    `tk.nutra.msc4500.resolution_input_digest` MUST include
-    `expected_resolution_inputs_before` and `received_resolution_inputs_before`
-    in every `state_hash_mismatch` reply under that algorithm, since that is the
-    one place the labelled input set is needed to localize a divergence;
-    `received_resolution_inputs_before` is JSON `null` when the sender omitted
-    the field.
-  - `limited`: The boolean `true` when the sender cannot resolve the state at
-    all of the PDU's `prev_events` and therefore makes no digest assertion. It
-    MUST be omitted or `false` when every digest required by the selected
+  - `resolution_inputs_before`: The 32-byte digest of the complete labelled input set handed to state resolution for the
+    PDU's `prev_events`, as defined above. This field is meaningful only under the `resolution-inputs-blake3-v1`
+    algorithm. It is JSON `null` when `limited` is `true` and when a referenced event is missing from the input closure.
+    A sender that does not advertise `tk.nutra.msc4500.resolution_input_digest` MAY omit it. A receiver MUST treat an
+    omitted or `null` value as "no assertion" for this component only, and MUST NOT treat the omission as a protocol
+    violation or defer the entry's other digests. A server that advertises `tk.nutra.msc4500.resolution_input_digest`
+    MUST include `expected_resolution_inputs_before` and `received_resolution_inputs_before` in every
+    `state_hash_mismatch` reply under that algorithm, since that is the one place the labelled input set is needed to
+    localize a divergence; `received_resolution_inputs_before` is JSON `null` when the sender omitted the field.
+  - `limited`: The boolean `true` when the sender cannot resolve the state at all of the PDU's `prev_events` and
+    therefore makes no digest assertion. It MUST be omitted or `false` when every digest required by the selected
     algorithm is present.
 
-**Sender-side partial state.** A server MUST NOT emit a guessed or approximated
-digest. If a sending or relaying server cannot compute the resolved state at a
-given PDU's position — because it is itself operating under Partial State
-(MSC3706), is missing ancestry, or holds an unpersisted accumulator it declines
-to backfill on demand — its entry MUST contain `"limited": true` and
-`"before": null` and `"redactions_before": null`. For the resolution-input
-algorithm it MUST also contain `"resolution_inputs_before": null`; it MUST omit
-`after` and `redactions_after`. Receivers MUST treat such an entry as an
-explicit deferral, not as a mismatch. An implementation MUST NOT use an empty
-string in place of JSON `null`: retaining one representation keeps the wire
-format type-safe and canonical.
+**Sender-side partial state.** A server MUST NOT emit a guessed or approximated digest. If a sending or relaying server
+cannot compute the resolved state at a given PDU's position — because it is itself operating under Partial State
+(MSC3706), is missing ancestry, or holds an unpersisted accumulator it declines to backfill on demand — its entry MUST
+contain `"limited": true` and `"before": null` and `"redactions_before": null`. For the resolution-input algorithm it
+MUST also contain `"resolution_inputs_before": null`; it MUST omit `after` and `redactions_after`. Receivers MUST treat
+such an entry as an explicit deferral, not as a mismatch. An implementation MUST NOT use an empty string in place of
+JSON `null`: retaining one representation keeps the wire format type-safe and canonical.
 
-This payload deliberately carries no state-cardinality fields. A count cannot
-establish set equality or reliably estimate symmetric-difference magnitude, and
-no recovery choice in this proposal consumes such an estimate. This differs from
-MSC4521, whose counts and strata estimates provision and verify a bounded decode
-operation; those values have a specified consumer and are not substitutes for
-MSC4500's equality commitment.
+This payload deliberately carries no state-cardinality fields. A count cannot establish set equality or reliably
+estimate symmetric-difference magnitude, and no recovery choice in this proposal consumes such an estimate. This differs
+from MSC4521, whose counts and strata estimates provision and verify a bounded decode operation; those values have a
+specified consumer and are not substitutes for MSC4500's equality commitment.
 
 ```json
 {
@@ -396,35 +300,28 @@ MSC4500's equality commitment.
 
 ### Network efficiency
 
-The 2048-byte lattice never goes on the wire. Only the collapsed 32-byte
-primary, redaction, and resolution-input digests travel, one set per resolvable
-PDU. That keeps the overhead to a few field names and three digests, and it
-means a relay never has to reproduce the sender's internal lattice.
+The 2048-byte lattice never goes on the wire. Only the collapsed 32-byte primary, redaction, and resolution-input
+digests travel, one set per resolvable PDU. That keeps the overhead to a few field names and three digests, and it means
+a relay never has to reproduce the sender's internal lattice.
 
 ### Receiver contract
 
 Each server keeps its own `LtHash16` lattice in local storage.
 
-On a `/send` transaction containing `state_hashes`, the receiver collapses its
-local resolved-state and redaction lattices at that DAG point to canonical
-32-byte `BLAKE3-256` digests. Under the resolution-input algorithm it also
-computes the complete labelled input closure before resolving. If the local
-digests match, processing is unchanged.
+On a `/send` transaction containing `state_hashes`, the receiver collapses its local resolved-state and redaction
+lattices at that DAG point to canonical 32-byte `BLAKE3-256` digests. Under the resolution-input algorithm it also
+computes the complete labelled input closure before resolving. If the local digests match, processing is unchanged.
 
-For each entry with `limited: true`, the receiver MUST defer validation for that
-PDU. It MUST likewise defer validation for a malformed or incomplete entry that
-lacks a digest required by its algorithm. The optional
-`resolution_inputs_before` is the exception: its absence removes only that
-component from the comparison. Transaction and PDU processing continue under
-ordinary federation rules.
+For each entry with `limited: true`, the receiver MUST defer validation for that PDU. It MUST likewise defer validation
+for a malformed or incomplete entry that lacks a digest required by its algorithm. The optional
+`resolution_inputs_before` is the exception: its absence removes only that component from the comparison. Transaction
+and PDU processing continue under ordinary federation rules.
 
-If the digests differ, servers SHOULD log the split. The receiver can also
-trigger a rate-limited background `/get_missing_events` fetch from servers in
-the room's resolved state, and return `state_hash_mismatch` in the per-PDU
-result inside the `200 OK` response. Existing implementations ignore unknown
-keys in per-PDU results, so this is backwards-compatible.
-`state_hash_mismatch.algorithm` echoes the triggering algorithm, so the sender
-can tell which digest family was evaluated.
+If the digests differ, servers SHOULD log the split. The receiver can also trigger a rate-limited background
+`/get_missing_events` fetch from servers in the room's resolved state, and return `state_hash_mismatch` in the per-PDU
+result inside the `200 OK` response. Existing implementations ignore unknown keys in per-PDU results, so this is
+backwards-compatible. `state_hash_mismatch.algorithm` echoes the triggering algorithm, so the sender can tell which
+digest family was evaluated.
 
 ```json
 {
@@ -444,300 +341,231 @@ can tell which digest family was evaluated.
 }
 ```
 
-Mismatch handling SHOULD be deduplicated per room. The first detection logs;
-later mismatching transactions MUST be subject to exponential backoff or local
-rate-limiting so logs and fetches stay bounded. A receiver that **rejects** an
-incoming state event for auth or power-level reasons will produce a different
-`after` digest, which is exactly the split-brain authorization failure this
-mechanism is meant to expose.
+Mismatch handling SHOULD be deduplicated per room. The first detection logs; later mismatching transactions MUST be
+subject to exponential backoff or local rate-limiting so logs and fetches stay bounded. A receiver that **rejects** an
+incoming state event for auth or power-level reasons will produce a different `after` digest, which is exactly the
+split-brain authorization failure this mechanism is meant to expose.
 
-Primary and redaction mismatches SHOULD be reported separately. A primary
-mismatch means the servers disagree about the selected state event IDs. A
-redaction mismatch with a matching primary digest means they agree on selected
-IDs but disagree about whether one of those events has been redacted; that
-usually points at missing redaction or target ancestry and is a
-fetch/reconciliation signal. If both mismatch, investigate the primary state
-disagreement first, because redaction effectiveness depends on authorized state
-such as power levels.
+Primary and redaction mismatches SHOULD be reported separately. A primary mismatch means the servers disagree about the
+selected state event IDs. A redaction mismatch with a matching primary digest means they agree on selected IDs but
+disagree about whether one of those events has been redacted; that usually points at missing redaction or target
+ancestry and is a fetch/reconciliation signal. If both mismatch, investigate the primary state disagreement first,
+because redaction effectiveness depends on authorized state such as power levels.
 
-A resolution-input mismatch means the peers did not hand the same labelled raw
-state-DAG input to their resolvers. Investigate it before blaming resolver
-non-determinism: matching input digests with a mismatching primary `before`
+A resolution-input mismatch means the peers did not hand the same labelled raw state-DAG input to their resolvers.
+Investigate it before blaming resolver non-determinism: matching input digests with a mismatching primary `before`
 digest is the diagnostic signal for that case.
 
-A homeserver operating under Partial State (MSC3706) MUST silently defer hash
-validation for that room until it can compare state.
+A homeserver operating under Partial State (MSC3706) MUST silently defer hash validation for that room until it can
+compare state.
 
-Validation is non-blocking. If a receiver cannot validate `before` and `after`
-immediately from local cache or point lookups, it MUST defer. That applies
-whenever it cannot yet resolve state at the relevant DAG point, for example
-while missing-event fetches are pending. An unresolved gap MUST be silently
-deferred, not reported as a mismatch. This lets a resolvable view catch a split
-without blocking an unresolvable pipeline.
+Validation is non-blocking. If a receiver cannot validate `before` and `after` immediately from local cache or point
+lookups, it MUST defer. That applies whenever it cannot yet resolve state at the relevant DAG point, for example while
+missing-event fetches are pending. An unresolved gap MUST be silently deferred, not reported as a mismatch. This lets a
+resolvable view catch a split without blocking an unresolvable pipeline.
 
-A mismatched or deferred hash never blocks the PDU; ordinary processing
-continues. Whether a server heals automatically or only logs the divergence for
-an operator is an implementation choice.
+A mismatched or deferred hash never blocks the PDU; ordinary processing continues. Whether a server heals automatically
+or only logs the divergence for an operator is an implementation choice.
 
 ### Recovery path for a missed state redaction
 
-A redaction changes an event's content without changing its `event_id`, so it
-leaves the primary state digest untouched. A missed redaction of a selected
-state event therefore presents as a _primary match with a redaction-only
-mismatch_: the peers agree on which state event IDs are selected but disagree
-about whether one of those selected events is effectively redacted. This
-combination is the dedicated diagnostic for a missing redaction or missing
-redaction-target ancestry; because the primary digest stays equal, no other
-signal in this proposal detects it.
+A redaction changes an event's content without changing its `event_id`, so it leaves the primary state digest untouched.
+A missed redaction of a selected state event therefore presents as a _primary match with a redaction-only mismatch_: the
+peers agree on which state event IDs are selected but disagree about whether one of those selected events is effectively
+redacted. This combination is the dedicated diagnostic for a missing redaction or missing redaction-target ancestry;
+because the primary digest stays equal, no other signal in this proposal detects it.
 
-When a receiver observes this signature, the following recovery path applies. It
-is diagnostic and non-blocking: none of these steps authorize a state change,
-and PDU processing continues under standard federation rules throughout.
+When a receiver observes this signature, the following recovery path applies. It is diagnostic and non-blocking: none of
+these steps authorize a state change, and PDU processing continues under standard federation rules throughout.
 
-1. **Identify the divergent target (MSC4521, optional).** The redaction
-   accumulator is a set of `(type, state_key, event_id)` tuples for the selected
-   state events that are effectively redacted at the DAG point. If both peers
-   implement [MSC4521](#synergy-with-msc4521-state-set-sketch-reconciliation),
-   they can exchange a PinSketch syndrome over their redaction accumulators and
-   decode the symmetric difference to name the exact target `event_id` they
-   disagree on, without transferring the full state map. Without MSC4521 the
-   receiver learns only that the two overlays differ.
+1. **Identify the divergent target (MSC4521, optional).** The redaction accumulator is a set of
+   `(type, state_key, event_id)` tuples for the selected state events that are effectively redacted at the DAG point. If
+   both peers implement [MSC4521](#synergy-with-msc4521-state-set-sketch-reconciliation), they can exchange a PinSketch
+   syndrome over their redaction accumulators and decode the symmetric difference to name the exact target `event_id`
+   they disagree on, without transferring the full state map. Without MSC4521 the receiver learns only that the two
+   overlays differ.
 
-2. **Retrieve the redaction event.** Naming the target event does not by itself
-   reveal which `m.room.redaction` PDU redacts it. MSC4511 traverses directed
-   edges backwards and defers forward inverse queries, so it cannot currently
-   answer "what event redacts this target?". `/get_missing_events` returns
-   events relative to the supplied extremities and `prev_events`, so it does not
-   directly locate the redaction PDU either, and `/state_ids` returns selected
-   state event IDs only. Locating the redaction therefore requires a backfill or
-   a walk over the room history; a receiver SHOULD rate-limit any such fetch per
-   room and per origin.
+2. **Retrieve the redaction event.** Naming the target event does not by itself reveal which `m.room.redaction` PDU
+   redacts it. MSC4511 traverses directed edges backwards and defers forward inverse queries, so it cannot currently
+   answer "what event redacts this target?". `/get_missing_events` returns events relative to the supplied extremities
+   and `prev_events`, so it does not directly locate the redaction PDU either, and `/state_ids` returns selected state
+   event IDs only. Locating the redaction therefore requires a backfill or a walk over the room history; a receiver
+   SHOULD rate-limit any such fetch per room and per origin.
 
-3. **Verify before applying (mandatory).** Once the candidate `m.room.redaction`
-   PDU is located, the receiver MUST fetch the full event and validate its
-   `content`, reference hash, signatures, and authorization rules before
-   treating the target as redacted. The accumulator digests are detection hints:
-   they never authorize the receiver to apply a redaction, or any other state
-   change, without independently verifying the actual PDU. If verification
-   fails, the divergence remains open and is logged.
+3. **Verify before applying (mandatory).** Once the candidate `m.room.redaction` PDU is located, the receiver MUST fetch
+   the full event and validate its `content`, reference hash, signatures, and authorization rules before treating the
+   target as redacted. The accumulator digests are detection hints: they never authorize the receiver to apply a
+   redaction, or any other state change, without independently verifying the actual PDU. If verification fails, the
+   divergence remains open and is logged.
 
-If retrieval cannot locate the redaction event — for example, the gap is deeper
-than retained history — the receiver SHOULD fall back to an unconditional
-`/state_ids` comparison for the affected room, consistent with the rule that a
+If retrieval cannot locate the redaction event — for example, the gap is deeper than retained history — the receiver
+SHOULD fall back to an unconditional `/state_ids` comparison for the affected room, consistent with the rule that a
 peer-supplied `304` never suppresses recovery.
 
-This path applies only to redactions of _state_ events selected in the resolved
-state at the asserted DAG point. Redacting an ordinary timeline event (such as
-an `m.room.message`) does not change the resolved state map, so it is invisible
-to both the primary and redaction accumulators and is out of scope for this
-proposal; history-wide redaction gaps belong to framed MSC4521 reconciliation
-instead.
+This path applies only to redactions of _state_ events selected in the resolved state at the asserted DAG point.
+Redacting an ordinary timeline event (such as an `m.room.message`) does not change the resolved state map, so it is
+invisible to both the primary and redaction accumulators and is out of scope for this proposal; history-wide redaction
+gaps belong to framed MSC4521 reconciliation instead.
 
 ### Other affected endpoints
 
-The same accumulator can make several existing endpoints cheaper.
-`GET /_matrix/federation/v1/state/{roomId}`,
-`GET /_matrix/federation/v1/state_ids/{roomId}`, and
-`/_matrix/client/v3/rooms/{roomId}/state` currently require a homeserver to
-fully materialize the room state, an expensive $O(S)$ operation for large rooms.
+The same accumulator can make several existing endpoints cheaper. `GET /_matrix/federation/v1/state/{roomId}`,
+`GET /_matrix/federation/v1/state_ids/{roomId}`, and `/_matrix/client/v3/rooms/{roomId}/state` currently require a
+homeserver to fully materialize the room state, an expensive $O(S)$ operation for large rooms.
 
-The primary digest is an ID-set validator only. Endpoints that return full event
-objects, including the client `/state` endpoint, can be affected by redaction of
-selected state events even when the selected event IDs are unchanged. A
-client-facing validator for those representations would therefore need to bind
-both the primary digest and a redaction digest in its own extension; this
-proposal only specifies the backwards-compatible federation `/state_ids`
-validator.
+The primary digest is an ID-set validator only. Endpoints that return full event objects, including the client `/state`
+endpoint, can be affected by redaction of selected state events even when the selected event IDs are unchanged. A
+client-facing validator for those representations would therefore need to bind both the primary digest and a redaction
+digest in its own extension; this proposal only specifies the backwards-compatible federation `/state_ids` validator.
 
 #### Backwards-compatible `/state_ids` optimization
 
-A server which has completely resolved the state and auth chain for the exact
-`event_id` requested by `GET /_matrix/federation/v1/state_ids/{roomId}` SHOULD
-include an entity-tag of the form `ETag: "lthash16-blake3-v1:<digest>"` on its
-`200 OK` response, where `<digest>` is the unpadded base64url-encoded collapse
-digest of that resolved state. The algorithm identifier is part of the opaque
-entity-tag; validators from different accumulator versions MUST NOT compare
-equal.
+A server which has completely resolved the state and auth chain for the exact `event_id` requested by
+`GET /_matrix/federation/v1/state_ids/{roomId}` SHOULD include an entity-tag of the form
+`ETag: "lthash16-blake3-v1:<digest>"` on its `200 OK` response, where `<digest>` is the unpadded base64url-encoded
+collapse digest of that resolved state. The algorithm identifier is part of the opaque entity-tag; validators from
+different accumulator versions MUST NOT compare equal.
 
-Unlike an ordinary server-issued opaque ETag, this validator is globally
-derived: a requester MAY compute and send it without having received it from
-that responder, and honest servers derive identical values for identical
-resolved state at the same request target. Responses carrying it SHOULD include
-`Cache-Control: private` so a shared HTTP cache does not reuse one federation
-peer's authenticated response for another peer. The response body's
-`auth_chain_ids` are the transitive authorization closure of its `pdu_ids`;
-therefore equal selected state event IDs also imply equal auth-chain IDs. A
-future room version or endpoint semantics that break this derivation MUST use a
-validator that commits to both response sets instead.
+Unlike an ordinary server-issued opaque ETag, this validator is globally derived: a requester MAY compute and send it
+without having received it from that responder, and honest servers derive identical values for identical resolved state
+at the same request target. Responses carrying it SHOULD include `Cache-Control: private` so a shared HTTP cache does
+not reuse one federation peer's authenticated response for another peer. The response body's `auth_chain_ids` are the
+transitive authorization closure of its `pdu_ids`; therefore equal selected state event IDs also imply equal auth-chain
+IDs. A future room version or endpoint semantics that break this derivation MUST use a validator that commits to both
+response sets instead.
 
-A responder advertising `tk.nutra.msc4500.redactions` MUST also include a
-redaction accumulation validator of the form
-`X-Matrix-MSC4500-Redactions: "lthash16-redactions-blake3-v1:<digest>"`, where
-`<digest>` is evaluated at the same requested `event_id`. This header is not a
-substitute for the entity-tag: the ETag validates the endpoint's ID-only JSON
-body, while the redaction header lets peers cheaply detect disagreement over
-effective redactions of the selected state at that DAG point. A redaction MUST
-NOT invalidate the primary `/state_ids` ETag unless it changes the selected
-state event IDs.
+A responder advertising `tk.nutra.msc4500.redactions` MUST also include a redaction accumulation validator of the form
+`X-Matrix-MSC4500-Redactions: "lthash16-redactions-blake3-v1:<digest>"`, where `<digest>` is evaluated at the same
+requested `event_id`. This header is not a substitute for the entity-tag: the ETag validates the endpoint's ID-only JSON
+body, while the redaction header lets peers cheaply detect disagreement over effective redactions of the selected state
+at that DAG point. A redaction MUST NOT invalidate the primary `/state_ids` ETag unless it changes the selected state
+event IDs.
 
-A requester which has cached that response MAY send its entity-tag verbatim in
-`If-None-Match`. If the responder can reproduce the same validator for the same
-request target, it MAY return `304 Not Modified` with no response body. It MUST
-NOT return `304` merely because a digest supplied by the requester matches a
-remote or otherwise unverified accumulator: the validator MUST be derived from
-the responder's own resolved state at the requested DAG point. Unsupported,
-unknown, or malformed validators MUST be ignored, yielding the existing `200`
-response and JSON body. Thus this extension changes neither the endpoint's URL
-nor its JSON schema, and implementations unaware of it remain interoperable. The
-redaction header remains backwards-compatible: unaware implementations ignore
-it. Aware implementations compare it only when they have independently resolved
-the same requested DAG point. If an advertising responder omits it, the
-requester MUST treat the redaction check as unavailable, not successful, and
-SHOULD report the protocol violation.
+A requester which has cached that response MAY send its entity-tag verbatim in `If-None-Match`. If the responder can
+reproduce the same validator for the same request target, it MAY return `304 Not Modified` with no response body. It
+MUST NOT return `304` merely because a digest supplied by the requester matches a remote or otherwise unverified
+accumulator: the validator MUST be derived from the responder's own resolved state at the requested DAG point.
+Unsupported, unknown, or malformed validators MUST be ignored, yielding the existing `200` response and JSON body. Thus
+this extension changes neither the endpoint's URL nor its JSON schema, and implementations unaware of it remain
+interoperable. The redaction header remains backwards-compatible: unaware implementations ignore it. Aware
+implementations compare it only when they have independently resolved the same requested DAG point. If an advertising
+responder omits it, the requester MUST treat the redaction check as unavailable, not successful, and SHOULD report the
+protocol violation.
 
-Conditional requests are a steady-state polling optimization only. Once state
-divergence is known or suspected, a requester MUST issue `/state_ids`
-unconditionally and MUST NOT allow a peer-supplied `304` response to suppress a
-state transfer on the recovery path.
+Conditional requests are a steady-state polling optimization only. Once state divergence is known or suspected, a
+requester MUST issue `/state_ids` unconditionally and MUST NOT allow a peer-supplied `304` response to suppress a state
+transfer on the recovery path.
 
 ## Potential issues
 
 ### Direct-hop survival (ease of audit)
 
-Because the hashes are attached to the transaction body rather than the
-individual PDUs, they only survive the direct origin-to-first-hop transmission.
-If an event is relayed, or fetched later via `/backfill`, the hashes are
-missing.
+Because the hashes are attached to the transaction body rather than the individual PDUs, they only survive the direct
+origin-to-first-hop transmission. If an event is relayed, or fetched later via `/backfill`, the hashes are missing.
 
-This is an acceptable constraint: the direct `/send` hop is where real-time
-early-warning detection matters. `unsigned` suffers the same survival gap for
-the same reason — routinely stripped or rewritten by intermediate servers.
+This is an acceptable constraint: the direct `/send` hop is where real-time early-warning detection matters. `unsigned`
+suffers the same survival gap for the same reason — routinely stripped or rewritten by intermediate servers.
 
 ### False alarms (federation signal noise and DoS vectors)
 
-If a malicious, misconfigured, or malfunctioning server transmits mismatched
-digests in a transaction, it could trigger state resync loops for the receiver.
+If a malicious, misconfigured, or malfunctioning server transmits mismatched digests in a transaction, it could trigger
+state resync loops for the receiver.
 
 **Mitigations:**
 
-1. **Rate-limiting:** Receiving servers implementing automated remediation
-   methods MUST rate-limit out-of-band state sync requests triggered by
-   mismatching hints (e.g. exponential backoff per room or per origin).
-   Repetitive warning logs should likewise be subject to a cooldown period.
+1. **Rate-limiting:** Receiving servers implementing automated remediation methods MUST rate-limit out-of-band state
+   sync requests triggered by mismatching hints (e.g. exponential backoff per room or per origin). Repetitive warning
+   logs should likewise be subject to a cooldown period.
 
-2. **Peer deprioritization:** A malicious or malfunctioning peer could transmit
-   mismatched digests to trigger spurious state resyncs. Receiving servers MAY
-   locally rate-limit, deprioritize, or ignore transaction hashes from peers
-   that consistently provide unresolvable or malicious digests. Such local
-   treatment MUST NOT cause the receiver to reject a valid event that passes
-   normal Matrix authorization and event verification.
+2. **Peer deprioritization:** A malicious or malfunctioning peer could transmit mismatched digests to trigger spurious
+   state resyncs. Receiving servers MAY locally rate-limit, deprioritize, or ignore transaction hashes from peers that
+   consistently provide unresolvable or malicious digests. Such local treatment MUST NOT cause the receiver to reject a
+   valid event that passes normal Matrix authorization and event verification.
 
 ## Alternatives
 
 ### Hashes in the signed PDU
 
-The primary alternative is placing the state hash directly into the signed
-payload of the event, enforcing it as a protocol-level requirement.
+The primary alternative is placing the state hash directly into the signed payload of the event, enforcing it as a
+protocol-level requirement.
 
 **Disadvantages:**
 
 - **PDU size:** Increases PDU size overhead.
-- **Leads to confusion:** Matrix allows for servers being slightly out of sync.
-  Implying consensus on every event leads to ambiguity (situations even arise
-  where administrative power events can rewrite formerly correct state).
-- **Compatibility:** Modifying the signed PDU alters the event's reference hash
-  (unless the definition of "canonical event JSON" is further complicated). This
-  requires a global room version upgrade and excludes older homeservers. It is
-  possible this approach will be interleaved with MSC4242 (State DAGs), which
-  _does_ make intentional PDU format changes intended for a new room version.
-  The broader state-resolution lineage here is MSC1442, MSC4297, and MSC1759,
-  which show how room versions evolve the conflict-resolution rules that this
-  proposal tries not to disturb.
+- **Leads to confusion:** Matrix allows for servers being slightly out of sync. Implying consensus on every event leads
+  to ambiguity (situations even arise where administrative power events can rewrite formerly correct state).
+- **Compatibility:** Modifying the signed PDU alters the event's reference hash (unless the definition of "canonical
+  event JSON" is further complicated). This requires a global room version upgrade and excludes older homeservers. It is
+  possible this approach will be interleaved with MSC4242 (State DAGs), which _does_ make intentional PDU format changes
+  intended for a new room version. The broader state-resolution lineage here is MSC1442, MSC4297, and MSC1759, which
+  show how room versions evolve the conflict-resolution rules that this proposal tries not to disturb.
 
-A transaction-level approach achieves the diagnostic goal without altering event
-schemas.
+A transaction-level approach achieves the diagnostic goal without altering event schemas.
 
 ### Hashes in the `unsigned` dictionary
 
 **Advantages:**
 
-- **Accessibility and persistence:** Generally, `unsigned` is more durable. This
-  allows some degree of trustworthy relaying of the origin's viewpoint.
+- **Accessibility and persistence:** Generally, `unsigned` is more durable. This allows some degree of trustworthy
+  relaying of the origin's viewpoint.
 
 **Disadvantages:**
 
-- **Tampering:** The `unsigned` dictionary is not covered by any signature,
-  allowing silent modification in transit.
-- **Survival:** Like transaction-level hashes, `unsigned` data is frequently
-  stripped by relays or backfill endpoints, offering no structural advantage
-  over transaction-level hashes.
+- **Tampering:** The `unsigned` dictionary is not covered by any signature, allowing silent modification in transit.
+- **Survival:** Like transaction-level hashes, `unsigned` data is frequently stripped by relays or backfill endpoints,
+  offering no structural advantage over transaction-level hashes.
 
-By placing these digests in the `PUT /send` request body, they are automatically
-protected by the sending server's `X-Matrix` authorization headers, providing
-authenticated tamper-resistance on the primary hop. Consequently, relaying
-servers assert their own perceived state digest rather than blindly forwarding
-the origin server's viewpoint — limiting the propagation of unverified hints and
-offering broader auditability of major servers that frequently act as relays.
+By placing these digests in the `PUT /send` request body, they are automatically protected by the sending server's
+`X-Matrix` authorization headers, providing authenticated tamper-resistance on the primary hop. Consequently, relaying
+servers assert their own perceived state digest rather than blindly forwarding the origin server's viewpoint — limiting
+the propagation of unverified hints and offering broader auditability of major servers that frequently act as relays.
 
 ### Historical repair endpoints
 
-MSC2451 (`query_auth`) is the historical example of a federation repair API that
-tried to recover missing or stale state-related information over the wire. It is
-relevant here as a cautionary predecessor: this proposal keeps the repair
-primitive additive and diagnostic, rather than trying to turn remote state into
-an authoritative write target.
+MSC2451 (`query_auth`) is the historical example of a federation repair API that tried to recover missing or stale
+state-related information over the wire. It is relevant here as a cautionary predecessor: this proposal keeps the repair
+primitive additive and diagnostic, rather than trying to turn remote state into an authoritative write target.
 
 ## Security considerations
 
-Homeservers MUST NEVER use a _remote_ accumulator digest (received from a peer
-via `/send`) as a source of truth to construct, modify, or authorize state.
-Local state resolution MUST proceed normally as the sole authoritative driver of
-state convergence. Locally-computed lattices, derived from the server's timeline
-and resolved state, _are_ safe for any internal optimizations and
-representations described in this proposal (state group identity, fast-path
-deduplication, short-circuiting state resolution).
+Homeservers MUST NEVER use a _remote_ accumulator digest (received from a peer via `/send`) as a source of truth to
+construct, modify, or authorize state. Local state resolution MUST proceed normally as the sole authoritative driver of
+state convergence. Locally-computed lattices, derived from the server's timeline and resolved state, _are_ safe for any
+internal optimizations and representations described in this proposal (state group identity, fast-path deduplication,
+short-circuiting state resolution).
 
-The hashes are diagnostic only. Servers still rely exclusively on their internal
-state to judge soft-failures; any change to federation prioritization based on a
-mismatch is an implementation's own discretion.
+The hashes are diagnostic only. Servers still rely exclusively on their internal state to judge soft-failures; any
+change to federation prioritization based on a mismatch is an implementation's own discretion.
 
-**State-isolation assurance:** Even a successful collision attack cannot corrupt
-room state. Because remote digests are never used to construct, modify, or
-authorize local state maps, a forged transaction digest can at worst suppress a
-mismatch alarm. A dishonest `/state_ids` responder can additionally return a
-false `304` and delay refresh of a requester's steady-state cache; this is why
-conditional requests are forbidden once divergence is known or suspected. No
-state is injected, no auth decisions are affected, and an unconditional recovery
-request still returns the ordinary authenticated response body.
+**State-isolation assurance:** Even a successful collision attack cannot corrupt room state. Because remote digests are
+never used to construct, modify, or authorize local state maps, a forged transaction digest can at worst suppress a
+mismatch alarm. A dishonest `/state_ids` responder can additionally return a false `304` and delay refresh of a
+requester's steady-state cache; this is why conditional requests are forbidden once divergence is known or suspected. No
+state is injected, no auth decisions are affected, and an unconditional recovery request still returns the ordinary
+authenticated response body.
 
-**"Honest hash" bypass:** The threat model matters here. A malicious server that
-wants to hide a split-brain partition does not need a lattice collision. Matrix
-room events are public, so it can compute the correct `LtHash` of the _honest_
-room state, send that hash in its federation payloads, and keep a diverged
-database privately. `LtHash` is therefore a highly efficient fault _detection_
-mechanism for honest-but-buggy servers and natural network partitions, _not_ an
+**"Honest hash" bypass:** The threat model matters here. A malicious server that wants to hide a split-brain partition
+does not need a lattice collision. Matrix room events are public, so it can compute the correct `LtHash` of the _honest_
+room state, send that hash in its federation payloads, and keep a diverged database privately. `LtHash` is therefore a
+highly efficient fault _detection_ mechanism for honest-but-buggy servers and natural network partitions, _not_ an
 authoritative proof of a peer's internal room state.
 
-**Parameter security:** The lattice parameters ($L = 1024$ lanes, $q = 2^{16}$)
-are the instantiation analyzed by Lewi et al. [^2], with an estimated security
-level in excess of 200 bits against known lattice-reduction [^4] and generalized
-birthday (k-list) attacks [^1]. This analysis requires that no element appear
-with multiplicity $\ge 2^{16}$ in the accumulated multiset. MSC4500 satisfies
-this structurally: the input is a resolved state _map_, which holds exactly one
-`event_id` per `(type, state_key)` key — every element has multiplicity 1,
-regardless of total room size. Total state cardinality ($N$) is _not_ bounded by
-$2^{16}$; massive rooms are fully supported.
+**Parameter security:** The lattice parameters ($L = 1024$ lanes, $q = 2^{16}$) are the instantiation analyzed by Lewi
+et al. [^2], with an estimated security level in excess of 200 bits against known lattice-reduction [^4] and generalized
+birthday (k-list) attacks [^1]. This analysis requires that no element appear with multiplicity $\ge 2^{16}$ in the
+accumulated multiset. MSC4500 satisfies this structurally: the input is a resolved state _map_, which holds exactly one
+`event_id` per `(type, state_key)` key — every element has multiplicity 1, regardless of total room size. Total state
+cardinality ($N$) is _not_ bounded by $2^{16}$; massive rooms are fully supported.
 
 ## Test vectors
 
-To assist implementers, the following test vectors are provided. They use
-`BLAKE3` element expansion, 16-bit little-endian wrapping lane
-addition/subtraction, and a `BLAKE3-256` collapse digest encoded as unpadded
-`base64url` (the wire form). Unless a vector specifies a sibling accumulator,
-the domain separation tag is `msc4500:lthash16:blake3:v1`.
+To assist implementers, the following test vectors are provided. They use `BLAKE3` element expansion, 16-bit
+little-endian wrapping lane addition/subtraction, and a `BLAKE3-256` collapse digest encoded as unpadded `base64url`
+(the wire form). Unless a vector specifies a sibling accumulator, the domain separation tag is
+`msc4500:lthash16:blake3:v1`.
 
-The raw element encodings below are unchanged from the original `SHAKE256`
-profile — only the expansion, the collapse, and the tags differ.
+The raw element encodings below are unchanged from the original `SHAKE256` profile — only the expansion, the collapse,
+and the tags differ.
 
 ### Empty state
 
@@ -746,31 +574,26 @@ The starting lattice $S_0$ is 2048 bytes of all zeros.
 - Lattice $S_0$ prefix (first 16 bytes): `00000000000000000000000000000000`
 - Collapse digest: `viqN49z0bJTOhc3I4HrDCPTYqVSQ2VbDjXgP1hDbCBM`
 
-**This collapse digest is a reserved sentinel, not room-specific evidence.**
-Every room shares this exact value before its `m.room.create` event is applied —
-it is a global constant of the algorithm, not a per-room commitment. By
-definition, the `before` digest of a room's create event is always this
-constant. Receivers MUST NOT treat digest equality at the empty state as a
-meaningful confirmation of anything about a specific room; it confirms only that
-both sides implement the same empty-state convention. This value doubles as a
-free extra test vector for the `before` digest of any room's create event.
+**This collapse digest is a reserved sentinel, not room-specific evidence.** Every room shares this exact value before
+its `m.room.create` event is applied — it is a global constant of the algorithm, not a per-room commitment. By
+definition, the `before` digest of a room's create event is always this constant. Receivers MUST NOT treat digest
+equality at the empty state as a meaningful confirmation of anything about a specific room; it confirms only that both
+sides implement the same empty-state convention. This value doubles as a free extra test vector for the `before` digest
+of any room's create event.
 
 ### Sibling accumulators
 
-The empty lattice for both sibling accumulators is also 2048 zero bytes and
-therefore collapses to `viqN49z0bJTOhc3I4HrDCPTYqVSQ2VbDjXgP1hDbCBM`.
+The empty lattice for both sibling accumulators is also 2048 zero bytes and therefore collapses to
+`viqN49z0bJTOhc3I4HrDCPTYqVSQ2VbDjXgP1hDbCBM`.
 
-For the redaction accumulator, add the same Scenario 1 tuple with
-`msc4500:redactions:blake3:v1` tag:
+For the redaction accumulator, add the same Scenario 1 tuple with `msc4500:redactions:blake3:v1` tag:
 
-- Raw encoded element:
-  `0d006d2e726f6f6d2e6d656d626572120040616c6963653a6578616d706c652e636f6d246576656e745f31`
+- Raw encoded element: `0d006d2e726f6f6d2e6d656d626572120040616c6963653a6578616d706c652e636f6d246576656e745f31`
 - Expansion prefix (first 16 bytes): `bd2b03d5ba8dd2761aa3a19d554d2325`
 - Collapse digest: `e6d1hbXoA5vELKAca0_90uqBj8EldNG6SyilwTVnXXM`
 
-For the resolution-input accumulator, use the one-node labelled record with
-event ID `$event_1`, type `m.room.member`, state key `@alice:example.com`, and
-empty `auth_events` and state-predecessor lists, under the
+For the resolution-input accumulator, use the one-node labelled record with event ID `$event_1`, type `m.room.member`,
+state key `@alice:example.com`, and empty `auth_events` and state-predecessor lists, under the
 `msc4500:resolution_inputs:blake3:v1` tag:
 
 - Raw encoded element:
@@ -780,48 +603,39 @@ empty `auth_events` and state-predecessor lists, under the
 
 ### Scenario 1: one element (addition)
 
-Add event `m.room.member` with state key `@alice:example.com` and event ID
-`$event_1`.
+Add event `m.room.member` with state key `@alice:example.com` and event ID `$event_1`.
 
-- Raw encoded element:
-  `0d006d2e726f6f6d2e6d656d626572120040616c6963653a6578616d706c652e636f6d246576656e745f31`
-- Element 1 expansion prefix (first 16 bytes of
-  $BLAKE3(\text{tag} \parallel \text{el}_1)$):
+- Raw encoded element: `0d006d2e726f6f6d2e6d656d626572120040616c6963653a6578616d706c652e636f6d246576656e745f31`
+- Element 1 expansion prefix (first 16 bytes of $BLAKE3(\text{tag} \parallel \text{el}_1)$):
   `c3b425b048d369230ec3b609c1f0c5a5`
 - Lattice $S_1$ prefix (first 16 bytes): `c3b425b048d369230ec3b609c1f0c5a5`
 - Collapse digest: `jkZrUIFtAvB1LEjCV0klBcoslgI_z-fy57tBaYhqy8g`
 
 ### Scenario 2: add-then-remove (element removal)
 
-Subtracting the expanded element for `$event_1` from lattice $S_1$ returns the
-accumulator to the empty state.
+Subtracting the expanded element for `$event_1` from lattice $S_1$ returns the accumulator to the empty state.
 
-- Lattice $S_{\text{back}}$ prefix (first 16 bytes):
-  `00000000000000000000000000000000`
+- Lattice $S_{\text{back}}$ prefix (first 16 bytes): `00000000000000000000000000000000`
 - Collapse digest: `viqN49z0bJTOhc3I4HrDCPTYqVSQ2VbDjXgP1hDbCBM`
 
 ### Scenario 3: two elements
 
-Starting from $S_1$, add event `m.room.name` with empty state key `""` and event
-ID `$event_2`.
+Starting from $S_1$, add event `m.room.name` with empty state key `""` and event ID `$event_2`.
 
 - Raw encoded element: `0b006d2e726f6f6d2e6e616d650000246576656e745f32`
-- Element 2 expansion prefix (first 16 bytes of
-  $BLAKE3(\text{tag} \parallel \text{el}_2)$):
+- Element 2 expansion prefix (first 16 bytes of $BLAKE3(\text{tag} \parallel \text{el}_2)$):
   `a6f3137486864ae336ad338a068eae58`
 - Lattice $S_2$ prefix (first 16 bytes): `69a83824ce59b3064470e993c77e73fe`
 - Collapse digest: `0MOPtd797los_3q4fTJt4bKCjhRFZ12nwPEPshWDcEA`
 
 ### Scenario 4: instant replacement
 
-Starting from $S_2$, replace the membership event for `@alice:example.com` with
-event ID `$event_3`. This is performed by subtracting the expansion for
-`$event_1` and adding the expansion for `$event_3`.
+Starting from $S_2$, replace the membership event for `@alice:example.com` with event ID `$event_3`. This is performed
+by subtracting the expansion for `$event_1` and adding the expansion for `$event_3`.
 
 - Raw encoded element for `$event_3`:
   `0d006d2e726f6f6d2e6d656d626572120040616c6963653a6578616d706c652e636f6d246576656e745f33`
-- Element 3 expansion prefix (first 16 bytes of
-  $BLAKE3(\text{tag} \parallel \text{el}_3)$):
+- Element 3 expansion prefix (first 16 bytes of $BLAKE3(\text{tag} \parallel \text{el}_3)$):
   `2092781e84ce05bfee33a69ed0b0205f`
 - Lattice $S_3$ prefix (first 16 bytes): `c6858b920a554fa224e1d928d63eceb7`
 - Collapse digest: `BHYsmq2zHFAQZgQGlXuFqaAG9w9o7vFY7NkRcUL_554`
@@ -830,8 +644,7 @@ event ID `$event_3`. This is performed by subtracting the expansion for
 
 This proposal is fully backwards-compatible:
 
-- Unknown transaction keys (`state_hashes`) are silently ignored by existing
-  servers, per current federation behavior.
+- Unknown transaction keys (`state_hashes`) are silently ignored by existing servers, per current federation behavior.
 - No room version consensus rules are modified.
 
 ## Unstable prefix
@@ -846,70 +659,54 @@ This proposal is fully backwards-compatible:
 
 <!-- markdownlint-enable MD013 -->
 
-The `algorithm` value's `redactions-blake3-v1` and `resolution-inputs-blake3-v1`
-components (see [Algorithm specification](#algorithm-specification)) are not
-given separate `tk.nutra` development identifiers: they are dash-joined segments
-of an already-versioned composite value, not standalone namespaced keys or
-flags, and a version bump at stabilization is handled the same way any other
-`-v1` component would be.
+The `algorithm` value's `redactions-blake3-v1` and `resolution-inputs-blake3-v1` components (see
+[Algorithm specification](#algorithm-specification)) are not given separate `tk.nutra` development identifiers: they are
+dash-joined segments of an already-versioned composite value, not standalone namespaced keys or flags, and a version
+bump at stabilization is handled the same way any other `-v1` component would be.
 
-While unstable, implementations MUST send the `state_hashes` object under the
-`tk.nutra.msc4500.state_hashes` key instead of the unprefixed root-level name,
-and MUST advertise `tk.nutra.msc4500.redactions` and/or
-`tk.nutra.msc4500.resolution_input_digest` in `unstable_features` before relying
-on the corresponding behavior from a peer.
+While unstable, implementations MUST send the `state_hashes` object under the `tk.nutra.msc4500.state_hashes` key
+instead of the unprefixed root-level name, and MUST advertise `tk.nutra.msc4500.redactions` and/or
+`tk.nutra.msc4500.resolution_input_digest` in `unstable_features` before relying on the corresponding behavior from a
+peer.
 
 ## Dependencies
 
 This proposal currently has no known dependencies. The optional
-[Synergy with MSC4521](#synergy-with-msc4521-state-set-sketch-reconciliation)
-section relies on MSC4521's State-map binding profile, but implementing it is
-not required to implement this proposal.
+[Synergy with MSC4521](#synergy-with-msc4521-state-set-sketch-reconciliation) section relies on MSC4521's State-map
+binding profile, but implementing it is not required to implement this proposal.
 
 ## Open questions
 
 - Impact on or relevance to partial joins (MSC3902)?
-- **Large or irrevocably broken rooms:** How should servers handle large or
-  irrevocably broken rooms?
-- **Client-Server impact:** How should a server surface a detected state
-  divergence to clients, if at all? For example, how should it handle detecting
-  missed events that fell through over the Client-Server `/sync` v5 endpoint?
-  Should an endpoint expose state changes, including soft-fails and redactions?
-  This proposal only defines federation signals.
-- **Self-verification:** Could servers perform self-verification (e.g. checking
-  checksums of the result) before signing off on it? Is there value in auditing
-  one's own state (either on-the-fly or on past events)?
+- **Large or irrevocably broken rooms:** How should servers handle large or irrevocably broken rooms?
+- **Client-Server impact:** How should a server surface a detected state divergence to clients, if at all? For example,
+  how should it handle detecting missed events that fell through over the Client-Server `/sync` v5 endpoint? Should an
+  endpoint expose state changes, including soft-fails and redactions? This proposal only defines federation signals.
+- **Self-verification:** Could servers perform self-verification (e.g. checking checksums of the result) before signing
+  off on it? Is there value in auditing one's own state (either on-the-fly or on past events)?
 - **Future reconciliation structures:** MSC4521's State-map binding (see
-  [Synergy with MSC4521](#synergy-with-msc4521-state-set-sketch-reconciliation))
-  gives an optional PinSketch-based path for cheap state-level delta discovery
-  after an accumulator mismatch. Is one sketch-based structure enough, or is
-  there still a case for IBLT or Merkle-search-tree alternatives (e.g. for
-  servers that want the accelerant without pulling in MSC4521's GF(2^256)
-  machinery)?
+  [Synergy with MSC4521](#synergy-with-msc4521-state-set-sketch-reconciliation)) gives an optional PinSketch-based path
+  for cheap state-level delta discovery after an accumulator mismatch. Is one sketch-based structure enough, or is there
+  still a case for IBLT or Merkle-search-tree alternatives (e.g. for servers that want the accelerant without pulling in
+  MSC4521's GF(2^256) machinery)?
 
 <!-- ## References -->
 
 [^1]:
-    **Bellare, M., & Micciancio, D. (1997).** _A New Paradigm for Collision-free
-    Hashing: Incrementality at Reduced Cost._ Advances in Cryptology — EUROCRYPT
-    '97. Lecture Notes in Computer Science, vol 1233. Springer, Berlin,
+    **Bellare, M., & Micciancio, D. (1997).** _A New Paradigm for Collision-free Hashing: Incrementality at Reduced
+    Cost._ Advances in Cryptology — EUROCRYPT '97. Lecture Notes in Computer Science, vol 1233. Springer, Berlin,
     Heidelberg. Available at: <https://doi.org/10.1007/3-540-69053-0_13>
 
 [^2]:
-    **Lewi, K., Kim, W., Maykov, I., & Weis, S. (2019).** _Securing Update
-    Propagation with Homomorphic Hashing._ IACR Cryptology ePrint Archive,
-    2019/227. Available at: <https://eprint.iacr.org/2019/227>
+    **Lewi, K., Kim, W., Maykov, I., & Weis, S. (2019).** _Securing Update Propagation with Homomorphic Hashing._ IACR
+    Cryptology ePrint Archive, 2019/227. Available at: <https://eprint.iacr.org/2019/227>
 
-[^0.e]:
-    Forum discussion and example commercial use case for an `LtHash16` function.
+[^0.e]: Forum discussion and example commercial use case for an `LtHash16` function.
 
-    _What shared state do ACS commitments cover? - App Development - Canton
-    Network Forum_
+    _What shared state do ACS commitments cover? - App Development - Canton Network Forum_
     <https://forum.canton.network/t/what-shared-state-do-acs-commitments-cover/5012>
 
-[^1.1.a]:
-    _Cryptographic_ here refers to standard collision-resistant, one-way hash
-    constructions.
+[^1.1.a]: _Cryptographic_ here refers to standard collision-resistant, one-way hash constructions.
 
 [^1.2.rust]:
     `rezzy/src/state/lthash.rs` at master · gamesguru/rezzy
@@ -924,7 +721,6 @@ not required to implement this proposal.
     <https://docs.digitalasset.com/operate/3.5/scaladoc/com/digitalasset/canton/crypto/LtHash16.html>
 
 [^4]:
-    **Micciancio, D. (2002).** _Generalized Compact Knapsacks, Cyclic Lattices,
-    and Efficient One-Way Functions._ Proceedings of the 43rd Annual IEEE
-    Symposium on Foundations of Computer Science (FOCS '02).
+    **Micciancio, D. (2002).** _Generalized Compact Knapsacks, Cyclic Lattices, and Efficient One-Way Functions._
+    Proceedings of the 43rd Annual IEEE Symposium on Foundations of Computer Science (FOCS '02).
     <https://cseweb.ucsd.edu/~daniele/papers/Cyclic.pdf>
