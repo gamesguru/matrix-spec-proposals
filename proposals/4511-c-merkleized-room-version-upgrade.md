@@ -179,9 +179,9 @@ For a room version with State DAGs, `prev_state_events` edges are additional
 state-predecessor relations and are included in the same set-union recurrence:
 
 $$
-C(E) = \bigcup_{P \in \operatorname{prevEvents}(E) \bigcup
-                 \operatorname{prevStateEvents}(E)}
-       \left(C(P) \cup \{P\}\right).
+C(E) = \bigcup_{E_P \in \text{causalPrevs}(E)} C(E_P) \cup \{E_P\},
+\quad \text{where} \qquad
+\text{causalPrevs}(E) := \text{prevEvents}(E) \cup \text{authEvents}(E) \cup \text{prevStateEvents}(E)
 $$
 
 The current event is excluded to avoid self-reference, allowing its event ID to
