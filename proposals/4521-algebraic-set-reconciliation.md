@@ -1,54 +1,57 @@
-# MSC4521: Sketch-based Set Reconciliation primitive
+# MSC4521: Sketch-based set reconciliation
 
-Gaps in federation today include lack of catch up and partition intolerance; it
-is a source of state drift and omissions/annoyances in timeline rendering.
+Federation has no good way to catch up after a gap. If two servers miss
+different events, they can drift apart and keep serving different views of a
+room. The repair paths are blunt: compare forward extremities, call
+`/get_missing_events`, or ask for the whole `/state_ids` map. That is expensive
+for a small difference and too coarse for routine reconciliation.
 
-This proposal defines a set reconciliation primitive for syncing small diffs. It
-also declares a set of core applications/capabilities leveraging the primitive.
+This proposal defines a set reconciliation primitive for small differences. Each
+side keeps a compact sketch of its set. Subtracting the two sketches recovers
+the symmetric difference, up to a capacity. The primitive is deliberately
+narrow: it tells a server which elements differ, not whether the transferred
+objects are valid. Consumers still verify everything by their normal rules.
 
-The MSC optimizes `/state_ids` endpoint calls during federated state res. It
-lays the ground work for real-time reconciliation, adds admin tooling for
-monitoring and diagnosing divergence, and enables more general "catch up" (e.g.,
-forward fills or a future EDU or receipt reconciling proposal).
+The main consumer is federated state resolution, where a server can avoid a full
+`/state_ids` call when the sketches already agree or differ by only a few IDs.
+The same primitive motivates a `/room_diff` admin tool, passive summaries on
+transactions, and future catch-up work such as forward fills, EDU
+reconciliation, and receipt reconciliation.
 
-The proposal defines a 256-bit Galois field over which "sketch" decoding occurs,
-the same size as today's eventIDs (256 bits, `base64url` unpadded). The full
-decoded, e.g. event-ID, digest is the sketch element; no 64-bit truncation is
-used for element identity. A spec-compliant library returns either the symmetric
-difference (missing IDs, and ones you have extra) or a `DecodeError`.
+Sketches live in a 256-bit Galois field, the same 256-bit width as a decoded
+event ID from room version 3 or later. The full decoded element digest is the
+sketch element; no 64-bit truncation is used for identity. A compliant decoder
+returns either the symmetric difference or one of the failure statuses defined
+under [Decode and verification](#decode-and-verification).
 
-In summary, the MSC defines a fast way to diff two sets below a critical
-capacity. Reconciling above this is perhaps a job for a Merkle-based sync. There
-are other federation/reliability concerns not addressed by this change, however
-it offers to greatly reduce cases of divergence and federation strain and allow
-for relatively quick...
-
-... there is nothing in this spec which forbids clients from advertising the
-64-bit or 256-bit capabilities. Client and server developers can collaborate on
-future assignments and features.
+Above a certain capacity this becomes a job for a Merkle-based sync or for DAG
+alignment. Within its capacity, the primitive is a cheap way to stop small
+omissions from turning into state drift.
 
 ## Scope
 
-One of the core changes shipped with the primitive is a new endpoint used
-actively only by admins (state res in general sends the sketches passively on
-transactions). The `/room_diff` endpoint not only shows events your server has
-that the other lacks (and vice versa), but it also proposes partitioning them
-into four parts: rejected, soft-failed, other outlier, and timeline. This
-information is now sharable and it is hoped to provide some usefulness to
-administrators. Potential leaks should be considered, although this endpoint in
-general should defer to visibility checks based on permissions and state at.
+The profile is `algebraic_v1.0.0`. It fixes the field, element bindings, sketch
+format, tree extraction, decoder outcomes, verification rules, and capacity
+limits. It does not standardize the internal root-finding algorithm: any decoder
+that produces the specified outcomes is conformant. Libraries remain free to
+optimize, while the wire format and failure behaviour stay interoperable.
 
-One of the challenges in implementing this MSC is defining start and endpoints
-(and agreeable topological orders, if not a linear population or flat set).
+The motivating active consumer is `/room_diff`, an administrative tool that
+reports the events each server has that the other lacks, split into rejected,
+soft-failed, other outlier, and timeline. This proposal does not define the
+endpoint itself; its HTTP shape belongs to a consuming protocol. State
+resolution can carry the 128-bit accumulator and count passively on transactions
+and request full sketches only when it decides to reconcile. A diagnostic
+endpoint like `/room_diff` exposes more than a normal room query, so its own
+design must defer to the same permission and state-at checks as other room
+endpoints.
 
-**NOTE:** As of 11/22/26, I'm not going into details about algorithm specifics.
-These will be added later as the business logic is reviewed and pieces are
-incrementally approved. Until that time, the spec is effectively what the
-library code and listed homeserver implementations do.
+Reconciliation also needs agreed start and end points. This profile handles that
+with a validated frame: both sides name the same binding, profile version, and
+population position before any sketch is compared. Without a frame match the
+sketches are meaningless, and the exchange aborts.
 
 ## Element hashing
-
-<!-- Edit marker. commit: f7a924d9f -->
 
 The profile operates over a set $S$ of opaque elements. Each element MUST be
 mapped to a canonical 32-byte digest via a cryptographic hash, or a fixed-length
@@ -461,16 +464,16 @@ each driving its own maximum trial count. The budget ceiling for a full pass is
 `STRATA_COUNT × single_call_work_ceiling(STRATUM_CAPACITY)` (e.g. 32 × 45,568 =
 1,458,176 in the reference implementation). Without a shared budget, each
 stratum implicitly draws its own work allowance, and a full pass could cost up
-to 32× the per-stratum ceiling. If the budget is exhausted before completing the
-tail search, the implementation MUST treat the estimate as provisional or
-saturated and treat the estimate as `null`, handled as below. Exhaustion alone
-is not grounds for direct extremity difference.
+to 32× the per-stratum ceiling. If the budget is exhausted before the tail
+search completes, the estimator MUST return `null`, the saturation result
+described above. Exhaustion alone is not grounds for direct extremity
+difference.
 
-In other words, the estimator emits a cardinality estimate for the symmetric
-difference; it does not itself emit a sketch capacity. The requester then
-applies this profile's provisioning rule to that estimate when choosing an
-initial root-sketch capacity. The estimator does not determine whether the
-comparison is correct, nor does it replace decoding or tree splitting.
+The estimator returns a cardinality estimate for the symmetric difference, not a
+sketch capacity. The requester applies this profile's provisioning rule to that
+estimate when choosing an initial root-sketch capacity. The estimator does not
+decide whether the comparison is correct, and it does not replace decoding or
+tree splitting.
 
 ## Decode and verification
 
@@ -809,6 +812,10 @@ meaningful only alongside the profile flag. A consumer MUST NOT start an
 exchange over a binding the peer has not advertised, and a peer that omits a
 binding flag is treated as not supporting that binding.
 
+Nothing here forbids an implementation from also advertising a separate 64-bit
+profile or another future profile. Those are independent capabilities; this
+revision defines only the 256-bit one.
+
 Dynamic tree extraction is part of `algebraic_v1.0.0` itself, not a separate
 `digest_type`: a server that supports `algebraic_v1.0.0` supports depth-0
 sketches and their recursive refinement under the same flag, since both use the
@@ -887,16 +894,17 @@ collisions require probabilistic tolerance or a secondary verification pass.
 `algebraic_v1.0.0`'s BCH-style decode is exact, and its 128-bit accumulator
 exists only for fault detection, not for element recovery.
 
-Note that while rejected for the `algebraic_v1.0.0` baseline due to size
-constraints or secondary decoding passes, IBLTs, Rateless IBLTs, and
-Bloom/Cuckoo-family filters remain entirely valid candidates for future
-`digest_type` profiles. The profile boundary defined in this MSC (frame, hash
-mapping, field, and decoder contract) is specifically designed to allow swapping
-in these structures should the ecosystem's performance requirements shift.
+These structures are rejected for the `algebraic_v1.0.0` baseline because of
+size constraints or a second decoding pass, not because they are bad fits for
+the problem. IBLTs, rateless IBLTs, and Bloom/Cuckoo-family filters remain valid
+candidates for a future `digest_type` profile. Such a profile would negotiate
+its own structure and wire format; the boundary here (frame, hash mapping, and
+decoder contract) is what keeps that future profile from having to redefine the
+surrounding exchange.
 
 ## Theoretical models
 
-The reconciliation mechanisms in this MSC use standard algebraic and
+The reconciliation mechanisms in this proposal use standard algebraic and
 combinatorial ideas. Implementations need only follow the wire format and decode
 contracts, but these analogies may help understand the protocol.
 
@@ -1045,12 +1053,11 @@ implemented three incompatible ways:
   size-9-or-smaller candidate set. Decoding downward from 31, the lowest stratum
   that decoded is $r = 1$ (stratum 0 failed), and the decoded tail (strata
   1..31) sums to $T = 0 \le k = 8$. The estimator MUST return
-  `{estimate: 18, low_confidence: true}` — i.e.
-  $\max(T, k+1) \cdot 2^r =
-  \max(0, 9) \cdot 2^1 = 18$ — not a literal
-  $T \cdot 2^r = 0$, and not `null`. The true $d$ here is exactly 9; the
-  estimate is a low-confidence sizing value, not a guaranteed over-estimate for
-  arbitrary hash outputs.
+  `{estimate: 18, low_confidence: true}`, because
+  $\max(T, k+1) \cdot 2^r = \max(0, 9) \cdot 2^1 = 18$. It must not return a
+  literal $T \cdot 2^r = 0$, and it must not return `null`. The true $d$ here is
+  exactly 9; the estimate is a low-confidence sizing value, not a guaranteed
+  over-estimate for arbitrary hash outputs.
 
 - **Saturation (`null`).** Constructing a genuine stratum-31 decode failure
   requires $d \gtrsim 9 \cdot 2^{31}$ elements sharing high-order structure,
@@ -1096,6 +1103,9 @@ contracts.
 
 ## Possible consumers
 
+- An administrative `/room_diff` endpoint, not specified here, that reports the
+  symmetric difference and partitions it into rejected, soft-failed, other
+  outlier, and timeline events.
 - MSC4242 (State DAGs) — over an index of state events.
 - MSC4500 (state accumulators) — over a room's resolved state map, via the
   [State-map binding](#state-map-binding) profile.
