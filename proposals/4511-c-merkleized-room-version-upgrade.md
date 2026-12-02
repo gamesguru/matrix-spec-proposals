@@ -70,9 +70,9 @@ ensures that authorship proofs do not inadvertently leak the full MXID: a prover
 can disclose just the `sender_domain` to verify signature entitlement without
 exposing the localpart.
 
-The hash algorithm is `BLAKE3` in its default hash mode with a 32-byte output;
-`BLAKE3(x)` below means that function applied to the byte string `x`. Each hash
-input is domain-separated:
+The hash algorithm is [BLAKE3][blake3-spec] in its default hash mode with a
+32-byte output; `BLAKE3(x)` below means that function applied to the byte string
+`x`. Each hash input is domain-separated:
 
 ```text
 leaf_hash =
@@ -1117,8 +1117,37 @@ event still apply exactly as in Part A.
   attributes.
 - [RFC 6962, Section 2.1](https://datatracker.ietf.org/doc/html/rfc6962#section-2.1)
   for the Merkle tree construction used by `event_header_root`.
+- [Laurie and Kasper, Revocation Transparency][laurie-kasper] for the sparse
+  Merkle tree: a fixed-depth tree over the full key space whose empty subtrees
+  have precomputable default hashes, the basis of the causal trie.
+- [Dahlberg, Pulls, and Peeters, Efficient Sparse Merkle Trees: Caching
+  Strategies and Secure (Non-)Membership Proofs][dahlberg-smt] for caching
+  sparse-tree nodes and for the security of non-membership proofs, which the
+  causal trie's non-inclusion proofs rely on.
+- [Ramabaja and Avdullahu, Compact Merkle Multiproofs][ramabaja-multiproof] and
+  [McDonald, Understanding Sparse Merkle Multiproofs][mcdonald-multiproof] as
+  prior art for the multiproof operation: sending shared siblings once and
+  deriving node positions from the queried leaves rather than per-hash indices.
+- [Wuille, `CPartialMerkleTree`][wuille-pmt] (Bitcoin) for a depth-first
+  partial-tree proof encoding with a hard size bound, and [Champine, multi-range
+  proofs][champine-multirange] (NebulousLabs `merkletree`) for decomposing key
+  ranges into aligned subtrees, relevant to the prefix-range operation.
+- [BLAKE3: one function, fast everywhere][blake3-spec] (O'Connor, Aumasson,
+  Neves, Wilcox-O'Hearn) for the hash function used by every MSC4511
+  construction, in its default hash mode with a 32-byte output.
 
 [polkadot-rfc-0078]:
   https://polkadot-fellows.github.io/RFCs/approved/0078-merkleized-metadata.html
 [crosby-wallach]:
   https://static.usenix.org/event/sec09/tech/full_papers/crosby.pdf
+[laurie-kasper]: https://www.links.org/files/RevocationTransparency.pdf
+[dahlberg-smt]: https://eprint.iacr.org/2016/683
+[ramabaja-multiproof]: https://arxiv.org/abs/2002.07648
+[mcdonald-multiproof]:
+  https://www.wealdtech.com/articles/understanding-sparse-merkle-multiproofs/
+[wuille-pmt]:
+  https://github.com/bitcoin/bitcoin/commit/4bedfa9223d38bbc322d19e28ca03417c216700b
+[champine-multirange]:
+  https://gitlab.com/NebulousLabs/merkletree/-/commit/bae5b547495f9dddbd4ddeecfdcb00cb89d99d76
+[blake3-spec]:
+  https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf
