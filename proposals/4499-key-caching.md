@@ -1,793 +1,827 @@
-# MSC4499: Strict server signing key caching and key ID uniqueness
+# MSC4499: Server signing key caching and key ID collision handling
 
-Because the specification lacks a strict caching contract, new homeserver
-implementations often attempt to be "helpful." Without explicit guidance,
-developers may design flexible caches that store multiple key bodies for a
-single key ID and perform verification either with the most recently observed
-key (last-wins) or the first one which works (trial verification).
+Reusing a signing key ID for a different public key breaks federation: Synapse uses last-write-wins, while Conduits keep
+the first body seen. Servers therefore disagree about the same event and room state. Some have used `ed25519:auto` or
+`ed25519:0`; a wiped database can also reset whatever counter the generator depended on. And when a new operator takes
+over a domain, they may not even know there was an old deployment or prior keys associated with their domain.
 
-While existing implementations such as Synapse effectively enforce a unique
-`(server_name, key_id)` constraint at the storage layer, this only guarantees
-one stored row per key ID, not which key body wins when a new observation
-conflicts with an existing one: Synapse's storage layer resolves such conflicts
-by last-write-wins (an upsert keyed on `(server_name, key_id)`), the opposite of
-the First Seen Wins rule this MSC introduces. The protocol itself remains
-underspecified and does not give clear guidance on this matter.
+This proposal says to keep each authenticated key body that is observed and try each eligible body when verifying event
+signatures. It also defines how notaries return retained history, how receivers handle missing evidence, and the order
+to evict keys when storage exceeds agreed bounds. It updates key caching and request syntax in the
+[Server-Server API](https://spec.matrix.org/v1.19/server-server-api/#retrieving-server-keys).
 
-This ambiguity leads to an annoying loophole where key collisions in the wild
-can cause room state divergence between servers, and introduces possible risks
-or undefined behaviors if attempting to gracefully handle them (by trial).
-
-This MSC standardizes signing key caching requirements, introduces a strict
-**First Seen Wins** rule for key IDs, and lays the groundwork for future work.
-
-This proposal deliberately rejects trial verification in favor of deterministic
-binding, even though that causes more visible failures when a server publishes
-conflicting material. Deterministic failure is preferable to receiver-specific
-verification behavior.
+A key ID is only a label; it does not prove identity. Reusing an ID for a different key body is a protocol violation.
+Keeping all keys allows verification despite that violation, but does not make reuse prudent.
 
 ## Proposal
 
-### Relationship to existing specification
+### Scope
 
-This MSC strengthens and supersedes the existing key caching and verification
-rules defined in the Matrix specification (specifically the
-[Server-Server API § Retrieving server keys](https://spec.matrix.org/v1.18/server-server-api/#retrieving-server-keys)
-and the notary query endpoint). In particular, this proposal upgrades the
-existing `SHOULD` caching guidance to `MUST`, formalizes the `valid_until_ts`
-7-day validity clamp as a cache constraint, and replaces ambiguous logic with a
-strict 1:1 key ID uniqueness paradigm and accompanying caching guidance.
+These rules apply to remote server signing keys obtained from `GET /_matrix/key/v2/server` or
+`POST /_matrix/key/v2/query`. They cover event signature verification and the caching needed for it. They do not change
+room authorization rules. They also specify which keys may authenticate an `X-Matrix` request; that
+request-authentication rule is below. When a previously excluded event becomes `Verified` and passes the room's
+authorization rules, receivers also recalculate affected state using the room version's existing authorization and state
+resolution rules, unchanged. This MSC adds no requirements for `m.federate: false` rooms.
 
-### Key caching requirements
+### Caching keys
 
-Servers MUST cache federated server signing keys procured from
-`/_matrix/key/v2/server` responses and `/_matrix/key/v2/query` notary responses.
-The following requirements apply to all signing algorithm types (`ed25519`, and
-any potential future signing algorithms, like `fn-dsa-512`).
+Homeservers MUST cache authenticated key responses. They MUST persist each retained body, its provenance (direct, via a
+notary, or both), its clamped `valid_until_ts`, and the greatest observed `expired_ts`. A retained body MUST be indexed
+by server name, key ID, and the SHA-256 digest of its decoded public-key bytes. A cache that can hold only one body per
+key ID is not conformant, because a key ID may map to several retained bodies.
 
-<!-- Read marker. -->
+For each retained payload, homeservers MUST persist its `verify_keys` and `old_verify_keys` maps, including each
+`old_verify_keys` entry's `expired_ts`, its clamped `valid_until_ts`, canonical payload digest as defined below,
+provenance, and most recent direct-fetch timestamp (if any). Implementations SHOULD persist the binding between each
+payload and the bodies it lists, including whether the listing is in `verify_keys` or `old_verify_keys`. Notaries MUST
+persist the complete origin-signed payloads required by [Notary queries](#notary-queries) for each body they retain.
+Non-notaries MAY persist complete admitted payloads instead of separate payload-selection metadata, but MUST persist
+each payload's clamped `valid_until_ts` and most recent direct-fetch timestamp alongside it.
 
-**Cache refresh lifetime.** Servers MUST cache key responses and SHOULD
-proactively refresh cached keys before their clamped `valid_until_ts` expiry
-(restricted to _at most_ 7 days from fetch) to avoid verification failures
-during key rotation windows. When a server re-fetches a key and receives the
-exact same key body it already has, this is a normal refresh; the server MUST
-simply update its cached `valid_until_ts` and `expired_ts` timestamps.
-Furthermore, servers MUST rely on their cache. They MUST NOT fetch origin keys
-for every inbound message or request if a valid key is already cached locally.
+A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched. Homeservers SHOULD
+refresh before that clamped deadline, for example halfway through its remaining validity window. For the same body,
+receivers keep the greatest clamped `valid_until_ts` observed. If a later response places a body in `old_verify_keys`,
+the receiver records its `expired_ts`.
 
-**Negative caching and backoff.** Servers MUST cache fetch failures. A dead or
-unreachable remote server can cause fetch storms if every inbound event or
-reference triggers a fresh network request. Servers MUST implement exponential
-backoff (e.g., starting at 1 minute, capping at 1 hour) per remote server for
-failed key fetches. Inbound federation demand whose authentication _requires_ a
-key fetch for a backoff-listed server SHOULD permit at most one immediate
-(rate-limited) fetch attempt per remote server per backoff interval, where the
-rate limit MUST NOT be looser than the current backoff interval itself (i.e.
-this escape valve MUST NOT be used to reconstruct a fetch frequency above what
-the backoff schedule already allows); all further demand arriving within that
-interval MUST fail fast against the negative cache rather than triggering its
-own probe. Without this per-interval limit, an attacker can relay junk
-purportedly signed by a dead server's name to induce one outbound probe per
-inbound request, defeating the backoff entirely. Implementations SHOULD coalesce
-concurrent outgoing key fetch requests for the same remote domain into a single
-active HTTP request to prevent network saturation. If that fetch succeeds and
-the request authenticates, servers SHOULD clear the backoff state.
+Homeservers MUST use cached keys rather than fetch on every event or request. They MUST cache fetch failures (in-memory
+is sufficient) and apply exponential backoff per remote server. Authentication demand MUST NOT trigger a retry before
+the current backoff delay elapses. Once it elapses, inbound demand MAY trigger one probe. While that probe is in flight,
+concurrent arrivals MAY coalesce onto it or fail fast, but MUST NOT start another outbound request. If the probe fails,
+the next backoff interval begins. Implementations SHOULD coalesce overlapping fetches. If they do, they MUST key the
+coalescing by both the target server and the route (direct or a specific notary). A notary batch may cover several
+targets, so target-only coalescing is insufficient. All waiters MUST observe the same terminal result, and one shared
+failure counts once toward backoff. A successful, authenticated fetch SHOULD clear backoff.
 
-Implementations SHOULD allow the minimum backoff floor to be shortened or
-otherwise overridden (e.g. via a test-only configuration hook) in test
-configurations, so conformance tests do not need to sleep for a full minute in
-order to observe backoff being enforced and later cleared.
+If an event signature fails against every retained candidate, or no retained body is eligible at the event timestamp,
+the receiver MUST seek more evidence. The second case includes a known key ID with no active body; it is `Unresolved`,
+not a signature failure. The receiver MUST try a direct fetch. If that does not make the signature verify, it MUST send
+a [historical query](#notary-queries) to at least one configured notary, if it has one. It MUST follow `next_batch`
+until the signature verifies, no pages remain, or a configured local bound is reached. These requests are subject to the
+negative-cache, backoff, and coalescing rules; a request delayed by backoff is deferred, not skipped. Until evidence
+arrives, the event keeps its `Unresolved` or `Failed` outcome. While the receiver retains such an event, it MUST retry
+on a backoff schedule, even without new inbound demand, for a bounded and configurable period. Failed `X-Matrix` request
+authentication MUST also trigger a fetch under the same negative-cache and backoff rules. When new evidence arrives,
+receivers MUST retry retained events that were `Unresolved` or `Failed` for that key.
 
-**Cache persistence.** Key caches SHOULD be persisted to durable storage (e.g.,
-database) rather than held only in memory. A server restart should not require
-re-fetching every remote server's keys from the network.
+Implementations SHOULD let tests shorten the minimum backoff interval so they can exercise retries without waiting for
+the production delay. A production backoff might start at one minute and grow to an hour.
 
-**Active key ceiling.** A single server-key response MUST NOT contain more than
-50 active keys in `verify_keys`. Such a payload MUST be rejected as malformed.
-Large historical key sets belong in `old_verify_keys`.
+A single payload MUST NOT contain more than 50 active keys in `verify_keys` or 3,000 retired keys in `old_verify_keys`.
+Receivers MUST reject a payload that exceeds either limit.
 
-**Retired key ceiling (per response).** A single server-key response MUST NOT
-contain more than 3,000 entries in `old_verify_keys`. Such a payload MUST be
-rejected as malformed. This mirrors the 3,000-entry storage ceiling defined
-under [Storage considerations](#storage-considerations) so that a conformant
-origin can always publish its full retainable retired-key set in one response,
-and so that a receiving server can bound parsing and hashing cost before
-allocating any database records, independent of the storage-layer eviction rule.
+### Accepting key responses
 
-**Notary internal indexing.** Notary servers act as massive aggregation points
-for federation keys. To prevent them from becoming distribution vectors for
-collisions, notaries MUST also enforce the First Seen Wins rule internally.
-However, to preserve a forensic trail of misconfigurations and anomalous event
-rejections, notary implementations SHOULD internally index observed key bodies
-by their full SHA-256 digest. This allows the notary to safely store historical
-collisions without database constraint violations, even if it only serves the
-"first seen" key via the active API. Because `/_matrix/key/v2/server` and
-`/_matrix/key/v2/query` responses are self-signed by the origin over the entire
-payload, a notary MUST NOT satisfy this by locally patching a colliding response
-to substitute the first-seen key body: mutating `verify_keys` or
-`old_verify_keys` invalidates the origin's `signatures` entry for that payload,
-so a patched response fails verification for any downstream client checking the
-origin's own signature, regardless of any additional signature the notary itself
-appends. Implementations instead satisfy this requirement by declining to update
-their served cache entry for that origin when a fetch contains a rejected
-collision, continuing to serve the last self-signed payload consistent with the
-bindings they actually accepted. This also familiarizes developers with the
-inescapable future where key _bodies_ (values as opposed to IDs) become close to
-~1 KB (prohibitively large for a "unique identifier" in a relational database).
-This forensic index is an implementation-private log of rejected material; it is
-not part of the notary's served binding set and is therefore outside the scope
-of, and not bounded by, the 3,000-key retention ceiling described under
-[Storage considerations](#storage-considerations), which governs only the
-bindings a notary actively serves.
+A key response is usable only when all of the following are true:
 
-**Notary fallback (two-tier binding).** When a required signing key is not
-present in the local cache, servers typically query a configured notary server
-(`/_matrix/key/v2/query`). Because a notary is a relay, a direct fetch over
-validated TLS to the actual server name (`/_matrix/key/v2/server`) provides
-strictly stronger cryptographic proof of ownership.
+1. Valid JSON, with no duplicate member names within any JSON object. Receivers MUST detect duplicates in the raw JSON
+   before ordinary parsing.
+2. `server_name` matches the requested server; key IDs at most 255 UTF-8 bytes; it contains at least one active key.
+3. A key ID maps to at most one key body within the payload (across both `verify_keys` and `old_verify_keys`).
+4. Every entry in `verify_keys` has a valid origin self-signature, checked against that key's listed body.
+   `old_verify_keys` entries are covered by the origin-signed payload but do not prove private key possession.
+5. For a direct fetch, federation transport authenticates the endpoint for the requested server name. For a notary
+   response, the notary signature is valid and the origin-signed payload is preserved unchanged.
 
-To prevent a malicious or compromised notary from permanently calcifying a
-poisoned key binding, bindings first observed via a notary are **provisional**.
-They are used normally for verification, but if a subsequent _direct_ fetch from
-the origin server yields a key body that conflicts with the provisional binding,
-the direct fetch MUST override the provisional one, unless the provisional key
-has already expired or been retired. The server updates its cache to the
-direct-observed key body and MUST log the collision loudly. The server SHOULD
-log which events (or at minimum which rooms/time window) were verified under the
-displaced binding, and MAY re-verify recent events. Bindings observed directly
-from the origin server are **permanent** (see below). Servers MUST NOT treat
-notary unavailability as a verification success. A provisional binding MUST NOT
-be overridden if its cached `valid_until_ts` has passed, or if it was learned
-from `old_verify_keys` with a past `expired_ts`.
+Values in `verify_keys`, `old_verify_keys`, and event `signatures` use standard base64 (`+` and `/`). Receivers MUST
+accept both padded and unpadded input, decode to bytes before comparing bodies or verifying signatures, and treat the
+decoded bytes as authoritative. Padding and non-zero trailing bits do not create a distinct body or signature; input
+that decodes to the same bytes is equivalent. Receivers MUST reject input that does not decode to the required length
+(32 bytes for an Ed25519 key body, 64 for an Ed25519 signature) and MUST NOT accept the URL-safe alphabet for those
+fields. Shared test vectors MUST cover padded, unpadded, and non-canonical spellings.
 
-**Binding promotion.** A provisional (notary-observed) binding becomes permanent
-the first time a direct fetch from the origin confirms the same key body.
-Servers SHOULD attempt a prompt direct fetch after learning any binding via a
-notary, to promote the binding and close the provisional window. Once permanent,
-the binding is subject to the standard First Seen Wins rule: a later direct
-fetch presenting a different key body for the same key ID is a collision and
-MUST be rejected and logged. Direct-versus-direct conflicts are always resolved
-by First Seen Wins; the two-tier rule applies only to the notary-versus-direct
-case. Notary-versus-notary conflicts (or the same notary at two different times)
-are also resolved by First Seen Wins among provisional observations. A
-freshness-driven re-fetch MUST NOT become a side channel for overriding First
-Seen Wins: if a server queries a notary with `minimum_valid_until_ts` to force
-an upstream refresh and the notary's re-fetch of the origin yields key material
-for the same key ID that conflicts with a binding the notary already holds, the
-notary MUST reject the new key as a collision rather than serving it as an
-update. Symmetrically, from the querying client's perspective, a notary response
-returned to satisfy `minimum_valid_until_ts` is still an ordinary provisional
-observation subject to the rules above; requesting fresher validity confers no
-override authority over an existing binding.
+A payload that fails validation is not evidence that the origin has no key. When a notary response contains several
+payloads, a malformed payload MUST NOT prevent valid payloads in the same response from being processed.
 
-### Key ID uniqueness requirement
+Operators may block a specific key body for an origin. Receivers MUST omit a blocked body from the admitted set; other
+valid bodies in the same payload remain admissible. A blocked body MUST NOT be admitted again from a later response. A
+relayed event, state response, or bare key supplied by another server does not add key evidence.
 
-A key ID (`algorithm:key_id`) MUST map to exactly one public key body for a
-given remote server. This is a strict, permanent 1:1 binding. The purpose of a
-key ID is to provide an unambiguous reference from a signature entry to a
-specific cryptographic key; allowing multiple key bodies under the same ID
-defeats this purpose.
+### Collisions and retained bodies
 
-**Permanent binding.** The cryptographic binding between a key ID and its public
-key body is a **permanent record**, not a cache entry. This permanence governs
-_key-body identity_ only; it does not alter the validity-window semantics (e.g.,
-event signatures are still verified against the key's validity at the event's
-`origin_server_ts`, and federation requests still require a currently valid
-key). While `valid_until_ts` dictates when a server should refresh the
-`/_matrix/key/v2/server` endpoint, the observed association between a key ID and
-its key body MUST NOT be purged from the server's key database when
-`valid_until_ts` expires. Purging this binding would leave the server naive to
-future collisions and blindly accepting colliding key bodies.
+A key body is identified by the server name, algorithm, key ID, and decoded public-key bytes. Different base64 spellings
+of the same decoded bytes, including padding and non-zero trailing bits, are the same body. The SHA-256 digest of the
+decoded bytes is the body's storage identity: a key ID is a label that may map to several bodies, and implementations
+MUST index bodies by `(server_name, key_id, body_digest)`. The digest is also used for logging and operator actions.
 
-**Collision detection.** If a server observes a key response (whether fetched
-directly via `/_matrix/key/v2/server` or via a `/_matrix/key/v2/query` notary)
-from a remote server where a key ID that was previously associated with public
-key `A` is now associated with a different public key `B`, the receiving server:
+When an authenticated payload presents a different body under a key ID already seen, receivers MUST retain both bodies,
+subject to the storage limits below. They MUST NOT choose a winner based on arrival order or whether the response came
+directly or through a notary. For each body, receivers track:
 
-1. **MUST retain the previously observed key.** The original key body remains
-   authoritative for that key ID, unless the existing binding is provisional and
-   the new observation is a direct fetch, in which case the two-tier override
-   rule applies (see Notary fallback). In all other cases, the conflicting
-   response MUST NOT replace it.
-2. **SHOULD log the collision.** It helps forensically to log the key ID
-   collision at warning level, including the remote server name, the key ID, and
-   the SHA-256 fingerprints of both the cached and conflicting public keys. This
-   alerts the operator to a potential misconfiguration or compromise on the
-   remote server and may aid in community forensic or reconciliation efforts.
-3. **MUST NOT perform trial verification.** The server SHOULD NOT cache multiple
-   key bodies under the same key ID and MUST NOT attempt extra signature
-   verification other than against the single bound key body. Notaries are the
-   exception: they may index historical bodies internally for forensics, as
-   described above. See [Security considerations](#security-considerations) for
-   the vulnerabilities and general annoyances this would introduce.
+- the greatest clamped `valid_until_ts` from payloads listing it in `verify_keys`;
+- the greatest `expired_ts` from payloads listing it in `old_verify_keys`;
+- whether it was seen directly, through a notary, or both; and
+- whether it is event-backed by retained validated history.
 
-**Intra-payload rejection.** A single key response payload MUST NOT contain
-multiple different public key bodies for the same key ID (e.g., across
-`verify_keys` and `old_verify_keys`, or duplicated within the same dictionary).
-The same key body appearing under one key ID in both `verify_keys` and
-`old_verify_keys` is legal. If a receiving server detects a key ID collision
-within a single HTTP response, the entire response MUST be rejected as
-malformed.
+Implementations SHOULD log a collision with the server name, key ID, and both body digests. If a body outside the
+current payload verifies an event, they SHOULD log the event ID, room ID, and verifying digest.
 
-If a notary rejects an upstream key response as malformed, it MUST omit that
-response from the `server_keys` array but MAY continue serving other valid
-entries in the batch. Furthermore, implementations MUST reject key response
-payloads containing duplicate keys within a single JSON object, at any depth,
-anywhere in the response document (not only within `verify_keys` or
-`old_verify_keys`). This rejection applies to the raw received bytes before any
-canonicalization: the Matrix specification's Canonical JSON appendix defines
-canonical form for JSON a server itself produces, but per RFC 8259, JSON
-documents received over the wire may legally contain duplicate object members
-with implementation-defined (and commonly silently-deduplicating) parser
-behavior. A duplicate key ID across `verify_keys` and `old_verify_keys` — or
-duplicated within the same dictionary — is exactly this ambiguity, which is why
-it must be checked against the raw response rather than assumed already illegal
-by the wire format.
+The canonical payload digest is the SHA-256 digest of canonical JSON with `signatures` and `unsigned` removed. It is the
+identity of a retained payload: deduplication, pagination cursors, and payload tie-breaking use this 32-byte raw digest
+(ordered bytewise ascending), not the key ID. The current payload is the admitted payload with the greatest clamped
+`valid_until_ts`; ties go to direct provenance, then the lowest canonical payload digest. This choice is only for
+retention ranking and efficiency. It does not choose which key may verify an event. A body is direct if it has appeared
+in a direct fetch, and notary-only otherwise. If a direct fetch later returns the same body, promote it to direct.
+Receivers SHOULD try a direct fetch after learning a body from a notary, without delaying the current verification.
 
-**First Seen Wins.** The collision detection rule follows a strict **First Seen
-Wins** policy. The first public key body observed for a given
-`(server_name, algorithm, key_id)` tuple (whether found in `verify_keys` or
-`old_verify_keys`) is the permanent binding. This rule becomes less relevant in
-the future, once key IDs are reduced to collision-resistant canonical checksums
-of the key body (rather than admin-supplied near arbitrary strings).
+A body absent from the current payload is treated as retired for storage ranking. That inference does not set an
+`expired_ts`, say when the key stopped being used, or bound event verification. A newer payload that omits a key does
+not prove that the key is safe to discard. Notaries and receivers may still evict it under the storage limits; eviction
+can remove the only retained copy of the origin-signed payload, leaving old events unverifiable to peers that never
+cached it.
 
-**Local impact.** The First Seen Wins rule causes a **localized DAG divergence**
-for the misconfigured server: peers that cached the original key will reject new
-events from the server (signature verification fails against the wrong key
-body), while peers that never cached the original key will accept them. This is
-an unavoidable consequence of out-of-band key resolution — different servers
-observe different key states at different times. This MSC does not and _cannot_
-eliminate this divergence, because key fetching is not part of the room DAG
-mainline. What this MSC does is make the divergence **deterministic, documented,
-and intentional**: it prioritizes strict cryptographic integrity over silently
-corrupting historical verification. While this unavoidably leaves affected peers
-with a split-brain view of the room (requiring manual cache eviction or state
-resets to recover) if the origin server is not fixed, it creates an immediate,
-visible failure that forces the misconfigured administrator to correct their
-setup. Eliminating this collateral damage entirely requires a new room version
-mandating Content-Addressed Key IDs, which is deferred to a future MSC (see
-[Future considerations](#future-considerations)).
+A single payload with conflicting bodies under one key ID is malformed. Separate origin-signed payloads in a historical
+notary response may contain different bodies under that ID. If the same body appears in both `verify_keys` and
+`old_verify_keys`, the `expired_ts` applies; its active listing does not remove the retirement bound.
 
-### Key rotation procedure
+### Notary queries
 
-When a server rotates its signing key, the administrator MUST:
+Notaries MUST return complete origin-signed payloads without merging or editing them, apart from adding the notary's own
+signature. In particular, they MUST NOT rewrite key maps or invent `expired_ts` values. When a fetch finds a body that
+conflicts with one already retained, the notary MUST retain both bodies and at least one complete signed payload for
+each, subject to storage limits. This applies to observations from the time the rule is deployed; it cannot restore
+payloads that a notary already discarded.
 
-1. **Generate a new key with a new, unique key ID.** For example, rotating from
-   `ed25519:1` to `ed25519:2`, or from `fn-dsa-512:pqc0` to `fn-dsa-512:pqc1`.
-2. **Retire the old key.** The old key MUST appear in the `old_verify_keys`
-   section of the `/_matrix/key/v2/server` response with an appropriate
-   `expired_ts` timestamp.
-3. **Publish the new key.** The new key appears in `verify_keys` with the new
-   key ID.
+For an ordinary query that names key IDs, a notary returns at most one payload per requested ID. It chooses among
+retained payloads that list a retained body for that ID, preferring the qualifying payload with the greatest
+`valid_until_ts`, then the lowest canonical payload digest. An empty criteria object for a named key ID (`{}`) does not
+change this selection. If the server's key-ID map is empty (no IDs were requested), the notary returns its
+`current_payload`; if none is retained with `valid_until_ts` at or after the current time, it SHOULD fetch a fresh
+payload. If selections for different IDs produce payloads that disagree about a shared key ID, the notary processes
+distinct payloads by descending `valid_until_ts`, then the canonical payload digest defined in
+[Collisions and retained bodies](#collisions-and-retained-bodies) in bytewise ascending order, and omits any payload
+that conflicts with one already selected. If the requester sets `minimum_valid_until_ts`, the notary SHOULD fetch a
+payload that meets it. If omitted, the notary uses the current time. If it cannot meet the requested time, it MAY return
+the best retained payload that meets the key-ID criteria or omit the server. It MUST NOT alter a signed payload to meet
+the requested lifetime. An omitted entry means missing evidence, not “this server has no keys.”
 
-Reusing a key ID with a different key body is a **protocol violation**. This
-most commonly occurs when an administrator wipes a server's database,
-regenerates signing keys, but leaves the server configuration set to the same
-key ID (e.g., the default `ed25519:auto`). This is not a hypothetical: Synapse
-defaulted every new installation to the literal key ID `auto` until a 2016 fix
-introduced a randomized suffix, and any deployment whose signing key file was
-generated before then, or was later restored from a backup or template predating
-the fix, still carries it today — a real, non-trivial population of servers in
-current federation, not merely an illustrative example.
+A requester may ask for retained history by adding either `"tk.nutra.msc4499.include_historical"` (the unstable name) or
+`"include_historical"` (the stable name) to a key ID's query criteria. A request MAY include both names only when their
+Boolean values agree; a notary MUST reject conflicting values with HTTP 400 and `M_INVALID_PARAM`. For each retained
+body under a historically queried key ID, a supporting notary MUST include the ordinary payload (if any) and each of the
+following retained anchor payloads when available:
 
-If this happens, administrators must rotate to a fresh key ID immediately. They
-should further take efforts to correct membership or state drifts that occurred
-during the period when an invalid, duplicated key was used to sign PDUs.
+- the retained payload with the greatest `valid_until_ts` that listed the body in `verify_keys` (if any); and
+- the retained payload with the greatest `expired_ts` that listed it in `old_verify_keys` (if any).
 
-### Admin startup guardrails
+These selections are a minimum coverage requirement (one or two distinct payloads per body depending on whether both
+listings exist and differ), not a per-body maximum: a notary MAY return additional distinct retained payloads for that
+key ID. It MUST NOT merge or edit payloads, and MUST deduplicate by canonical payload digest. For each server (ordered
+by `server_name` bytewise ascending), it orders the ordinary payload first, then any remaining anchor payloads above,
+and finally any additional historical payloads, breaking ties within the anchor and additional groups by descending
+`valid_until_ts`, then raw 32-byte canonical payload digest in bytewise ascending order.
 
-Homeserver implementations SHOULD detect key ID reuse at startup. If the
-server's configured signing key has a different key body than what was
-previously persisted for that key ID, the server MUST refuse to start and emit a
-clear error message instructing the administrator to either restore the original
-key or assign a new key ID. This prevents the misconfiguration from propagating
-to the federation in the first place. Ideally the server should also check for
-pre-existing keys under that ID with its configured notaries (but if they abide
-by the paragraph below, this is a largely unnecessary precaution).
+A historical response MUST be bounded by one limit across all servers and key IDs in the response, rather than by a
+fixed count per body. The default and RECOMMENDED maximum is 50 payloads. A requester MAY set `historical_limit` (or
+`"tk.nutra.msc4499.historical_limit"`) on criteria with `include_historical: true`. A notary MUST reject
+`historical_limit` or `historical_from` when `include_historical` is not `true`, and MUST reject a non-integer, Boolean,
+or non-positive `historical_limit` (or one exceeding $2^{53} - 1$) with HTTP 400 and `M_INVALID_PARAM`; it MAY cap a
+larger value at its own maximum. When several criteria across the request specify `historical_limit`, the smallest
+requested value applies to the response. If qualifying payloads remain unreturned for one or more servers after filling
+a page, the notary MUST include a top-level `next_batch` object (or `"tk.nutra.msc4499.next_batch"` when unstable
+request fields were used) mapping only each incomplete server name to a non-empty opaque string cursor, and MUST omit
+`next_batch` when no payloads remain. A requester resumes by setting `historical_from` (or
+`"tk.nutra.msc4499.historical_from"`) to that cursor on every historical criterion for that server; a notary MUST reject
+non-string, empty, conflicting, stale, or unknown cursors (or a cursor omitted on another historical criterion for that
+server) with HTTP 400 and `M_INVALID_PARAM`. Across all pages, the notary MUST return every available anchor payload for
+every retained body selected by the request. Requesters MUST authenticate each payload independently. An expired
+response may still prove that a key was valid for an event's historical timestamp. Older notaries may ignore the unknown
+query fields; if one explicitly rejects them, the requester MAY retry once without them, though that retry provides no
+historical evidence.
 
-Because local startup guardrails cannot detect collisions if the server's
-database has been entirely wiped (the most common cause of key ID reuse),
-homeserver implementations SHOULD ensure that default key ID generation
-incorporates a timestamp or high-entropy component (e.g., `ed25519:a7B_93k`
-rather than the default `ed25519:auto` or `ed25519:1`). This ensures that if an
-administrator regenerates keys after a total state loss, a novel key ID is
-structurally guaranteed. It also protects against a new server owner unwittingly
-re-registering under a domain which formerly ran a Conduit server.
+If an upstream payload is malformed, the notary MUST still return HTTP 200 for the query and omit only that payload. It
+may return other valid payloads in the same batch. An empty result or missing historical payload is missing evidence,
+not proof that the origin has no keys. Requesters MUST negative-cache that failure and apply backoff; HTTP 200 does not
+make an empty result a successful key resolution.
 
-This is the most effective mitigation because it eliminates the root cause: it
-all but certainly stops the bad key from ever being published and sidesteps the
-federation-wide collision detection and localized divergence entirely.
+### Event and request verification
 
-### Recovery from key loss
+For an event signed by a server with key ID `algorithm:key_id` at timestamp `T = origin_server_ts`, receivers MUST try
+every retained body for that server and ID that is eligible at `T`. The signature verifies if any eligible body
+validates it. Candidate order MUST NOT change the result. Implementations SHOULD try a body in the current payload first
+for efficiency and stop after a valid signature.
 
-If a remote server has irrecoverably lost its private signing key (e.g.,
-unrecoverable database failure without backup):
+A body's eligibility depends on whether it has an observed `expired_ts` and on the room version:
 
-1. **The administrator MUST generate a new key with a new key ID.**
-2. **If the public key material is still known** (e.g., from backups, logs, or
-   cached by peers), the lost key SHOULD be published in `old_verify_keys` with
-   `expired_ts` set to the approximate time of loss. Peers that never
-   independently observed this key as active will treat the entry as
-   **uncorroborated** (see [Storage considerations](#storage-considerations)):
-   it is still retained for historical PDU verification, but sits at the bottom
-   of the retention order under the eviction ceiling. A peer's binding becomes
-   corroborated only through that peer's own prior observation of the key as
-   active (for example, if its own notary fallback happened to relay this key
-   while it was still genuinely active elsewhere, before the loss), or through
-   an explicit local operator action grounded in independently verified evidence
-   — never by asking a notary to vouch for the retirement after the fact, which
-   no implementation may treat as corroboration.
-3. **If the public key material is completely lost**, the administrator must
-   accept that historical events signed by the lost key may fail verification on
-   servers that never cached it. By design there is no protocol-level recovery
-   for this scenario.
+- If the body has `expired_ts`, it is usable when `T <= expired_ts`. It is unusable when `T > expired_ts`. This bound
+  applies to the event timestamp, even if verification happens later. `valid_until_ts` does not replace this retirement
+  bound.
+- For an unretired body in room versions 5 and later, the receiver needs an admitted payload listing that exact body in
+  `verify_keys` with `valid_until_ts >= T`. If it has no such payload, it MUST refresh before accepting the signature.
+  If no covering payload can be obtained, the signer is `Unresolved`.
+- In room versions 1-4, `valid_until_ts` is not a cutoff for an unretired key.
 
-The protocol does not provide an automated recovery mechanism for key ID
-collisions. Under the current constraints, it is best for the federation to
-surface the misconfiguration as a visible failure — forcing the administrator to
-discover and fix the error — than to bake dangerous trial verification logic or
-other accommodations into homeservers to quietly allow administrative mistakes.
+Both comparisons are inclusive and use integer milliseconds. A surprising `expired_ts` is still applied as signed;
+implementations MAY log it but MUST NOT reject it just because it is unusual or later than `valid_until_ts`. If
+authenticated payloads give the same body different `expired_ts` values, receivers MUST keep the greatest value. Once
+observed, an `expired_ts` cannot be cleared by later listing that body as active; rotation must use a new key ID.
 
-**Manual cache eviction.** Because the First Seen Wins policy permanently binds
-a key ID, a successful TOFU poisoning attack (or serious remote
-misconfiguration) will result in permanent federation failure with that server.
-To allow recovery, homeserver implementations MUST provide an administrative
-mechanism (e.g., an admin API or CLI interface) to manually evict cached
-key-body bindings for a specific remote server name, allowing a human operator
-to break the binding and re-initiate TOFU.
+Request authentication is separate. An `X-Matrix` request is authenticated at receipt against the origin's live keyset,
+not by trying historical bodies. Among admitted payloads for that origin whose clamped `valid_until_ts` is greater than
+or equal to the receiver's current time, select the live payload as follows: if any were fetched directly from the
+origin, choose the one most recently fetched directly (breaking ties by greatest clamped `valid_until_ts`, then lowest
+canonical payload digest defined above); otherwise choose the unexpired notary-admitted payload with the greatest
+clamped `valid_until_ts` (breaking ties by that digest). Only the body mapped to the request's `key_id` in the live
+payload's `verify_keys` may authenticate the request, and only if any observed `expired_ts` for that body has not passed
+(`now <= expired_ts`). Bodies from superseded payloads and bodies known only from `old_verify_keys` MUST NOT
+authenticate requests. If there is no live payload, the `key_id` is absent from its `verify_keys`, or the signature
+fails, the receiver MUST refresh keys under the negative-cache, backoff, and coalescing rules: try a direct fetch first,
+and if that fails while no unexpired direct payload is held, query a configured notary without `include_historical`,
+then re-evaluate against the resulting live payload.
 
-This manual eviction MUST be logged loudly by the homeserver, including both the
-server name and the fingerprints of the evicted keys. This is an intentionally
-manual, operator-gated ability to perform cache merges or manual overrides. It
-must not be automated or triggered via inbound/outbound federation traffic; room
-ACLs and other federation-visible mechanisms MUST NOT be able to force eviction
-or bypass First Seen Wins. This includes any third-party forensic or attestation
-evidence about a key binding, however cryptographically strong — for example, a
-cross-server equivocation proof a future proposal might define. Such evidence
-remains advisory and MUST NOT automatically trigger eviction, rebinding, or any
-other deviation from First Seen Wins on a receiving server. It may inform the
-human operator who decides whether to invoke this manual mechanism; it must
-never invoke it by itself.
+The required event signers depend on the room version: the origin, the event-ID domain in room versions 1 and 2, and any
+restricted-join authorizer.
 
-### Historical event verification
+Each event's signature outcome is one of:
 
-Cached keys, including keys retired to `old_verify_keys`, MUST be retained for
-historical PDU verification. An event signed by `algorithm:key_id` at time `T`
-(where `T` is the event's `origin_server_ts`) is valid if and only if: (1) `T`
-falls within the key's validity window (i.e., `T` is less than the key's
-`expired_ts` if present, and `T` is less than the `valid_until_ts` asserted when
-the key was active), and (2) the event signature cryptographically validates.
-The 7-day cache validity clamp restricts the window in which the key is
-authorized to sign new events, but does not invalidate historically signed
-events when verifying them years later.
+- **Invalid:** a required signature is missing or malformed. There is no usable signature for key evidence to verify.
+- **Verified:** every required signer has an eligible body that validates its signature.
+- **Unresolved:** at least one signer has no eligible body, or required freshness evidence could not be fetched.
+- **Failed:** every signer has candidates, but at least one required signature fails against all of them.
 
-Servers MUST sanity-check `expired_ts` values in `old_verify_keys`. A future
-`expired_ts` (beyond a 5-minute clock-skew allowance) MUST be treated as
-malformed for that specific key entry, but MUST NOT poison the rest of the
-response payload. This should be uncommon, but servers must not use the key in
-this case.
+If one signer's signature fails but another required signer has no candidates, the event is `Unresolved`: the missing
+key may still validate its signature.
 
-**`expired_ts` is first-assignment-wins, like the key body it retires.** A key
-observed active with no `expired_ts` yet, later republished in `old_verify_keys`
-with its first `expired_ts`, is ordinary retirement — this is the expected
-lifecycle (see [Cache refresh lifetime](#key-caching-requirements)) and MUST be
-applied prospectively without comment. The rule applies only once an
-`expired_ts` has actually been observed: that first-observed value is then the
-binding's retirement timestamp, permanently, the same way the key body itself is
-permanent. A later observation asserting a _different_ `expired_ts` for the same
-key ID — earlier **or** later — MUST be logged as suspicious and MUST NOT
-replace the first-observed value, for eviction ordering or for any future
-verification. Earlier values would retroactively fail already-accepted PDUs,
-forcing a state reset over pure metadata with no dispute about the event or the
-key's ownership; later values would widen the window a holder of that
-compromised retired key can backdate forgeries into (see
-[Stolen retired keys and backdated forgeries](#security-considerations)), so
-neither direction is benign. This is distinct from the provisional-binding
-override above, where a direct fetch replacing a _conflicting key body_ MAY
-prompt re-verification of recent events — that path corrects which key was ever
-legitimate; this rule instead governs metadata churn on a key body that was
-never in question, and requires no per-PDU reliance bookkeeping beyond simply
-never re-verifying an already-accepted PDU against a later-observed
-`expired_ts`. Because this binding is per-receiver and local, a peer that first
-observes the changed `expired_ts` (e.g., one joining or refreshing after the
-change) may still reach a different verdict than one that locked in the original
-value earlier — the same cross-peer divergence already accepted for key-body
-First Seen Wins (see
-[Localized DAG divergence is unavoidable](#potential-issues)), just triggered by
-validity-window metadata instead of key-body identity.
+`Unresolved` and `Failed` are not final rejection decisions. A receiver MUST NOT permanently reject an event or its
+dependants solely for either result. It MUST re-evaluate retained events when new evidence arrives. A `Failed` event MAY
+be dropped locally, but MUST be fully checked again if presented later.
 
-The strict key ID uniqueness requirement ensures that this lookup is always
-unambiguous: for any `(server_name, algorithm, key_id)` tuple, there is at most
-one public key body, and its validity window is well-defined. This permanent
-binding also acts as a forensic asset post-compromise: you can definitively
-prove which specific key body signed what event, and when.
+A state set, state response, auth chain, or later event that names an unverified event (`Invalid`, `Unresolved`, or
+`Failed`) is not evidence that the event is valid and MUST NOT cause the receiver to accept it. Such a reference MUST
+NOT, by itself, abort state resolution, backfill, or ancestor-closure and state-difference computation: treat the
+unverified event as absent for that computation, contributing no auth ancestors or state value, and synthesizing no auth
+edge, key binding, or substitute state event. Implementations SHOULD log the room ID, event ID, and reason at warning
+level, rate-limited per `(room_id, event_id)` pair.
 
-This MSC deliberately does not put collision handling into room version auth
-rules. Key ID collisions are local observations from out-of-band HTTP key
-fetching, not facts carried by the event JSON. Encoding them into auth rules
-would make the split-brain permanent: old peers with the old key cached would
-reject, new peers seeing only the replacement key would accept, and both would
-believe they were following the room version.
+A later event whose authorization requires the unverified event MUST NOT be accepted until that auth event is available,
+`Verified`, and passes the room's auth rules. If the auth event is `Unresolved` or `Failed`, the later event MUST NOT be
+permanently rejected solely for that reason: any retained copy MUST be retried when new evidence arrives, and a dropped
+event MUST be fully checked again if presented later. Missing auth data for an event already accepted is a separate
+local error.
+
+Implementations that cache permanent rejections by event ID MUST exempt `Failed` events, so new evidence or a later
+presentation can trigger a fresh verification.
+
+### State after a verdict changes
+
+When the outcome of a retained event, or of an event presented again, changes to `Verified`, the receiver MUST apply the
+room's authorization rules to it. If it passes, the receiver MUST recalculate any retained state that was computed with
+the event treated as absent, including state derived from that result and the room's current state. Implementations
+SHOULD retain enough dependency information to identify the affected state. If they cannot identify it, they MUST
+recalculate the room's current state without reusing any saved state that might have been computed with the event
+treated as absent, rebuilding that state from retained events. If the retained data is insufficient to do so, the
+receiver MAY be unable to repair current or historical state, and SHOULD log a warning. Recalculation MAY be
+asynchronous. It uses the room version's existing authorization and state resolution rules. Recalculation does not merge
+events or add a new tie-break; it applies the room's existing state resolution, so exactly one value prevails for each
+state key. The result SHOULD match what the receiver would have computed had the event been `Verified` from the start,
+given otherwise identical inputs. It can differ where the receiver made other acceptance decisions in the meantime.
+Recalculation can change which event supplies a value in room state. It does not revoke the acceptance of any event.
+
+Given the same complete set of retained payloads, signature verification MUST produce the same result regardless of
+payload arrival order, direct or notary source, or process restart. Adding a key body may move an event from
+`Unresolved` or `Failed` to `Verified`, but not the reverse. The exception is when a receiver accepts an event before
+later learning an `expired_ts` that makes its signing body ineligible: the receiver MUST NOT revoke that acceptance,
+while a receiver that learned the `expired_ts` first MUST treat the body as ineligible. Thus the same final evidence can
+still leave different acceptance histories. Learning an `expired_ts` may make a body ineligible for events after that
+time. These guarantees depend on retaining the same evidence; storage limits can cause different servers to reach
+different outcomes. That is a difference in available evidence, not a difference in verification policy.
+
+Given the same accepted event set, admitted key evidence, event inputs, and local operator overrides, servers SHOULD
+derive the same room state after the recalculation above, using the room version's existing authorization and state
+resolution rules. This proposal does not guarantee that servers obtain or retain the same key evidence, or that they
+reach the same room state. Servers can still differ because of late-learned `expired_ts` values and the resulting
+acceptance histories, missing events, local overrides, or differences in authorization or state resolution.
+
+For an offline archive or a database tool, a network call may not be possible. If a room version requires
+`valid_until_ts` and no cached payload covers `T`, the verifier SHOULD still check the signature against the retained
+body. A valid signature may be recorded as `verified_without_fresh_validity_response`; that result is tentative (not
+full protocol verification) and does not make the body event-backed. A failed signature in a stale-cache case remains
+**unverified**. This exception does NOT change the `expired_ts` cutoff: a retired body is still unusable whenever
+`T > expired_ts`.
+
+Boundary examples for a retired body:
+
+| Event timestamp                             | Result if the signature is otherwise valid               |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `T < valid_until_ts` and `T <= expired_ts`  | `Verified`                                               |
+| `T == valid_until_ts` and `T <= expired_ts` | `Verified` (freshness is inclusive)                      |
+| `valid_until_ts < T <= expired_ts`          | `Verified` (offline stale-cache rule applies on failure) |
+| `T == expired_ts`                           | `Verified` (retirement is inclusive)                     |
+| `T > expired_ts`                            | Body is unusable                                         |
+
+The implementation survey that informed this draft found Synapse and Continuwuity accept `T == expired_ts`; the surveyed
+Tuwunel version did not apply `expired_ts` during event verification. The latter is a compatibility bug, not the
+convention specified here.
+
+### Rotation, loss, and operator recovery
+
+When rotating a key, an origin MUST use a new, unique key ID, publish the old key in `old_verify_keys` with an
+appropriate `expired_ts`, and publish the new key in `verify_keys`. Reusing an ID for a different key body is a protocol
+violation. If it happens, the administrator SHOULD switch immediately to a fresh ID.
+
+Homeserver implementations SHOULD detect at startup when a configured key body has changed under a previously persisted
+key ID, and MUST refuse to start in that case with an error explaining how to restore the old key or choose a new ID.
+Implementations SHOULD generate IDs from a digest of the public key, a collision-resistant random component, or
+persisted uniqueness state. A timestamp alone is not enough: a database restore or wipe can also reset the clock or its
+stored state, causing the same deterministic ID to be generated again. This is how predictable IDs such as
+`ed25519:auto` or `ed25519:1` used by some Conduit deployments can be reused after key loss. A startup check may also
+query configured notaries. It cannot catch a collision after a total database wipe, which is why ID generation needs a
+public-key digest or independent randomness (persisted uniqueness alone does not survive total state loss).
+
+If a private key is lost, the administrator MUST create a new key with a new ID. If the old public key is known, it
+SHOULD be published in `old_verify_keys` with an estimated `expired_ts`. A body listed only in `old_verify_keys` starts
+unpinned under the retired-body cap, and becomes event-backed once it verifies an event retained in validated history.
+If the public key is lost entirely, events signed by it cannot be recovered on servers that never cached it. If every
+peer and notary that retained a payload later evicts it, a historical query cannot restore it. This proposal has no
+separate origin-controlled retention signal; adding one would need its own update, replay, and compromise rules.
+
+Implementations MUST provide an operator mechanism to evict a retained body by server name, key ID, and digest. They
+SHOULD allow the operator to block that digest from future admission. Eviction and blocking MUST be logged and MUST NOT
+be triggered by federation traffic or third-party attestations. Eviction does not revoke events already accepted. The
+log MUST identify the server, key ID, and digest.
+
+If missing or overwritten key material breaks event verification, an operator MAY allowlist that event ID after
+independently checking it. The allowlist is local and MUST be a manual decision, not controlled by federation traffic,
+room state, notaries, or peers. It may waive only `Unresolved` or `Failed` signer checks. The event MUST still pass
+content-hash, reference-hash, and room auth checks; `Invalid` events MUST NOT be allowlisted. If the content hash does
+not match, the event MUST be rejected, not redacted. Implementations MUST log each override at warning level, including
+the event ID, room ID, and each signer and key ID waived, and MUST record the event as locally overridden rather than
+`Verified`. This override MUST NOT apply to room versions 1 and 2. For version 3+, implementations MUST verify the event
+ID pins the redacted event and its content hash. The override trusts that pinned content, not the event's claimed
+author. The unchanged event may still be relayed over federation as usual, but the override does not travel—receivers
+apply their own verification rules, and any local override metadata MUST be stripped before federating. Any
+Client-Server representation of local overrides is out of scope.
+
+### Storage limits
+
+Implementations MUST bound retained storage across origins. An evicted body MAY be re-fetched and re-admitted if
+permitted. At capacity, implementations MUST NOT evict a body needed to verify an accepted event they still retain; they
+MAY decline to admit new key evidence or new events instead. Event-backed bodies are exempt from the per-key and
+per-origin retired-body caps below.
+
+1. **Per key ID:** retain at least 2 distinct unpinned bodies; 8 is RECOMMENDED. If over the configured cap, prefer, in
+   order: a body in the current payload, direct provenance, earlier first-seen time, then lower digest in bytewise
+   order. Discard and log the lowest-ranked body, including the server name, key ID, and digest.
+
+2. **Per origin:** keep no more than 50 active bodies in the current payload and 3,000 retired bodies, in addition to
+   bodies needed to verify accepted events the server still retains. Retired means absent from the current payload's
+   `verify_keys`; inferred retirement affects storage only. Keep active bodies. Rank other retired bodies by retirement
+   time descending, then key ID in bytewise ascending order, and finally body digest in bytewise ascending order. For
+   explicitly retired bodies, use the greatest observed `expired_ts`; otherwise use the greatest `valid_until_ts` from
+   an admitted payload listing it as active. Log evictions with the server name, key ID, and body digest.
+
+An event-backed body is one that verifies a signature on an event retained as validated history: the event passed
+signature verification and event-state authorization. This includes a soft-failed event while the server retains it as
+validated history or uses it as authorization context. An ordinary outlier that has not passed both checks is not
+event-backed. Servers that answer `/_matrix/key/v2/query` MUST retain that body and at least one complete origin-signed
+payload containing it for as long as the event remains in validated history. Other implementations SHOULD retain a
+complete payload containing the body. Such bodies do not count toward the per-key or per-origin retired-body limits.
+Listing a body in `verify_keys` alone does not make it event-backed. This priority preserves evidence that is actually
+needed to reverify retained history; it does not make a key eligible outside its normal timestamp and signature rules.
+
+Pin references MUST be owned by the event and identify the exact key body. Reprocessing or promoting the same event MUST
+update its references idempotently. Implementations MUST release its references if the event is later rejected or
+removed from validated history and is no longer usable as authorization context. Removing an event from the timeline
+alone MUST NOT release its references while it remains validated history or usable authorization context. A shared body
+remains event-backed while any retained validated event still depends on it.
+
+### Conformance tests
+
+Conformance tests SHOULD vary payload arrival order, direct and notary sources, restarts, backoff, and storage pressure.
+They SHOULD cover equality at `valid_until_ts` and `expired_ts`, retries after new evidence arrives, and multi-signer
+events where one signature fails while another signer is `Unresolved`. Historical-query tests SHOULD cover a response
+larger than one page, verify that paging returns every available anchor payload per body without duplicates, and check
+that a small `historical_limit` does not turn into a per-body clamp.
+
+Tests SHOULD also give two servers the same events and key payloads in different orders, with restarts and delayed key
+evidence, then compare both signature outcomes and resolved room state. In particular, an event first omitted from state
+and later `Verified` SHOULD cause affected state to be recalculated. Late discovery of an `expired_ts` SHOULD be tested
+in both orders, with the resulting difference treated as expected. Evidence-seeking tests SHOULD cover a failed direct
+fetch, a receiver with no configured notary, and a request deferred by backoff.
 
 ## Potential issues
 
-- **Misconfigured servers will experience local isolation.** An administrator
-  who wipes their database and regenerates keys under the same key ID will find
-  their server unable to federate with peers that cached the original key. This
-  is intentional — the protocol prioritizes correctness and security over
-  convenience. The fix is straightforward: change the key ID in the server
-  configuration and remediate any membership or state divergences.
-
-- **No automated key ID collision recovery.** Unlike some protocols that provide
-  key-reset ceremonies or trusted-third-party recovery, Matrix provides no
-  automated mechanism, since it conflicts with the zero-trust federation model.
-
-- **Permanent key-body storage.** The permanent binding requirement means
-  servers must retain key-body records indefinitely, proportional to the number
-  of remote servers encountered. For a typical homeserver federating with a few
-  thousand servers, this is negligible (a few megabytes of public key material).
-
-- **Two-tier binding and the TOFU window.** Allowing a direct fetch to override
-  a provisional notary binding means an attacker who can serve a direct
-  `/_matrix/key/v2/server` response (IP hijack, DNS spoofing) can displace a
-  notary-learned key. While this extends the window of vulnerability beyond the
-  initial TOFU race, requiring servers to attempt a prompt direct fetch upon
-  learning a notary binding bounds this window. The override primarily removes
-  the ability of a compromised _notary_ to permanently calcify a poisoned
-  binding. Security limitations or concerns here hint at the need for follow-up
-  work (e.g., a Global Settings Lock).
-
-- **Localized DAG divergence is unavoidable.** The First Seen Wins rule means
-  that peers with different cache histories may disagree on events from a
-  misconfigured server. This is an inherent property of out-of-band key
-  resolution and cannot be solved at the protocol level. This MSC makes the
-  behavior deterministic rather than implementation-dependent, which is an
-  improvement over the status quo. A solution to this concern is deferred to
-  content-addressable keys or to Member Keys; see
-  [Future considerations](#future-considerations).
+- A peer that never saw the signing body cannot verify the event unless a notary retained its origin-signed payload. If
+  every copy is evicted, history is gone. The allowlist is a local operator decision, not protocol recovery.
+- An attacker who can get a forged payload accepted can introduce a poisoned body. It remains usable until an operator
+  evicts and blocks it. This does not create a new authority: the same attacker can publish a fresh key ID.
+- Trying multiple bodies adds cognitive and computational complexity; verification stops at first valid signature.
 
 ## Alternatives
 
-- **Trial verification (try all cached keys for a key ID).** Explicitly
-  rejected. Trial verification introduces a CPU-exhaustion DoS vector, breaks
-  historical DAG verification (which key was active when?), needlessly
-  complicates the spec and homeserver requirements, while violating the
-  cryptographic identity contract implicitly specified by the key ID.
-
-- **Soft failure on key ID collision (warn but accept the new key).** This
-  silently breaks historical verification. Events signed under the old key body
-  would fail verification using the new key, corrupting state resolution for any
-  room involving the affected host and any other pre-MSC4499 server.
-
-- **Key ID collision resolution via notary consensus.** Peers could query
-  multiple notary servers and accept the key body attested by a majority. This
-  introduces a trusted-third-party assumption that Matrix's federation model
-  explicitly avoids. Notary servers may themselves have stale caches,
-  complicating efforts at gossip or consensus.
+- **First-seen wins:** peers observing different bodies split; legitimate replacement bodies may be rejected.
+- **Last-write-wins:** the old body is discarded, and peers that refresh at different times can disagree.
+- **Preferred binding:** serving one body leaves event verification vague and requires notary/direct promotion rules.
+- **First-observed `expired_ts`:** results depend on observation order. Taking the maximum gives order-independent
+  bounds, with a deliberate bias toward historical verifiability.
+- **Notary consensus:** majority voting adds third-party trust assumptions; notaries can have wrong caches.
 
 ## Security considerations
 
-- **CPU-exhaustion.** The strict "1:1 key ID to key body mapping" eliminates the
-  trial verification attack vector. Signature verification is performed against
-  exactly one key per key ID, bounding the computational cost of event
-  verification.
+A key response's self-signature proves possession of a private key, not that the key belongs to the named server. That
+authority comes from authenticated federation transport or a configured notary. A compromised endpoint or trusted notary
+can introduce a forged body. Retaining multiple bodies does not prevent that attack; it prevents one observed body from
+silently replacing another. Operators need to evict and block a poisoned body manually.
 
-- **TOFU cache poisoning.** Under Matrix's Trust-On-First-Use model, a
-  `/_matrix/key/v2/server` response is self-signed by the private key associated
-  with the payload. An attacker who briefly hijacks a server's IP (DNS spoofing,
-  BGP hijacking) can generate a new keypair and re-publish it under the target's
-  key ID — with valid self-signature. The First Seen Wins policy protects
-  against this: if the legitimate key was cached first, the attacker's key is
-  rejected as a collision. If the attacker's key is cached first (the server was
-  never contacted before), TOFU provides no protection regardless of this MSC —
-  an inherent limitation of TOFU, not a flaw in the proposal. Currently
-  mitigating this is an admin effort.
+A holder of a retired private key may backdate events within its observed `expired_ts`. The maximum rule means a later
+origin-signed payload can extend that window. This is an explicit tradeoff; the current key holder or an attacker
+controlling the origin's authority can already publish a new key ID.
 
-- **Bounded key revocation lag (inherited limitation).** Matrix key resolution
-  is strictly pull-based; an origin server cannot push a rotation or an
-  emergency revocation to the federation. Because this MSC requires servers to
-  rely on their local cache and not probe the network while a cached key remains
-  within its `valid_until_ts`, worst-case revocation propagation is bounded only
-  by the 7-day ceiling inherited from the base Server-Server specification (see
-  [Cache refresh lifetime](#key-caching-requirements)), not by how quickly the
-  origin publishes the fix. A peer that fetched an origin's keys shortly before
-  a compromise will continue to trust the compromised key for up to 7 days from
-  that peer's own last fetch — counted from when _that peer_ last checked, not
-  from when the origin rotated or discovery occurred — before its cache
-  naturally expires and forces a re-fetch. This MSC accepts that ceiling as a
-  deliberate trade-off rather than tightening it: mandating faster mandatory
-  refreshes would trade this lag for federation-wide fetch storms, and this
-  MSC's own negative-caching and backoff requirements exist precisely to bound
-  that opposite failure mode (see
-  [Negative caching and backoff](#key-caching-requirements)). An operator who
-  learns of a compromise out-of-band before the 7-day window naturally lapses
-  can use the operator-gated [manual cache eviction](#recovery-from-key-loss)
-  mechanism to clear the stale binding immediately; the next signature check
-  against that key_id then triggers a fresh fetch, rather than the eviction
-  itself reaching out to the origin.
+A taken-over origin can also claim an `expired_ts` earlier than when the key actually stopped signing, making historical
+events after that claimed time unverifiable to peers that never retained a later honest retirement bound. This includes
+a key previously observed only in `verify_keys` when the origin moves it directly to a backdated `old_verify_keys`
+entry, or when no notary retained an honest retirement payload. In either case, no receiver has an authenticated later
+retirement bound for `max(expired_ts)` to preserve. Receivers MUST NOT clamp the claim to local observation time,
+because that would make verification depend on fetch order. Keeping the greatest authenticated `expired_ts`, never
+revoking accepted events, and treating unverified state references as absent bounds the damage without asserting an
+expiry time the origin never signed.
 
-- **Origin spoofing.** While allowing direct fetches to override provisional
-  notary-learned keys prevents notary-enforced lock-in, it temporarily exposes
-  the server to DNS/BGP spoofing on direct connections. This is an acceptable
-  TOFU trade-off because (1) direct connections use WebPKI TLS certificate
-  validation (bringing in standard internet-grade security), (2) the window of
-  vulnerability is bounded to the brief provisional period before the server
-  performs a confirming direct fetch, and (3) future MSCs such as a Global
-  Settings Lock would effectively mitigate this concern.
+**Notary flooding.** A rogue notary could try to fill a cache with competing bodies and evict a legitimate one. The
+retention order puts direct observations above notary-only observations, and the per-key, per-origin, and total storage
+bounds still apply.
 
-- **DAG integrity.** The key ID uniqueness requirement protects abiding servers
-  by guaranteeing that historical signature verification is locally
-  deterministic. For any event at any point in time, the key that signed it is
-  unambiguously identified by the `(server_name, algorithm, key_id)` tuple in
-  the `signatures` dictionary.
-
-- **Compromise monitoring.** Key ID collisions are a potential indicator of
-  server compromise (an attacker generating a new key and attempting to publish
-  it under an existing ID). Hard rejection with operator alerting provides an
-  early warning mechanism. They can also be a sign of outdated, legacy servers.
-
-- **Stolen retired keys and backdated forgeries.** Enforcing `expired_ts` stops
-  an attacker with a compromised retired key from signing current events. It
-  does not prevent them from backdating `origin_server_ts` to forge historical
-  events, though the reach of such events is limited by `prev_events` and depth.
-
-- **Cache expiration is not binding expiration.** The `valid_until_ts` field
-  governs when to _refresh_ the key endpoint, not when to _forget_ the key body.
-  Servers that purge key-body bindings on `valid_until_ts` expiry create a
-  window where collision detection is blind. This MSC explicitly requires
-  permanent retention of key-body bindings to close this gap.
-
-### Storage considerations
-
-Mandating indefinite storage of key-body bindings introduces a theoretical
-storage exhaustion vector if an attacker forces a server to fetch and
-permanently store millions of unique key IDs. Homeserver implementations MUST
-enforce a maximum limit of 3,000 retired key IDs (`old_verify_keys` entries) per
-remote server name, matching the per-response ceiling above; a server's current
-`verify_keys` (bounded separately at 50) are exempt from and not counted against
-this ceiling, so the two 3,000-entry limits always refer to the same retired-key
-capacity. If a remote server reaches this quota, receiving servers MUST NOT
-ignore new key IDs permanently. Instead, they MUST evict retired keys according
-to the deterministic ordering defined below — not by recency or
-least-recently-used heuristics, which would make eviction
-implementation-dependent rather than the deterministic behavior this MSC
-requires. Keys currently published in the `verify_keys` section of a direct
-fetch MUST always be prioritized and exempt from eviction. This exemption is
-bounded by the 50-key active ceiling on any single response
-([Key caching requirements](#key-caching-requirements)); it is not a license for
-a `verify_keys` set to grow without bound across many legitimate rotations over
-time. A remote server whose cumulative set of currently-active key IDs, observed
-across successive responses, grows far beyond the single-digit counts typical of
-legitimate operation is itself the signal described as "unambiguously hostile"
-below, independent of whether any individual response stays under the 50-key
-cap.
-
-**Corroboration tier.** This tier answers a narrower question than the
-provisional/permanent split above. It does not decide which key body is correct
-— First Seen Wins already settles that, permanently, regardless of
-corroboration. It only decides which permanently-retained retired-key bindings
-get deleted first if the 3,000-entry ceiling above is ever reached. That
-question matters because `old_verify_keys` entries are plain claims inside a
-self-signed response — the origin asserts "this key used to be active," but
-nothing separately signed by the retired key itself backs that claim up, making
-retired-key claims cheaper to fabricate in bulk than current `verify_keys`
-entries (see [Other considerations](#other-considerations)).
-
-Before applying the eviction ordering below, implementations MUST sort retired
-bindings into two tiers:
-
-- **Corroborated:** the receiving server itself independently observed that
-  `(server_name, algorithm, key_id)` as a currently-published `verify_keys`
-  entry in some prior response — via a direct fetch, or via a notary relaying
-  the origin's genuinely-active state at that earlier time — before this
-  retirement claim arrived. A local operator may also mark a binding
-  corroborated based on independently verified historical evidence.
-- **Uncorroborated:** everything else — a retired-key entry that arrives
-  already-retired, with no independent record anywhere that the key was ever
-  genuinely active.
-
-Corroboration MUST be grounded only in the receiver's own accumulated
-observation history or explicit operator action, never in a live attestation
-solicited at retirement time: a notary MUST NOT be queried at retirement time to
-simply vouch that it once saw a key active. Without the "grounded in a prior,
-organic observation" requirement, nothing would stop a single compromised or
-colluding notary from making that claim, on demand, about any key for any
-domain, turning one bad notary into a universal corroboration-forging oracle and
-defeating this tier's purpose entirely. This corroboration path requires nothing
-beyond the plain self-signed response data every implementation already relies
-on for First Seen Wins — the same baseline `/_matrix/key/v2/server` and
-`/_matrix/key/v2/query` self-signature this MSC assumes throughout — and it MUST
-NOT be strengthened, weakened, or otherwise gated by any advisory provenance
-signal a future proposal might define (for example, TLS transcript evidence or a
-notary-side anti-spam proof artifact): such signals are advisory-only wherever
-they are defined, and this MSC has no dependency on them.
-
-Uncorroborated bindings MUST still be accepted and retained for historical PDU
-verification — rejecting them outright would break legitimate first-contact
-backfill (a server that joins federation late and has never talked to an origin
-before its most recent rotation) and the lost-key recovery case in
-[Recovery from key loss](#recovery-from-key-loss), where a peer may legitimately
-be the first to ever see a given historical key. Corroboration changes exactly
-one thing — eviction order under the ceiling — and nothing else: an
-uncorroborated binding is accepted the same way, stored the same way, and blocks
-a later conflicting key body under First Seen Wins exactly as permanently as a
-corroborated one does.
-
-If MSC00E4 `trusted_notary_keys` is present, a listed full content-addressed key
-identifier permits a notary to return the corresponding retained historical key
-body without the origin embedding that body in `old_verify_keys`. This does not
-create a new corroboration source by itself. The receiver still recomputes the
-returned key body's full content-addressed `key_id`, verifies any required
-proof-of-work, signatures, and expiry claims, and then sorts the binding into
-the corroborated or uncorroborated tier using the same local observation-history
-rules above. A notary-supplied body whose recomputed full ID does not exactly
-match the origin-signed `trusted_notary_keys` entry MUST be rejected.
-
-Implementations MUST apply this ceiling deterministically: always retain all
-current `verify_keys`; then retain corroborated retired keys in descending order
-of an _effective retirement timestamp_ (defined below); then, in whatever slots
-remain, retain uncorroborated retired keys under the same ordering.
-Uncorroborated bindings are therefore always evicted before any corroborated
-binding, regardless of their respective `expired_ts` values. For a key published
-in `old_verify_keys`, the effective retirement timestamp is its `expired_ts`.
-For a key that was previously observed active (in `verify_keys` or
-`old_verify_keys`) but has since disappeared from the origin's responses without
-ever being given an `expired_ts` (a lazy or misbehaving origin simply dropping
-it), the effective retirement timestamp is the local timestamp of the last
-observation in which the key was still present. This makes every
-retained-or-evictable binding sortable, including vanished keys that never
-received a formal retirement. Ties in the effective retirement timestamp are
-broken by bytewise lexicographic comparison of the full `algorithm:key_id`
-string as UTF-8, ascending; the lexicographically smaller identifier is retained
-first. Any keys ordered below the retention floor by this rule may be evicted.
-Eviction of a _corroborated_ binding SHOULD be logged at warning level: reaching
-the ceiling deeply enough to displace corroborated history is itself the anomaly
-signal for the flood scenario in [Other considerations](#other-considerations),
-and costs nothing beyond the logging this MSC already requires elsewhere for
-collisions. Because both the corroboration tier (which may rely on local
-observation history) and the effective retirement timestamp for vanished keys
-are local determinations rather than origin-asserted values, this part of the
-ordering is local to each implementation; this is consistent with, and does not
-strengthen, the cross-server convergence limits described below. When new valid
-historical key material is learned, notaries and receiving servers MAY
-re-evaluate the retained retired-key set — including re-evaluating corroboration
-as new observations arrive — but such re-evaluation MUST apply the same
-deterministic pruning rule over the full locally known candidate set. This
-improves eventual convergence after observation gaps or network partitions, but
-does not guarantee identical real-time results across notaries. Implementations
-MUST rely on existing federation rate-limiting to discard junk traffic before
-allocating database records. In practice, legitimate servers publish
-single-digit numbers of active keys at any given time; a server claiming tens of
-thousands of key IDs is unambiguously hostile. A future Proof-of-Work gated
-proposal may mitigate the spurious bulk generation of keys behind Equihash or
-Cuckoo Cycle.
-
-### Other considerations
-
-- **Eviction reopens a TOFU window on the permanent-binding guarantee —
-  mitigated by the corroboration tier.** `expired_ts` is asserted by the origin
-  server itself, and `old_verify_keys` entries are plain historical claims
-  within that self-signed response — they are not separately signed by the
-  retired key they describe. A malicious or compromised origin could therefore
-  attempt to fabricate synthetic retired-key entries to flood a peer's
-  3,000-entry quota and push a legitimate historical key binding below the
-  retention floor. The corroboration tier above closes the one-shot version of
-  this: a freshly fabricated `key_id` that this receiver never independently
-  observed as active — through its own direct fetches or its own past
-  notary-relayed fetches — lands in the uncorroborated tier, where it can only
-  evict other uncorroborated entries; it cannot push out a corroborated,
-  legitimately-retired binding. Because corroboration is deliberately never
-  grantable by asking a notary to vouch after the fact (see
-  [Storage considerations](#storage-considerations)), a compromised notary
-  cannot shortcut this either. To evict a corroborated target, the attacker must
-  first get up to 3,000 fabricated `key_id`s independently observed as genuinely
-  active. This is bounded only by the existing 50-key active-key ceiling per
-  response and round-trip latency: a compromised or rogue origin can force up to
-  50 newly-corroborated `key_ids` per burst simply by rotating its `verify_keys`
-  and getting the receiver to authenticate against each new key ID in turn (e.g.
-  via signed federation traffic), accumulating the 3,000 entries needed in as
-  little as tens of such bursts — on the order of minutes to hours. This MSC
-  accepts that timeline rather than mandating a dedicated rate limiter to slow
-  it: because the 3,000-entry ceiling is enforced per remote `server_name`, this
-  flood can only accelerate eviction of that _same_ origin's own historical
-  retired-key bindings on a given receiver — it cannot be used to evict a
-  different domain's history. The prerequisite remains control of the origin's
-  current signing capability — as the legitimate operator gone rogue, or via a
-  full compromise — the same prerequisite as TOFU cache poisoning above, not the
-  narrower "possession of one historical private key" scenario that stolen
-  retired keys describes. An attacker who already controls an origin's current
-  signing capability gains only the ability to erase that same origin's own
-  historical record faster; this MSC treats that self-scoped outcome as the
-  accepted residual risk, and leaves any rate-limiting of novel key-ID discovery
-  to individual implementations to apply at their own discretion.
-
-- **The provisional-binding freeze is a deliberate trade, not an oversight.** A
-  provisional binding that has expired or been retired MUST NOT be overridden by
-  a later direct fetch (see Notary fallback). This is intentional: a direct
-  fetch cannot attest anything about a key the origin no longer serves, and
-  allowing post-expiry rewrites would let an attacker rewrite historical
-  verification after the fact. The consequence is that a notary-poisoned binding
-  that expires or is retired before any direct confirmation is frozen in that
-  poisoned state permanently, recoverable only through the manual eviction
-  mechanism described under [Recovery from key loss](#recovery-from-key-loss).
-  This MSC accepts that trade — auditability of historical verification over
-  automated self-healing — as the safer default.
-
-## Implementation and rollout notes
-
-Because strict collision rejection can break federation with misconfigured
-servers already in the wild, implementations SHOULD ship an initial
-collision-observation phase: log detected collisions as warnings without
-rejecting the new key, gather real-world breakage data, then enable strict
-enforcement. A configuration flag (e.g., `org.matrix.msc4499_strict_caching`) is
-the obvious gate. This is rollout guidance only; the normative rules above are
-unchanged by it.
-
-## Unstable prefix
-
-This MSC does not introduce new protocol identifiers and does not require an
-unstable prefix. The behavior changes (mandatory caching, permanent key-body
-binding, collision detection, trial verification prohibition) are implementation
-requirements that can be readily adopted. No API endpoints substantially change.
-
-## Dependencies
-
-- None. This MSC is independent of other proposals. It applies to `ed25519` keys
-  today. It will apply equally to `fn-dsa-512` keys if accepted into the spec
-  and if this document is not superseded by a refined or more encompassing MSC.
-
-## Open questions
-
-- How should moderation tooling (community ban lists, Draunir) treat a server
-  locally isolated by a key collision — as a temporary outage, or as a signal
-  worth surfacing to operators?
+**X-Matrix request auth is separate.** Retired keys verify past events in their `expired_ts` bound, not API requests.
 
 ## Backwards compatibility
 
-This proposal introduces no wire-format changes, but does add stricter
-receiver-side validation:
+The historical query field is optional and older notaries may ignore it. Implementations that do not request history
+keep the legacy response shape. No room-version change is required. Servers that already rotate to unique key IDs should
+see no verification change. Servers that reused IDs remain non-conformant, but peers retaining both bodies can verify
+events signed by either. A `Failed` event MUST NOT remain in a permanent rejection cache.
 
-- **No protocol wire changes.** No new fields, endpoints, or response formats.
-- **Stricter receiver-side validation.** The active-key ceiling, retired-key
-  ceiling, and raw-byte duplicate-key rejection mean a payload a pre-MSC
-  receiver would have silently tolerated (or handled ambiguously) is now a
-  MUST-reject; no conformant, well-behaved origin produces such a payload today.
-- **No room version changes.** No changes in auth or state resolution rules.
-- **Existing well-configured servers are unaffected.** Servers that already use
-  unique key IDs on rotation (the newly-defined behavior) experience no change.
-- **Misconfigured servers experience a clarified failure mode.** Servers that
-  reuse key IDs with different key bodies will be rejected by peers implementing
-  this MSC. This failure already occurs unpredictably today (depending on cache
-  state and timing); this MSC makes the behavior expected and codified.
+An implementation may roll out retention before trial verification, but both phases must ultimately follow this
+proposal: first retain and log all admitted bodies, then try all eligible bodies and request history after verification
+failures. This is deployment guidance, not a change to the requirements above.
+
+## Unstable prefix
+
+While unstable, requesters use `tk.nutra.msc4499.include_historical`, `tk.nutra.msc4499.historical_limit`, and
+`tk.nutra.msc4499.historical_from`, and notaries return `tk.nutra.msc4499.next_batch` when pagination continues (or
+`next_batch` once stable, matching the request namespace; if a request mixes stable and unstable names, `next_batch` is
+used). Stable/accepted IDs: `include_historical`, `historical_limit`, `historical_from`, and `next_batch`. If both names
+for a request field are present with conflicting values, notaries reject the request with HTTP 400 and
+`M_INVALID_PARAM`.
+
+## Dependencies
+
+This proposal is independent. It only adds the optional historical query to the wire. It does not require other MSCs or
+a new room version. It complements MSC4029 and MSC3383, which clarify federation request auth. It also complements
+discovery and transport work in MSC1711, MSC1708, MSC1831, and MSC4045, but it has no dependency on them.
+
+## Open questions
+
+How should moderation tools treat events that remain `Unresolved` because no source can provide a signing body: as a
+temporary outage, or as something to surface to operators?
 
 ## Future considerations
 
-### Content-addressed key IDs (stricter protocol requirements)
+A future room version can use content-addressed key IDs (from public-key bytes rather than operator-assigned labels).
+This prevents reuse of a key ID, but requires a new room version and does not recover previously clobbered material.
+MSC4291 did this for room IDs.
 
-The root cause of key ID collisions is that the `key_id` is currently an
-arbitrary, administrator-defined string (e.g., `ed25519:auto`). A future room
-version could eliminate this entire class of vulnerabilities by mandating that
-the `key_id` must be deterministically derived from the public key body
-itself—for example, `ed25519:<base64(SHA256(KeyBody))[:16]>`.
+Appendix A specifies an optional DNSSEC-anchored signing-key rotation history with pre-rotated master keys. Where a
+DNSSEC master binding is active, it constrains live `X-Matrix` request authentication and establishes signed ordering
+and fork detection for retained history, without altering event verification, recovering lost key material, preventing
+split-view equivocation, or proving continuity across a cold-start domain takeover. Independent witnesses or a
+transparency log remain future work.
 
-Under this paradigm, a key ID collision becomes exceedingly difficult. If an
-administrator regenerates their keys, the new key body structurally enforces a
-novel key ID. This entirely mitigates the TOFU poisoning vulnerability (an
-attacker cannot assert a new key under an old ID without conducting a
-computationally intractable search). It would eliminate the need for out-of-band
-collision detection heuristics, allowing us to enforce strict key uniqueness
-directly within room version auth rules.
+Related proposals are below; none replaces the cache behavior needed today.
 
-Because this requires changing how PDU signatures are verified and supplants
-legacy key formats thoroughly entrenched in the wild, it requires a new room
-version and is deferred to a future MSC. Until then, protection must remain
-strictly at the local server caching layer as outlined in this proposal.
+- MSC4430 on member keys,
+- MSC4428 and MSC4345 on stable server identity,
+- MSC4100 on scoped signing keys,
+- MSC2961 on external signatures, and
+- MSC4556 for notary request limits.
 
-### Member Keys [MSC4430]
+## Appendix A: Authenticated signing-key rotation history
 
-The Member Keys proposal caps these concerns to a future room version by moving
-the key body in-band (and reducing the complications inherent in today's
-out-of-band notary model, while freeing up notary capacity to serve future
-functions such as aiding in EDU reconciliation or corroborating correct room
-state accumulation for a given epoch).
+This appendix specifies an optional DNSSEC-anchored continuity layer for signing keys published by
+`GET /_matrix/key/v2/server` and relayed through `POST /_matrix/key/v2/query`. An opting-in server publishes a
+DNSSEC-authenticated **master key** and **next-master commitment** in DNS, and carries a signed, hash-chained rotation
+history in its key response.
+
+Where a DNSSEC master binding is active, rotation history constrains live `X-Matrix` request authentication against
+compromised online keys, extension stripping, and stale-payload replay, and exposes forks and unchained DNS swaps. It
+NEVER alters MSC4499 event signature verification, `expired_ts` bounds, room authorization, or state resolution.
+However, differences in which requests are accepted can delay or prevent event delivery, so legacy and supporting
+homeservers are not guaranteed to reach the same room state.
+
+### A.1 Terms and scope
+
+<!-- markdownlint-disable MD013 -->
+
+| Term                         | Meaning                                                                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master key $M_g$             | Offline Ed25519 public key for generation $g$, kept separate from online signing keys.                                                          |
+| Next-master commitment $C_g$ | Pre-rotation commitment $\text{SHA-256}(\texttt{"matrix-key-master-commit-v1\textbackslash 0"} \parallel M_{g+1})$ published with $M_g$.        |
+| Master binding $B_g$         | Validated tuple `(server_name, master_generation, status, master_key, next_master_commit)`.                                                     |
+| Master transition $T$        | Signed statement advancing generation $g$ to $g + 1$ (`rotate` or `recover`) or ending the chain (`retire`).                                    |
+| Rotation record $R_{g,s}$    | Canonical, $M_g$-signed statement at generation $g$, sequence $s$ (`authorize`, `cutoff`, or `revoke`).                                         |
+| Record digest $D(R_{g,s})$   | Domain-separated SHA-256 digest of `record_body`, excluding `signature`.                                                                        |
+| Canonical key body           | Canonical JSON object `{algorithm, key_id, public_key, server_name}` whose digest is `key_digest`.                                              |
+| Record fork                  | Two distinct valid records at the same `(server_name, master_generation, sequence)`, either both at sequence `0` or sharing a validated prefix. |
+| Transition fork              | Two distinct valid transitions from the same `(server_name, from_generation)`.                                                                  |
+| Binding state                | Per-origin receiver state: `absent`, `active`, `forked`, `discontinuous`, or `retired`.                                                         |
+
+<!-- markdownlint-enable MD013 -->
+
+A rotation record supplements MSC4499 payload authentication and retention; it never replaces the origin self-signature
+required on every active `verify_keys` entry. A malformed or absent extension MUST NOT invalidate an otherwise valid
+MSC4499 key payload for event verification.
+
+### A.2 Cryptography, encodings, and domain separation
+
+All digests use SHA-256 (32 bytes). All Ed25519 signatures MUST be verified under
+[ZIP-215](https://zips.z.cash/zip-0215) rules (`[8][S]B == [8]R + [8][k]A` with canonical scalar $0 \le S < L$).
+
+Every JSON object defined in this appendix MUST reject duplicate member names in the raw JSON before ordinary parsing
+(matching [Accepting key responses](#accepting-key-responses)), non-integer numbers (floats, exponents, booleans where
+integers are required), unknown member names, missing members, and integers outside the interoperable safe range $0$
+through $2^{53} - 1$ (9,007,199,254,740,991), inclusive. Hashed and signed JSON uses Matrix Canonical JSON.
+
+All binary values in Appendix A JSON objects and DNS records use **canonical unpadded base64url** (RFC 4648 §5, alphabet
+`[A-Za-z0-9_-]`, no `=` padding) and MUST round-trip to the identical string when decoded and re-encoded:
+
+- 32-byte digests, commitments, and Ed25519 public keys: 43 characters.
+- 64-byte Ed25519 signatures: 86 characters.
+
+When matching an Appendix A key against MSC4499 `verify_keys` or `old_verify_keys` (which use standard base64),
+receivers compare the **decoded 32-byte public key**.
+
+Every hash and signature prepends a distinct ASCII domain tag terminated by a single NUL byte (`0x00`):
+
+<!-- markdownlint-disable MD013 -->
+
+| Purpose                                               | Domain-separated input bytes                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Next-master commitment (`next_master_commit`)         | `matrix-key-master-commit-v1\0` $\parallel$ 32-byte raw next master public key |
+| Canonical key body digest (`key_digest`)              | `matrix-key-body-v1\0` $\parallel$ `canonical_json(canonical_key_body)`        |
+| Rotation record signature (`signature`)               | `matrix-key-rotation-v1\0` $\parallel$ `canonical_json(record_body)`           |
+| Rotation record digest (`record_digest`)              | `matrix-key-rotation-rec-v1\0` $\parallel$ `canonical_json(record_body)`       |
+| Master transition old-key signature (`old_signature`) | `matrix-key-master-tx-old-v1\0` $\parallel$ `canonical_json(transition_body)`  |
+| Master transition new-key signature (`new_signature`) | `matrix-key-master-tx-new-v1\0` $\parallel$ `canonical_json(transition_body)`  |
+| Master transition digest (`transition_digest`)        | `matrix-key-master-tx-rec-v1\0` $\parallel$ `canonical_json(transition_body)`  |
+
+<!-- markdownlint-enable MD013 -->
+
+`server_name` MUST be normalized Matrix form: lowercase ASCII host (IDNs as RFC 5891 A-labels) with optional `:port`
+(`1..65535`, no leading zeros). For a Matrix `key_id` of the form `<algorithm>:<version>` (split on the first `:`, total
+length 1–255 UTF-8 bytes, `<algorithm>` equal to `"ed25519"` and non-empty `<version>`), `canonical_key_body` has
+exactly four members:
+
+```json
+{
+  "algorithm": "ed25519",
+  "key_id": "ed25519:0",
+  "public_key": "<43-char canonical base64url of the 32 decoded key bytes>",
+  "server_name": "example.org"
+}
+```
+
+`key_digest` supplements `key_id` by committing to the complete key-body tuple; it does not replace `key_id`.
+
+### A.3 DNS master binding
+
+An opting-in operator publishes a DNSSEC-signed `TXT` RRset at `_matrix-key.<host>.` when `server_name` has no explicit
+port, and `_<port>._matrix-key.<host>.` when it does. Including the port label prevents distinct Matrix server names on
+one host from colliding. IP-literal server names cannot use this DNS mechanism. Matrix server discovery is unchanged.
+
+Each `TXT` RDATA (concatenating character-strings per RFC 1035 §3.3.14) uses semicolon-delimited `tag=value` pairs with
+optional ASCII spaces or tabs around `;` and `=`:
+
+```text
+v=matrix-key-v1; gen=0; status=active; key=<43-char base64url M_0>; next=<43-char base64url C_0>
+v=matrix-key-v1; gen=3; status=retired
+```
+
+1. `v` MUST be the first tag; TXT records without `v=matrix-key-v1` are ignored. Within `v=matrix-key-v1`, duplicate
+   tags or invalid known-tag values invalidate the record; unknown tags MUST be ignored.
+2. `gen` is REQUIRED (canonical decimal integer in $0 \dots 2^{53} - 1$). `status` is OPTIONAL and defaults to `active`
+   (`active` or `retired`).
+3. When `status=active`, `key` and `next` are REQUIRED (43-char base64url). When `status=retired`, `key` and `next` MUST
+   be absent.
+4. An RRset MAY carry adjacent generations (e.g., `gen=g` and `gen=g+1` during rollover), up to 8 `v=matrix-key-v1`
+   records, evaluated in ascending `gen` order. Conflicting records with the same `gen` or any malformed
+   `v=matrix-key-v1` record invalidate the RRset (treated like `Bogus`).
+
+Receivers MUST obtain DNSSEC status from a trusted validating resolver or validate locally, clamping cached TTLs to
+`[60s, 86400s]`, and MUST distinguish four outcomes:
+
+<!-- markdownlint-disable MD013 -->
+
+| DNSSEC outcome                                                                   | State `absent` (no prior binding)                                                                           | Cached `active`, `forked`, `discontinuous`, or `retired` binding         |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Secure** (valid `v=matrix-key-v1` RRset)                                       | Bootstrap highest `gen` (`active`, or `retired` if `status=retired`); mark continuity `< gen` as `unknown`. | Evaluate against cached binding per §A.4 and §A.7.                       |
+| **Secure NODATA / NXDOMAIN** (or Secure RRset with no `v=matrix-key-v1` records) | Remain `absent`.                                                                                            | If already `retired`, remain `retired`; otherwise enter `discontinuous`. |
+| **Insecure** (unsigned zone / broken DS chain)                                   | Remain `absent` (never trust unsigned DNS).                                                                 | DNSSEC downgrade: retain cached history and enter `discontinuous`.       |
+| **Bogus / Indeterminate** (bad RRSIG, `SERVFAIL`, timeout, malformed RRset)      | Remain `absent`; negative-cache with backoff.                                                               | Preserve cached binding and state unchanged; apply backoff.              |
+
+<!-- markdownlint-enable MD013 -->
+
+DNS is a bootstrap and corroboration source, not the history store. DNS changes never erase cached history.
+
+### A.4 Master-key transitions
+
+A transition body is a canonical JSON object with **exact** 10 members:
+
+```json
+{
+  "version": 1,
+  "server_name": "example.org",
+  "action": "rotate",
+  "from_generation": 0,
+  "to_generation": 1,
+  "from_master_key": "<43-char base64url M_0>",
+  "to_master_key": "<43-char base64url M_1>",
+  "to_next_master_commit": "<43-char base64url C_1>",
+  "final_sequence": 7,
+  "final_record_digest": "<43-char base64url D(R_{0,7}), or null>"
+}
+```
+
+The signed transition adds **exact** two members: `old_signature` (86-char base64url or `null`) and `new_signature`
+(86-char base64url). Given cached binding $B_g = (\text{server\_name}, g, \texttt{active}, M_g, C_g)$,
+`verify_transition(T, B_g)` holds iff the object parses under §A.2 with `version == 1`,
+`T.server_name == B_g.server_name`, `T.from_generation == g`, `T.from_master_key == M_g`, `T.to_master_key != M_g`,
+`T.to_master_key` opens $C_g$
+($\text{SHA-256}(\texttt{"matrix-key-master-commit-v1\textbackslash 0"} \parallel
+\text{decode}(\texttt{to\_master\_key})) = C_g$),
+`new_signature` verifies under `to_master_key`, and one action rule holds:
+
+1. **`action == "rotate"`:** `to_generation == g + 1` ($\le 2^{53} - 1$), `to_next_master_commit` is 43-char base64url,
+   `final_sequence` and `final_record_digest` are either both `null` or an integer in `0..255` and 43-char base64url
+   digest, and `old_signature` MUST be non-null and verify under $M_g$. While in `active` or `forked`, a valid `rotate`
+   MAY be accepted before DNS TTL expiry.
+2. **`action == "recover"`:** `to_generation == g + 1` ($\le 2^{53} - 1$), `to_next_master_commit` is 43-char base64url,
+   and `old_signature`, `final_sequence`, and `final_record_digest` MUST all be `null` (superseding generation $g$
+   wholesale, including when $g$ is `forked`). `recover` proves authority of pre-committed $M_{g+1}$, not why $M_g$ was
+   abandoned. Any transition chain containing a `recover` step, or exiting `discontinuous`, MUST be corroborated at its
+   terminal generation $g'$ by a DNSSEC `Secure` active record matching `(gen=g', key=M_{g'}, next=C_{g'})`.
+3. **`action == "retire"`:** `to_generation` and `to_next_master_commit` MUST be `null`; `final_sequence` and
+   `final_record_digest` are either both `null` or an integer in `0..255` and 43-char base64url digest; and
+   `to_master_key` reveals $M_{g+1}$ opening $C_g$ to verify `new_signature`. `old_signature` MUST be `null` or, if
+   present, verify under $M_g$. `retire` MUST be corroborated by a DNSSEC `Secure` record with `gen=g` and
+   `status=retired`; `NODATA`/`NXDOMAIN` alone MUST NOT authorize retirement from `active`, `forked`, or
+   `discontinuous`.
+
+Two distinct valid transitions out of the same `(server_name, from_generation)` are a **transition fork**: retain both
+and enter `discontinuous`. If both $M_g$ and $M_{g+1}$ are lost, publishing an unchained DNSSEC key puts cached
+receivers in `discontinuous`, while cold receivers bootstrap at the new generation with prior continuity `unknown`. On
+`rotate` or `retire`, `(final_sequence, final_record_digest)` is an audit pin for generation $g$: validated records in
+generation $g$ outside that digest's ancestor chain SHOULD be logged as anomalies, but MUST NOT block the
+$M_{g+1}$-signed transition. Operators opting in MUST deploy `rotation_history` on `GET /_matrix/key/v2/server` before
+publishing `_matrix-key` in DNS so peers never observe an `active` binding with missing history.
+
+### A.5 Rotation records
+
+A rotation record body is a canonical JSON object with **exact** 12 members:
+
+```json
+{
+  "version": 1,
+  "server_name": "example.org",
+  "master_generation": 0,
+  "sequence": 0,
+  "previous": null,
+  "previous_transition": null,
+  "action": "authorize",
+  "min_active_sequence": 0,
+  "target_sequence": null,
+  "key_id": "ed25519:0",
+  "public_key": "<43-char canonical base64url public key>",
+  "key_digest": "<43-char canonical base64url key_digest>"
+}
+```
+
+The signed record adds **exact** one member: `signature` (86-char base64url signature by $M_g$). Given validated binding
+$B_g$, optional validated incoming transition $T_g$, and validated prefix $C = [R_{g,0}, \dots, R_{g,s-1}]$ (empty iff
+`s == 0`, with parent $P = R_{g,s-1}$ when `s > 0`), `verify_record(R, C, B_g, T_g)` holds iff `R` parses under §A.2
+with `version == 1`, `R.server_name == B_g.server_name`, `R.master_generation == g`, `R.signature` verifies under $M_g$,
+and:
+
+1. **Linkage:**
+   - At `sequence == 0`: `C` is empty, `previous` MUST be `null`, `action` MUST be `"authorize"`, and
+     `min_active_sequence` MUST be `0`. `previous_transition` MUST be `null` iff `g == 0`, and MUST be a canonical
+     43-char base64url digest for every `g > 0`. If $T_g$ is held, `previous_transition` MUST equal $D(T_g)$; on cold
+     bootstrap at `g > 0` without $T_g$, retain the digest as unverified and check it if $T_g$ is later observed.
+   - At `sequence > 0`: `P` is present with `R.sequence == P.sequence + 1`, `R.previous == D(P)`, and
+     `R.previous_transition` MUST be `null`.
+
+2. **Action rules:**
+   - **`"authorize"`:** `target_sequence` MUST be `null`; `key_id`, `public_key`, and `key_digest` MUST be valid
+     non-null strings with `key_digest` matching §A.2; and
+     `P.min_active_sequence <= R.min_active_sequence <= R.sequence` (at `s == 0`, `0`). Within `C`, `key_id` MUST NOT
+     already have been authorized and decoded `public_key` bytes MUST NOT already have been revoked. Across
+     transition-linked prior generations, `key_id` MAY reappear only with identical decoded `public_key` bytes.
+   - **`"cutoff"`:** `s > 0`; `target_sequence`, `key_id`, `public_key`, and `key_digest` MUST all be `null`; and
+     `P.min_active_sequence < R.min_active_sequence <= R.sequence`.
+   - **`"revoke"`:** `s > 0`; `key_id` and `public_key` MUST be `null`;
+     `R.min_active_sequence == P.min_active_sequence`; `target_sequence` MUST be an integer `0 <= target_sequence < s`
+     naming an `"authorize"` record on `C`; and `key_digest` MUST equal that target record's `key_digest`.
+
+Revocation is permanent for those decoded `public_key` bytes within generation `g`, never alters `min_active_sequence`
+or `expired_ts`, and never revokes accepted events. For any validated chain slice $J = [R_{g,0}, \dots, R_{g,k}]$, its
+derived active key set is all `(key_id, decoded_public_key)` pairs from `"authorize"` records in $J$ at sequence
+$i \in [R_{g,k}.\texttt{min\_active\_sequence}, k]$ whose decoded `public_key` bytes were not revoked in $J$ (not
+necessarily a contiguous suffix). Operators SHOULD NOT publish a `cutoff` or `revoke` that empties the active set unless
+intentionally failing closed during an incident.
+
+### A.6 Payload carriage and notaries
+
+Key responses MAY include top-level `rotation_history` (or unstable `tk.nutra.msc4499.rotation_history`; if both are
+present, they MUST be canonically identical or the extension is ignored as malformed). The object contains exact members
+`version` (`1`), `master_transitions` (up to 32 signed transitions ordered by `from_generation`), and `records` (up to
+256 signed records ordered by `(master_generation, sequence)`), with total serialized UTF-8 size at most 131,072 bytes
+(128 KiB).
+
+Each generation establishes its own active key set starting at `(g, 0)`. An opting-in origin MUST include the complete
+chain `0..H` for its active generation (covering its active `verify_keys`, including re-authorizing any carried-over
+online keys at `(g, 0)` on a master rotation) plus recent `master_transitions` bridging prior generations. Notaries MUST
+preserve `rotation_history` verbatim inside retained origin-signed payloads and MUST NOT synthesize, edit, strip, merge,
+or renumber entries.
+
+### A.7 Receiver state machine and X-Matrix enforcement
+
+Receivers separate **validated records** (whose full chain from `(g, 0)` passes `verify_record`, capped at 2 conflicting
+validated digests per `(g, s)`) from **orphan records** (statelessly valid `s > 0` records whose `previous` is not yet
+validated, capped at 64 per origin). Any record whose `previous` is already validated and that fails `verify_record`
+MUST be discarded immediately so invalid or unchained records cannot squat on validated slots. On cold bootstrap at
+`g > 0`, if a later payload supplies an incoming transition into `g` verified under $M_g$, receivers check `(g, 0)`'s
+`previous_transition` against it; on mismatch, `(g, 0)` and its descendants are invalidated and the origin enters
+`discontinuous`.
+
+Within active generation $g$, let $\mathcal{M}$ be the set of maximal validated chains starting from `(g, 0)`
+reconstructed from retained records:
+
+- **No genesis yet ($\mathcal{M} = \emptyset$):** Authorized active set is empty; refresh DNS and direct key endpoint
+  under MSC4499 backoff rules, and reject `X-Matrix` if still empty. Stripping `rotation_history` therefore cannot fall
+  back to unrecorded keys.
+- **Linear ($|\mathcal{M}| = 1$):** State is `active`; authorized active set is derived from the unique chain $J$.
+- **Forked ($|\mathcal{M}| \ge 2$):** State enters `forked`; log `(server_name, g, d, digest_a, digest_b)` and trigger a
+  bounded refresh. Let $d \ge 0$ be the lowest sequence where two chains in $\mathcal{M}$ differ and
+  $J = [R_{g,0}, \dots, R_{g,d-1}]$ be their longest common prefix (an 00FC-style common-ancestor freeze analogy, not a
+  claim of cross-MSC normative parity):
+  - If $d > 0$: freeze live `X-Matrix` authorization at $J$'s derived active set; records at $\ge d$ on all branches are
+    excluded.
+  - If $d == 0$: $J$ is empty; **fail closed** (authorized active set is empty) until a valid `rotate` or `recover`
+    advances to $g + 1$. Never fall back to generation $g - 1$'s keys as current, as that could undo a retirement or
+    revocation.
+
+An `X-Matrix` request for an origin in `active` or `forked` is accepted iff it satisfies MSC4499's
+[Event and request verification](#event-and-request-verification) live-payload rule **AND** its
+`(key_id, decoded_public_key)` is in the history-authorized active set above. In `absent` or `retired`, MSC4499's
+ordinary live-payload rule applies. In `discontinuous`, retain cached history and fail closed for `X-Matrix`. A
+DNS-induced discontinuity clears when the expected DNSSEC binding returns or a DNSSEC-corroborated transition chain
+bridges to the current DNSSEC generation; a cryptographic discontinuity (a transition fork or a `(g, 0)`
+`previous_transition` mismatch) clears only via an un-forked DNSSEC-corroborated transition to a higher generation (when
+no transition fork exists) or an explicit local operator reset. Event verification ALWAYS follows MSC4499 regardless of
+Appendix A state.
+
+### A.8 Filters and compact summaries
+
+Probabilistic membership filters (Bloom, Cuckoo, XOR, Binary Fuse, Ribbon) MUST NOT authorize current keys or replace
+signed rotation records. Their one-way guarantee holds only relative to the exact set built into the snapshot: inserted
+members do not produce false negatives, while non-members can produce false positives, and the filter itself proves
+neither completeness, freshness, nor non-stripping. Grinding candidate keys against an allowlist filter's false-positive
+rate would bypass authorization if hits were trusted, or cause lookup amplification if hits trigger exact checks.
+
+Appendix A already assigns dense sequence numbers alongside small exact records; an exact bitset over sequence slots can
+summarize slot status locally but still depends on the signed records to map slots to key bodies. Advisory static
+filters MAY be explored separately as notary historical-archive routing hints (where a negative answer reflects only
+that notary's advertised snapshot); exact set reconciliation belongs in MSC4521.
+
+### A.9 Storage bounds and operator actions
+
+Receivers MUST bound Appendix A storage per origin: retain at least 32 master generations/transitions (always keeping
+the active generation, unresolved fork/discontinuity proofs, and generations referenced by retained key bodies), up to
+256 validated sequence slots and at most 2 conflicting digests per `(g, s)`, and at most 64 orphan records (evicting
+lowest `(g, s)`, then highest digest, logging overflow, and never advancing the validated tip from orphans). Operators
+MUST have local-only controls (never triggered by federation traffic) to inspect binding state, active/revoked keys, and
+fork proofs, and to explicitly reset a `discontinuous` binding after out-of-band verification (logged at warning level).
+
+### A.10 Conformance scenarios and known gaps
+
+`4499_rot_ref.py` exercises `H1`–`H28` with real ZIP-215 Ed25519 signatures, strict JSON/base64url validation, and
+arrival-order permutations:
+
+<!-- markdownlint-disable MD013 -->
+
+| #       | Scenario                                                                                                                                                                                                                                              | Expected outcome                                                                                                                                                                                                                                                                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| H1–H2   | `absent` / `Insecure` DNS vs. `Secure` `gen=0` bootstrap                                                                                                                                                                                              | Legacy behavior when `absent`; history-enforced `active` when `Secure`.                                                                                                                                                                                                                     |
+| H3–H5   | Rolling overlap, `cutoff`, and immediate `authorize` cutoff                                                                                                                                                                                           | Overlap keeps `[m, H]` live; cutoff drops `< m` for `X-Matrix` without touching events.                                                                                                                                                                                                     |
+| H6–H8   | Unrecorded key injection, stripped `rotation_history`, stale payload replay                                                                                                                                                                           | All rejected for `X-Matrix` when `active`; MSC4499 event verification unaffected.                                                                                                                                                                                                           |
+| H9–H12  | Planned `rotate`, DNSSEC-corroborated `recover`, uncorroborated `recover`, bad $C_0$                                                                                                                                                                  | Valid `rotate`/`recover` advance to `g+1`; uncorroborated `recover` and bad $C_0$ fail.                                                                                                                                                                                                     |
+| H13a–b  | Fork at `s > 0` (`authorize`/`cutoff`/`revoke`) vs. fork at `s == 0`                                                                                                                                                                                  | `s > 0` freezes `request_allowed` at prefix `< s`; `s == 0` fails closed.                                                                                                                                                                                                                   |
+| H14–H16 | Corroborated `retire` (+ post-retire `NODATA`), unannounced `NODATA`/`Insecure`, `Bogus`                                                                                                                                                              | `retire` resumes MSC4499 rule; unannounced `NODATA`/`Insecure` -> `discontinuous`; `Bogus` keeps state.                                                                                                                                                                                     |
+| H17–H18 | Port-scoped DNS owner names, dual-TXT rollover, malformed JSON/base64url/bounds                                                                                                                                                                       | Ports isolated; rollover advances cleanly; malformed inputs rejected without breaking events.                                                                                                                                                                                               |
+| H19–H22 | Mid-overlap `revoke` + re-auth block, 24-permutation orphan/fork orderings, cold `g > 0` + multi-hop bridge, ZIP-215 torsion/non-canonical-$y$/$S \ge L$                                                                                              | Only target revoked permanently; all permutations identical; ZIP-215 edge cases exact.                                                                                                                                                                                                      |
+| H23–H28 | Exiting `discontinuous` without DNSSEC, orphan/invalid slot squatting, cold-bootstrap transition mismatch, stable/unstable wire conflict, DNS refresh over cryptographic discontinuity, same-payload transition forks, cross-generation key isolation | Exit requires fresh `Secure` DNS; genuine records get validated slots; mismatches enter `discontinuous`; conflicting extension is ignored without dropping events; crypto discontinuities survive DNS refresh; transition forks are order-independent; operator reset isolates key history. |
+
+<!-- markdownlint-enable MD013 -->
+
+**Known gaps:** Without independent witnesses or a transparency log, a compromised $M_g$ can serve disjoint valid
+branches to peers that never compare history (**KG1**); cached DNS answers can lag up to the clamped 24h TTL (**KG2**);
+cold receivers cannot distinguish total key loss from domain takeover (**KG3**); simultaneous compromise of $M_g$ and
+$M_{g+1}$, or of $M_{g+1}$ and DNSSEC, defeats pre-rotation (**KG4**); and sequence ordering never establishes
+wall-clock compromise time for historical events within MSC4499's `expired_ts` window (**KG5**).

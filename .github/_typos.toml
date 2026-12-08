@@ -4,12 +4,18 @@ check-filename = true
 [default.extend-identifiers]
 OTK = "OTK"
 OTKs = "OTKs"
+# hex bytes
+BA = "BA"
 
 [default.extend-words]
 OTK = "OTK"
 OTKs = "OTKs"
 Iy = "Iy"
 fo = "fo"
+ANDed = "ANDed"
+Ded = "Ded"
+Ba = "Ba"
+Ptd = "Ptd"
 
 [files]
 extend-exclude = [

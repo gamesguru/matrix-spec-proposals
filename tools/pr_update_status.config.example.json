@@ -1,0 +1,5 @@
+{
+  "local_ref": "HEAD",
+  "placeholder_pattern": "MSC ?(0[0-9A-F]{3}|45XX|00[A-Z][0-9A-Z]?)",
+  "mscs": []
+}

@@ -23,6 +23,9 @@ clean ingress defenses at the network layer.
 
 The `testnet` operates under a "wild west" philosophy:
 
+- **Open membership:** Anyone may operate a node or join a room. The `testnet`
+  is not a confidential environment, and undisclosed security testing MUST NOT
+  be conducted there (see _The private networks_, below).
 - **Anything goes:** This network is designed for abuse. Spam waves, intentional
   state-resolution forks, malicious federation payloads, and crafted attacks by
   constructed PDU are permitted within reason.
@@ -48,6 +51,47 @@ environment:
 - **State preservation:** State is ideally preserved across software upgrades.
   Wipes are rare and coordinated only around major specification milestones or
   permitted by smaller instances.
+
+### The private networks (embargoed testing - networkID: `3+`)
+
+`testnet` and `stagenet` are not confidential environments. Every homeserver
+that federates with a room must process its payloads in the clear, so any
+participant can observe the traffic, event graph, and timing. Undisclosed
+vulnerabilities therefore cannot be tested there without disclosing them.
+
+Private networks exist for tests whose details must remain under embargo:
+
+- **Need-to-know only:** Membership is limited to the roles listed in _Access
+  and participation_. Adding a participant is a disclosure event and requires
+  approval from the Foundation security team.
+- **Per-exercise provisioning:** Each network is created for a specific test or
+  advisory, with a network ID allocated out-of-band. It is torn down once the
+  embargo is lifted.
+- **Non-discoverable:** Private networks MUST NOT publish `.well-known`
+  endpoints, SRV records, room directories, or notary records. Peers are
+  configured out-of-band only.
+- **Isolated trust root:** Private networks MUST use signing keys and a notary
+  that are distinct from `mainnet`, `testnet`, and `stagenet`, and MUST destroy
+  them at teardown.
+- **Zero-day containment:** Tests involving an undisclosed vulnerability MUST
+  NOT be conducted on `testnet` (network ID `1`) or `stagenet` (network ID `2`).
+
+Private networks are operationally identical to `testnet` and `stagenet` at the
+protocol level; only their discovery, membership, and lifecycle differ.
+
+### Access and participation
+
+Access to a private network is restricted to individuals with a need to know,
+drawn from:
+
+- Maintainers of the core homeserver implementations;
+- Protocol maintainers;
+- Members of the Matrix.org Foundation security team;
+- A representative for each of encryption, state resolution, and client
+  development, where that domain is not already covered by the roles above.
+
+Operators of the specific nodes under test may be granted access only for the
+duration of the exercise and only to the extent required to run those nodes.
 
 ## Motivation
 
@@ -148,10 +192,10 @@ events.
   verify historical signing keys for offline or unreachable servers, parallel
   network homeservers MUST NOT query mainnet key notaries. Instead, dedicated
   fallback notaries must be operated:
-    - **Testnet Notary:** `notary.testnet.matrix.org` (exclusive fallback for
-      `testnet`)
-    - **Stagenet Notary:** `notary.stagenet.matrix.org` (exclusive fallback for
-      `stagenet`)
+  - **Testnet Notary:** `notary.testnet.matrix.org` (exclusive fallback for
+    `testnet`)
+  - **Stagenet Notary:** `notary.stagenet.matrix.org` (exclusive fallback for
+    `stagenet`)
 
 ### Traffic bypass; negotiation and server discovery
 
@@ -164,17 +208,16 @@ discovery and ingress dropping are enforced.
 Testnet and Stagenet homeservers MUST adhere to a strict discovery algorithm:
 
 1. **Distinct `.well-known` path:**
-    - Testnet servers MUST query `/.well-known/matrix/testnet-server` (instead
-      of `server`).
-    - Stagenet servers MUST query `/.well-known/matrix/stagenet-server` (instead
-      of `server`).
-    - **Schema:** The JSON schema for these parallel `.well-known` endpoints
-      MUST be strictly identical to the standard `/.well-known/matrix/server`
-      file (e.g., returning an `m.server` key mapping to the target host and
-      port).
+   - Testnet servers MUST query `/.well-known/matrix/testnet-server` (instead of
+     `server`).
+   - Stagenet servers MUST query `/.well-known/matrix/stagenet-server` (instead
+     of `server`).
+   - **Schema:** The JSON schema for these parallel `.well-known` endpoints MUST
+     be strictly identical to the standard `/.well-known/matrix/server` file
+     (e.g., returning an `m.server` key mapping to the target host and port).
 2. **Distinct SRV Records:**
-    - Testnet federation discovery MUST look for `_matrix-testnet-fed._tcp`.
-    - Stagenet federation discovery MUST look for `_matrix-stagenet-fed._tcp`.
+   - Testnet federation discovery MUST look for `_matrix-testnet-fed._tcp`.
+   - Stagenet federation discovery MUST look for `_matrix-stagenet-fed._tcp`.
 3. **Halt Discovery:** If discovery fails to resolve a valid destination via
    either the network-specific `.well-known` endpoint or the network-specific
    SRV record, the homeserver MUST immediately abort discovery and raise an
@@ -201,10 +244,10 @@ To allow clients to securely discover homeservers on parallel networks when
 triggered via network-specific URIs or custom Client settings:
 
 - **Distinct `.well-known` Client Paths:**
-    - Clients operating on the Testnet MUST query
-      `/.well-known/matrix/testnet-client`.
-    - Clients operating on the Stagenet MUST query
-      `/.well-known/matrix/stagenet-client`.
+  - Clients operating on the Testnet MUST query
+    `/.well-known/matrix/testnet-client`.
+  - Clients operating on the Stagenet MUST query
+    `/.well-known/matrix/stagenet-client`.
 - **Schema:** The JSON schema for these endpoints MUST be strictly identical to
   the standard `/.well-known/matrix/client` file (e.g., returning homeserver
   base URLs and identity server addresses).
@@ -315,6 +358,11 @@ during major specification milestones.
 - **Client Implementation:** Clients wishing to support parallel networks must
   register separate URI handlers (`matrix-testnet:` / `matrix-stagenet:`) and
   toggle their server selection accordingly.
+- **Private network fidelity:** Restricting a private network to vetted
+  participants reduces topology diversity relative to the public `testnet`.
+  Security testing SHOULD accept lower fidelity in exchange for a smaller
+  disclosure boundary, and SHOULD prefer local multi-server simulation where
+  that is sufficient to reproduce the behaviour under test.
 
 ## Security considerations
 
@@ -325,6 +373,30 @@ Furthermore, the cryptographic key separation guarantees that an attacker cannot
 cross-pollinate event graphs or fork state by introducing `testnet` events into
 the `mainnet`. The strict no-fallback discovery also prevents resource
 starvation attacks against production infrastructure.
+
+### Confidentiality and zero-day testing
+
+Containment and confidentiality are distinct properties. Containment protects
+`mainnet` from parallel-network traffic; confidentiality protects test details
+from the people participating in the test. This MSC provides the former and
+requires private networks to provide the latter.
+
+- **Membership is the disclosure boundary.** Because every federating homeserver
+  must process payloads in the clear, confidentiality is achieved by limiting
+  membership, not by encryption or obscurity.
+- **No test announcement.** Embargoed tests MUST NOT be announced, scheduled in
+  public channels, or committed to public branches in a way that identifies the
+  affected software, versions, or trigger conditions.
+- **Log hygiene.** Private network operators MUST NOT ship logs or telemetry to
+  shared infrastructure, and SHOULD configure short retention for the duration
+  of the exercise.
+- **Designated victim.** Exploit traffic MUST be directed at a designated server
+  within the private network and MUST NOT be replayed against `testnet`,
+  `stagenet`, or `mainnet`.
+- **Coordinated disclosure.** Test details remain embargoed until the relevant
+  vulnerability is remediated, after which a sanitized reproducer or incident
+  note SHOULD be published in accordance with the Matrix Security Disclosure
+  Policy.
 
 ## Alternatives
 
@@ -341,7 +413,27 @@ starvation attacks against production infrastructure.
 
 ## Dependencies
 
-This MSC does not depend on any currently unmerged MSCs.
+This MSC does not depend on any currently unmerged MSCs, but it is the natural
+deployment ground for several other draft proposals that need
+production-adjacent trial conditions before stabilizing:
+
+- [MSC0F04](00B1-mandatory-lexicographic-production-room-semver-format.md)
+  explicitly permits unstable/experimental room version identifiers outside its
+  mandated format; `testnet`/`stagenet` room versions are a natural home for
+  exercising that carve-out.
+- [MSC0F03](00F3-WIP-proof-of-work-requirements.md) (proof-of-work spam
+  mitigation) and [MSC00FF](00FA-WIP-dag-finality-majority-creators.md) (DAG
+  finality via creator majority) are both DAG-level behavior changes that
+  benefit from `testnet`'s "anything goes" tolerance for state-resolution forks
+  and abuse traffic before being trialed on `stagenet`.
+- The quantum-signature series
+  ([MSC00E2](00E2-quantum-sigs-federation-room-pdu.md),
+  [MSC00E4](00E4-quantum-sigs-minting-server-keys.md),
+  [MSC00E5](00E5-quantum-sigs-federation-session-negotiation.md),
+  [MSC00EA](00EA-quantum-sigs-e2ee.md)) and
+  [MSC00DA](00DA-bls-signatures-non-interactive-aggregation.md) introduce new
+  federation signing primitives that are safer to interoperability-test on an
+  isolated network than on `mainnet`.
 
 ## Unstable prefix
 

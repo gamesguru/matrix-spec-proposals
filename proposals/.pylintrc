@@ -1,0 +1,6 @@
+[MAIN]
+persistent = no
+
+[MESSAGES CONTROL]
+disable = all
+enable = E,F

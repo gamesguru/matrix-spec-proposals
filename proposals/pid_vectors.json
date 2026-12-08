@@ -1,0 +1,308 @@
+{
+  "seeds": {
+    "srv_a_online_0": "0101010101010101010101010101010101010101010101010101010101010101",
+    "srv_a_rot_1": "0202020202020202020202020202020202020202020202020202020202020202",
+    "srv_a_online_1": "0303030303030303030303030303030303030303030303030303030303030303",
+    "srv_a_rot_2": "0404040404040404040404040404040404040404040404040404040404040404",
+    "srv_b_online_0": "1111111111111111111111111111111111111111111111111111111111111111",
+    "srv_b_rot_1": "1212121212121212121212121212121212121212121212121212121212121212",
+    "usr_rot_1": "2121212121212121212121212121212121212121212121212121212121212121",
+    "usr_rot_2": "2222222222222222222222222222222222222222222222222222222222222222",
+    "usr_msk": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f"
+  },
+  "public_keys": {
+    "srv_a_online_0": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+    "srv_a_rot_1": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+    "srv_a_online_1": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+    "srv_a_rot_2": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+    "srv_b_online_0": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "srv_b_rot_1": "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21",
+    "usr_rot_1": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+    "usr_rot_2": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "usr_msk": "6e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b"
+  },
+  "commitments": {
+    "C(srv_a_rot_1)": "7f2e355a22ff8162702287b6e7a9892a941caf8e0cded681415d1bd4bdc9746f",
+    "C(srv_a_rot_2)": "8aba05e2e56854907f2cda297b829700c0477a48905d4da04cb8fc864e38d563",
+    "C(srv_b_rot_1)": "20ec6bf48b5221a4a729902c6570beaed9acb3075ef6d00cb925f79659cd6b10",
+    "C(usr_rot_1)": "72ea220b5a8168384d84017d2de826650b60cf6d6bda1e091965afcf6399d6fa",
+    "C(usr_rot_2)": "d6336a7298d7f992dfa490c3069139705db7ae8729f23dabc84a62b17946b515"
+  },
+  "links": {
+    "A0_server_genesis": {
+      "height": 0,
+      "body_len": 156,
+      "trailer_len": 64,
+      "body_hex": "01010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007f2e355a22ff8162702287b6e7a9892a941caf8e0cded681415d1bd4bdc9746f8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0010636861742e6578616d706c652e6f7267",
+      "trailer_hex": "08afa760d0e273467cf4473f6b63c69b76aaef440244c94da7a3d68a42bd4000147b7b8beed48fb1da5c76622d0775d2826925f6e3fba79cd14df185d617d50f",
+      "link_b64u": "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB_LjVaIv-BYnAih7bnqYkqlByvjgze1oFBXRvUvcl0b4qI4910CfGV_VLbLTy6XXLKZwm_HZQSG_N0iAG0D29cABBjaGF0LmV4YW1wbGUub3JnCK-nYNDic0Z89Ec_a2PGm3aq70QCRMlNp6PWikK9QAAUe3uL7tSPsdpcdmItB3XSgmkl9uP7p5zRTfGF1hfVDw",
+      "digest_hex": "d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20",
+      "next_commit_hex": "7f2e355a22ff8162702287b6e7a9892a941caf8e0cded681415d1bd4bdc9746f",
+      "principal": "1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yA"
+    },
+    "A1_server_rotation": {
+      "height": 1,
+      "body_len": 156,
+      "trailer_len": 96,
+      "body_hex": "0101d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef200000000000000001d40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef208aba05e2e56854907f2cda297b829700c0477a48905d4da04cb8fc864e38d563ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d10010636861742e6578616d706c652e6f7267",
+      "trailer_hex": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3947f4d8187550c3d1b17bab3f59646b9342cdf94a7ce50e4c8baa7956532e9ad413d35320f3fa375bcad4b930ad3c46cb14fe7f0a4fda3754937a11fac8d4f9e02",
+      "link_b64u": "AQHUCt4cY_sK_sQxmSETcKGd8f-ZHqmoOYEv0I-kGvzvIAAAAAAAAAAB1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yCKugXi5WhUkH8s2il7gpcAwEd6SJBdTaBMuPyGTjjVY-1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRABBjaGF0LmV4YW1wbGUub3JngTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5R_TYGHVQw9Gxe6s_WWRrk0LN-Up85Q5Mi6p5VlMumtQT01Mg8_o3W8rUuTCtPEbLFP5_Ck_aN1STehH6yNT54C",
+      "digest_hex": "30eb42dad2e14b75855888ae0093a9cf9248f366d491841456835f5305e77d50",
+      "next_commit_hex": "8aba05e2e56854907f2cda297b829700c0477a48905d4da04cb8fc864e38d563"
+    },
+    "B0_server_genesis": {
+      "height": 0,
+      "body_len": 158,
+      "trailer_len": 64,
+      "body_hex": "010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020ec6bf48b5221a4a729902c6570beaed9acb3075ef6d00cb925f79659cd6b10d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c977873700127365636f6e642e6578616d706c652e6e6574",
+      "trailer_hex": "8573171dab58688d2720083ee88d00c0ff9ce478919c10a53d2d731b834373b3fcfaa6ec9bcd575d6dc59efd9bd682f8122301a9316599528cac7fceba202903",
+      "link_b64u": "AQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAg7Gv0i1IhpKcpkCxlcL6u2ayzB1720Ay5JfeWWc1rENBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3ABJzZWNvbmQuZXhhbXBsZS5uZXSFcxcdq1hojScgCD7ojQDA_5zkeJGcEKU9LXMbg0Nzs_z6puybzVddbcWe_ZvWgvgSIwGpMWWZUoysf866ICkD",
+      "digest_hex": "0b91f851b71e6e8cdc638e7f4bdb8e177bb9250e26cc4db6437a3b1575308a7a",
+      "next_commit_hex": "20ec6bf48b5221a4a729902c6570beaed9acb3075ef6d00cb925f79659cd6b10",
+      "principal": "C5H4UbcebozcY45_S9uOF3u5JQ4mzE22Q3o7FXUwino"
+    },
+    "U0_user_genesis": {
+      "height": 0,
+      "body_len": 196,
+      "trailer_len": 0,
+      "body_hex": "010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000072ea220b5a8168384d84017d2de826650b60cf6d6bda1e091965afcf6399d6fad40ade1c63fb0afec43199211370a19df1ff991ea9a839812fd08fa41afcef20016e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b001740616c6963653a636861742e6578616d706c652e6f7267",
+      "trailer_hex": "",
+      "link_b64u": "AQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABy6iILWoFoOE2EAX0t6CZlC2DPbWvaHgkZZa_PY5nW-tQK3hxj-wr-xDGZIRNwoZ3x_5keqag5gS_Qj6Qa_O8gAW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABdAYWxpY2U6Y2hhdC5leGFtcGxlLm9yZw",
+      "digest_hex": "748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6",
+      "next_commit_hex": "72ea220b5a8168384d84017d2de826650b60cf6d6bda1e091965afcf6399d6fa",
+      "principal": "dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY"
+    },
+    "U1_user_migration": {
+      "height": 1,
+      "body_len": 198,
+      "trailer_len": 96,
+      "body_hex": "0102748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a60000000000000001748fcd6fca5accc50c016c89e333050ed2677ed34a63042eda9b861243c170a6d6336a7298d7f992dfa490c3069139705db7ae8729f23dabc84a62b17946b5150b91f851b71e6e8cdc638e7f4bdb8e177bb9250e26cc4db6437a3b1575308a7a016e32c19741f0af8260612ae99fd13d8a38944722e08964dd239738f552a6153b001940616c6963653a7365636f6e642e6578616d706c652e6e6574",
+      "trailer_hex": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0bb0a80ec61b2bcbc6273f02411c50fcf40196706460218b7b9a411e16e372ba47edcdb61da869ec9f654d944bb308a4648aadf78e5014ffd64454094010331300",
+      "link_b64u": "AQJ0j81vylrMxQwBbInjMwUO0md-00pjBC7am4YSQ8FwpgAAAAAAAAABdI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKbWM2pymNf5kt-kkMMGkTlwXbeuhynyPavISmKxeUa1FQuR-FG3Hm6M3GOOf0vbjhd7uSUOJsxNtkN6OxV1MIp6AW4ywZdB8K-CYGEq6Z_RPYo4lEci4Ilk3SOXOPVSphU7ABlAYWxpY2U6c2Vjb25kLmV4YW1wbGUubmV0iEuIV_TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQuwqA7GGyvLxic_AkEcUPz0AZZwZGAhi3uaQR4W43K6R-3Nth2oaeyfZU2US7MIpGSKrfeOUBT_1kRUCUAQMxMA",
+      "digest_hex": "e9a8946349b3a868b3f3b7d3d77105dcb6a82e04b704e4c3269836cdefc2a8cc",
+      "next_commit_hex": "d6336a7298d7f992dfa490c3069139705db7ae8729f23dabc84a62b17946b515"
+    }
+  },
+  "principals": {
+    "server_A": "~1AreHGP7Cv7EMZkhE3ChnfH_mR6pqDmBL9CPpBr87yA",
+    "server_B": "~C5H4UbcebozcY45_S9uOF3u5JQ4mzE22Q3o7FXUwino",
+    "user_U": "@dI_Nb8pazMUMAWyJ4zMFDtJnftNKYwQu2puGEkPBcKY"
+  },
+  "checks": [
+    {
+      "name": "name-binding lookup takeover contests the earlier principal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "name-binding outage preserves contested and retries formerly verified",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "name-binding successful recovery restores the earlier principal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "name-binding single-pair outage preserves formerly-verified admission",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "name-binding formerly verified pair recovers to verified on same result",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress admits rename before room processes epoch advancement",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress rejects alias from before the room epoch tip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress deny matches a name on another validated fork branch",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress rejects a name on a branch that does not contain the room tip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress still rejects it when the tip branch is also supplied",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ingress historical deny finds the oldest of multiple prior aliases",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "first contact with complete supplied links evaluates ingress",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "first contact without complete links defers ingress",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "server genesis verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "server rotation verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "user genesis (unsigned, client commitment) verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "user migration link verifies",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "user rotation cannot replace its committed master key",
+      "pass": true,
+      "detail": "rejected: user master key changed"
+    },
+    {
+      "name": "online key cannot sign a rotation",
+      "pass": true,
+      "detail": "rejected: revealed rotation key does not match commitment"
+    },
+    {
+      "name": "tampered body fails rotation signature",
+      "pass": true,
+      "detail": "rejected: bad rotation signature"
+    },
+    {
+      "name": "T1 ex-custodian burn below an up-to-date tip is stale",
+      "pass": true,
+      "detail": "rejected: stale: fork below the room's established tip"
+    },
+    {
+      "name": "T1 residual: same burn in a room still at the handover tip",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T1 Pass 0: lagging-branch burn is stale once h=2 is in the merge",
+      "pass": true,
+      "detail": "resolved $e2"
+    },
+    {
+      "name": "T2 honest burn anchored on the common tip passes auth",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T2 draft rule: attacker wins (burn ignored as 'stale', grind wins tie-break)",
+      "pass": true,
+      "detail": "draft resolved $x; grind took 1 tries"
+    },
+    {
+      "name": "T2 this MSC: burn is live, principal burned",
+      "pass": true,
+      "detail": "resolved $hb"
+    },
+    {
+      "name": "T2 this MSC, before any burn: freeze at common epoch",
+      "pass": true,
+      "detail": "resolved $c0"
+    },
+    {
+      "name": "T2 freeze with only branch tips in conflicted set resolves to common ancestor",
+      "pass": true,
+      "detail": "resolved $c0"
+    },
+    {
+      "name": "T2 draft, before any burn: attacker branch selected",
+      "pass": true,
+      "detail": "draft resolved $x"
+    },
+    {
+      "name": "T2 burn anchored on the frozen common epoch passes auth",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T3 draft auth accepts an off-chain burn (kill with a consumed key)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T3 this MSC rejects it (branch_a must be the room tip)",
+      "pass": true,
+      "detail": "rejected: parent is not the tip's parent"
+    },
+    {
+      "name": "T4 two children of the tip (unused key used twice) burn",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T4 Pass 0 selects the burn",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T4 sibling of the tip burns (consumed tip key; room cannot tell)",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T4 burn-only conflict with empty actives selects earliest fork height",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T5 linear: highest tip wins, identical tips broken by event_id",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T5 re-posting the same height fails auth",
+      "pass": true,
+      "detail": "rejected: height must increment"
+    },
+    {
+      "name": "T6 first introduction carrying more than genesis fails auth",
+      "pass": true,
+      "detail": "rejected: first introduction must carry exactly this principal's genesis link"
+    },
+    {
+      "name": "T6 concurrent introductions that fork freeze at a genesis event",
+      "pass": true,
+      "detail": "resolved $ga"
+    },
+    {
+      "name": "T6 burn anchored on the frozen genesis passes auth",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "name": "T6 Pass 0 then selects the burn",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "T7 freeze across sweep heights 1..10 is order-independent and finds common ancestor",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}
